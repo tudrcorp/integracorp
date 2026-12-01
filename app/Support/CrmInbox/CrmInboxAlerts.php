@@ -42,9 +42,6 @@ final class CrmInboxAlerts
     ];
 
     /**
-     * @return Collection<int, CrmPushSubscription>
-     */
-    /**
      * @return Collection<int, User>
      */
     public static function recipients(CrmHandoffEnvelope $envelope, ?int $onlyUserId = null, string $notice = 'new'): Collection
@@ -53,7 +50,7 @@ final class CrmInboxAlerts
             return new Collection;
         }
 
-        $department = CrmInboxAreas::departmentFor($envelope->area);
+        $departments = CrmInboxAreas::departmentsFor($envelope->area);
         $query = User::query()
             ->where('status', 'ACTIVO')
             ->where('email', 'like', '%@tudrencasa.com');
@@ -64,24 +61,29 @@ final class CrmInboxAlerts
 
         $users = $query
             ->get(['id', 'email', 'status', 'departament'])
-            ->filter(fn (User $user): bool => self::canReceive($user, $department))
+            ->filter(fn (User $user): bool => self::canReceiveAny($user, $departments))
             ->values();
 
         if ($notice === 'stale') {
-            $supervisors = CrmInboxSupervisor::idsFor(CrmInboxAreas::panelFor($envelope->area));
+            $supervisors = [];
+
+            foreach (CrmInboxAreas::panelsFor($envelope->area) as $panel) {
+                $supervisors = [...$supervisors, ...CrmInboxSupervisor::idsFor($panel)];
+            }
 
             return $users
                 ->filter(fn (User $user): bool => in_array((int) $user->id, $supervisors, true) || in_array('SUPERADMIN', self::departmentsOf($user), true))
                 ->values();
         }
 
-        $permitted = CrmInboxColleagues::permittedUserIds($envelope->area);
+        $permitted = CrmInboxColleagues::permittedByDepartment($envelope->area);
+        $users = $users
+            ->filter(function (User $user) use ($permitted): bool {
+                $own = self::departmentsOf($user);
 
-        if ($permitted !== null) {
-            $users = $users
-                ->filter(fn (User $user): bool => isset($permitted[(int) $user->id]) || in_array('SUPERADMIN', self::departmentsOf($user), true))
-                ->values();
-        }
+                return in_array('SUPERADMIN', $own, true) || CrmInboxColleagues::attends((int) $user->id, $own, $permitted);
+            })
+            ->values();
 
         if ($onlyUserId === null && in_array($notice, self::AREA_NOTICES, true)) {
             return self::presentFirst($users);
@@ -134,10 +136,13 @@ final class CrmInboxAlerts
             return;
         }
 
+        $shared = CrmInboxAreas::isShared($envelope->area);
         $payload = self::payload($envelope, $notice, $onlyUserId);
         $body = str_replace("\n", ' · ', $payload['body']);
 
         foreach (self::recipients($envelope, $onlyUserId, $notice) as $user) {
+            $url = $shared ? self::payload($envelope, $notice, $onlyUserId, $user)['url'] : $payload['url'];
+
             $key = 'crm-bell:'.$notice.':'.$envelope->handoff_id.':'.($stamp !== null ? $stamp.':' : '').$user->id;
 
             if (self::cache()->has($key)) {
@@ -156,7 +161,7 @@ final class CrmInboxAlerts
                     ->actions([
                         Action::make('abrir')
                             ->label('Abrir conversación')
-                            ->url($payload['url']),
+                            ->url($url),
                     ])
                     ->toDatabase(),
             );
@@ -168,7 +173,7 @@ final class CrmInboxAlerts
     /**
      * @return array{title: string, body: string, tag: string, url: string}
      */
-    public static function payload(CrmHandoffEnvelope $envelope, string $notice = 'new', ?int $onlyUserId = null): array
+    public static function payload(CrmHandoffEnvelope $envelope, string $notice = 'new', ?int $onlyUserId = null, ?User $viewer = null): array
     {
         $data = is_array($envelope->payload) ? $envelope->payload : [];
         $name = trim((string) ($data['name'] ?? ''));
@@ -191,7 +196,7 @@ final class CrmInboxAlerts
             $line = rtrim(mb_substr($line, 0, 137)).'…';
         }
 
-        $panel = CrmInboxAreas::panelFor($envelope->area);
+        $panel = self::panelForViewer($envelope, $viewer);
         $url = rtrim((string) config('app.url'), '/').'/'.$panel.'/atencion-whatsapp?caso='.rawurlencode((string) $envelope->handoff_id);
 
         $title = self::TITLES[$notice] ?? self::TITLES['new'];
@@ -215,6 +220,38 @@ final class CrmInboxAlerts
             'tag' => $tag,
             'url' => $url,
         ];
+    }
+
+    /**
+     * Bandeja a la que lleva el aviso: la del área o, en un área compartida, la primera que el usuario atiende.
+     */
+    public static function panelForViewer(CrmHandoffEnvelope $envelope, ?User $viewer): string
+    {
+        $panels = CrmInboxAreas::panelsFor($envelope->area);
+
+        if ($viewer !== null && count($panels) > 1) {
+            foreach (CrmIncomingAlerts::panelsFor($viewer) as $panel) {
+                if (in_array($panel, $panels, true)) {
+                    return $panel;
+                }
+            }
+        }
+
+        return $panels[0];
+    }
+
+    /**
+     * @param  list<string>  $departments
+     */
+    public static function canReceiveAny(User $user, array $departments): bool
+    {
+        foreach ($departments as $department) {
+            if (self::canReceive($user, $department)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function canReceive(User $user, string $department): bool

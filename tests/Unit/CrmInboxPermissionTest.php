@@ -118,3 +118,55 @@ it('solo se puede pasar o asignar un caso, y avisar, a compañeros con el permis
         ->and(App\Support\CrmInbox\CrmInboxAlerts::recipients($envelope, $with, 'relay')->pluck('id')->map(fn (mixed $id): int => (int) $id)->all())->toBe([$with])
         ->and(App\Support\CrmInbox\CrmInboxAlerts::recipients($envelope, $admin, 'relay')->pluck('id')->map(fn (mixed $id): int => (int) $id)->all())->toBe([$admin]);
 });
+
+it('«Información general» (opción 5 del segundo número) se ve en las tres bandejas', function (): void {
+    foreach (['business', 'operations', 'administration'] as $panel) {
+        expect(App\Support\CrmInbox\CrmInboxAreas::forPanel($panel))->toContain('general');
+    }
+
+    expect(App\Support\CrmInbox\CrmInboxAreas::panelsFor('general'))->toBe(['business', 'operations', 'administration'])
+        ->and(App\Support\CrmInbox\CrmInboxAreas::departmentsFor('general'))->toBe(['NEGOCIOS', 'OPERACIONES', 'ADMINISTRACION'])
+        ->and(App\Support\CrmInbox\CrmInboxAreas::panelsFor('operaciones'))->toBe(['operations'])
+        ->and(App\Support\CrmInbox\CrmInboxAreas::label('general'))->toBe('Información general')
+        ->and(App\Support\CrmInbox\CrmInboxAreas::forPanel('marketing'))->toBe([]);
+});
+
+it('un caso de «Información general» lo ve y lo abre en su bandeja quien tenga el permiso en cualquier módulo', function (): void {
+    $operations = ($this->user)(['OPERACIONES'], 930000011, [['OPERACIONES', 'atencion-whatsapp']]);
+    $plain = ($this->user)(['NEGOCIOS'], 930000012, [['NEGOCIOS', 'agentes']]);
+    $envelope = (new App\Models\CrmHandoffEnvelope)->forceFill(['area' => 'general', 'handoff_id' => 77]);
+
+    expect(CrmIncomingAlerts::canSee($operations, $envelope))->toBeTrue()
+        ->and(CrmIncomingAlerts::canSee($plain, $envelope))->toBeFalse()
+        ->and(CrmIncomingAlerts::panelForUser('general', ['operations']))->toBe('operations')
+        ->and(CrmIncomingAlerts::panelForUser('general', ['business', 'operations'], 'operations'))->toBe('operations')
+        ->and(CrmIncomingAlerts::panelForUser('comercial', ['operations']))->toBe('business')
+        ->and(App\Support\CrmInbox\CrmInboxAlerts::payload($envelope, 'new', null, $operations)['url'])->toContain('/operations/atencion-whatsapp?caso=77');
+});
+
+it('el aviso de «Información general» va a todos los que tienen el permiso, sin cruzar departamento y módulo', function (): void {
+    $permission = fn (string $module): int => (int) (Permission::query()->where('module', $module)->where('slug', 'atencion-whatsapp')->value('id')
+        ?: Permission::query()->insertGetId(['slug' => 'atencion-whatsapp', 'module' => $module, 'name' => 'Atención WhatsApp', 'created_by' => 'test', 'updated_by' => 'test', 'created_at' => now(), 'updated_at' => now()]));
+
+    $row = fn (string $name, string $email, array $departments): int => (int) DB::table('users')->insertGetId([
+        'name' => $name, 'email' => $email, 'password' => bcrypt('x'), 'status' => 'ACTIVO',
+        'departament' => json_encode($departments), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $grant = fn (int $user, string $module) => DB::table('user_permissions')->insert(['user_id' => $user, 'permission_id' => $permission($module), 'created_at' => now(), 'updated_at' => now()]);
+
+    $business = $row('AAAA General Negocios', 'aaaa.general.negocios@tudrencasa.com', ['NEGOCIOS']);
+    $operations = $row('AAAA General Operaciones', 'aaaa.general.operaciones@tudrencasa.com', ['OPERACIONES']);
+    $crossed = $row('AAAA General Cruzado', 'aaaa.general.cruzado@tudrencasa.com', ['OPERACIONES']);
+    $without = $row('AAAA General Sin Permiso', 'aaaa.general.sin@tudrencasa.com', ['ADMINISTRACION']);
+    $grant($business, 'NEGOCIOS');
+    $grant($operations, 'OPERACIONES');
+    $grant($crossed, 'NEGOCIOS');
+
+    $envelope = (new App\Models\CrmHandoffEnvelope)->forceFill(['area' => 'general']);
+    $ids = App\Support\CrmInbox\CrmInboxAlerts::recipients($envelope, null, 'relay')->pluck('id')->map(fn (mixed $id): int => (int) $id)->all();
+
+    expect($ids)->toContain($business, $operations)
+        ->and($ids)->not->toContain($crossed, $without)
+        ->and(array_column(CrmInboxColleagues::forArea('general'), 'id'))->toContain($business, $operations)
+        ->and(array_column(CrmInboxColleagues::forArea('operaciones'), 'id'))->not->toContain($business);
+});

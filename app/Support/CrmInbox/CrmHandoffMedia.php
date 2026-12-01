@@ -104,8 +104,8 @@ final class CrmHandoffMedia
     }
 
     /**
-     * Puede abrir el archivo quien atiende la bandeja del área del caso. Un archivo que llegó sin caso se ve
-     * en Negocios, igual que los casos sin área.
+     * Puede abrir el archivo quien atiende la bandeja del área del caso (en un área compartida, cualquiera de las
+     * tres). Un archivo que llegó sin caso se ve en Negocios, igual que los casos sin área.
      */
     public static function canView(?User $user, CrmHandoffAttachment $attachment): bool
     {
@@ -117,15 +117,20 @@ final class CrmHandoffMedia
             ? CrmHandoffEnvelope::query()->where('handoff_id', $attachment->handoff_id)->value('area')
             : CrmHandoffEnvelope::query()->where('phone', $attachment->phone)->orderByDesc('id')->value('area');
 
-        $panelId = CrmInboxAreas::panelFor(is_string($area) ? $area : null);
-        $page = self::PAGES[$panelId] ?? self::PAGES['business'];
+        foreach (CrmInboxAreas::panelsFor(is_string($area) ? $area : null) as $panelId) {
+            $page = self::PAGES[$panelId] ?? self::PAGES['business'];
 
-        try {
-            $panel = Filament::getPanel($panelId);
-        } catch (Throwable) {
-            return false;
+            try {
+                $panel = Filament::getPanel($panelId);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if ($user->canAccessPanel($panel) && $page::canAccess()) {
+                return true;
+            }
         }
 
-        return $user->canAccessPanel($panel) && $page::canAccess();
+        return false;
     }
 }
