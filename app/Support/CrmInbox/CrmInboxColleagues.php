@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use App\Support\Filament\DepartmentNavigationPermissionRegistry;
+use App\Support\Filament\UserNavigationAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Analistas del mismo departamento. La lista se arma al abrir el control, no en cada refresco.
+ * Analistas del mismo departamento que pueden abrir la bandeja: SUPERADMIN o con el permiso
+ * «Atención WhatsApp» del panel. Pasar o asignar un caso a alguien sin acceso lo dejaría varado.
+ * La lista se arma al abrir el control, no en cada refresco.
  */
 final class CrmInboxColleagues
 {
@@ -24,6 +28,8 @@ final class CrmInboxColleagues
         $department = CrmInboxAreas::departmentFor($area);
         $colleagues = [];
 
+        $permitted = self::permittedUserIds($area);
+
         $rows = DB::table('users')
             ->where('status', 'ACTIVO')
             ->where('email', 'like', '%@tudrencasa.com')
@@ -37,7 +43,13 @@ final class CrmInboxColleagues
                 continue;
             }
 
-            if (! in_array($department, self::departmentsOf($row->departament), true)) {
+            $departments = self::departmentsOf($row->departament);
+
+            if (! in_array($department, $departments, true)) {
+                continue;
+            }
+
+            if ($permitted !== null && ! in_array('SUPERADMIN', $departments, true) && ! isset($permitted[$id])) {
                 continue;
             }
 
@@ -64,6 +76,36 @@ final class CrmInboxColleagues
         }
 
         return null;
+    }
+
+    /**
+     * Usuarios con el permiso de la bandeja del área (id => true), sin contar a los SUPERADMIN,
+     * que entran siempre. Null si la página no exige permiso.
+     *
+     * @return array<int, true>|null
+     */
+    public static function permittedUserIds(?string $area): ?array
+    {
+        $department = CrmInboxAreas::departmentFor($area);
+        $page = CrmIncomingAlerts::inboxPage(CrmInboxAreas::panelFor($area));
+        $slugs = $page !== null ? DepartmentNavigationPermissionRegistry::slugsFor($page) : [];
+
+        if ($slugs === []) {
+            return null;
+        }
+
+        if (! Schema::hasTable('user_permissions') || ! Schema::hasTable('permissions')) {
+            return [];
+        }
+
+        return DB::table('user_permissions')
+            ->join('permissions', 'permissions.id', '=', 'user_permissions.permission_id')
+            ->where('permissions.module', $department)
+            ->whereIn('permissions.slug', UserNavigationAccess::expandPermissionSlugs($slugs))
+            ->distinct()
+            ->pluck('user_permissions.user_id')
+            ->mapWithKeys(fn (mixed $id): array => [(int) $id => true])
+            ->all();
     }
 
     /**

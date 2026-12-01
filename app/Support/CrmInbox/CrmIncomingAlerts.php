@@ -81,6 +81,16 @@ final class CrmIncomingAlerts
         return self::$panelsMemo[$id] = $panels;
     }
 
+    /**
+     * Bandeja (página Filament) del panel, o null si el panel no tiene bandeja.
+     *
+     * @return class-string|null
+     */
+    public static function inboxPage(string $panel): ?string
+    {
+        return self::INBOX_PAGES[$panel] ?? null;
+    }
+
     public static function receives(?User $user): bool
     {
         return $user instanceof User && self::panelsFor($user) !== [];
