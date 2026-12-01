@@ -75,6 +75,14 @@ final class CrmInboxAlerts
                 ->values();
         }
 
+        $permitted = CrmInboxColleagues::permittedUserIds($envelope->area);
+
+        if ($permitted !== null) {
+            $users = $users
+                ->filter(fn (User $user): bool => isset($permitted[(int) $user->id]) || in_array('SUPERADMIN', self::departmentsOf($user), true))
+                ->values();
+        }
+
         if ($onlyUserId === null && in_array($notice, self::AREA_NOTICES, true)) {
             return self::presentFirst($users);
         }

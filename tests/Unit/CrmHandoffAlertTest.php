@@ -85,6 +85,48 @@ beforeEach(function (): void {
     });
 
     crmInboxUpgradeTestSchema();
+
+    /* La bandeja exige el permiso «Atención WhatsApp»: los analistas de prueba lo tienen en los tres módulos. */
+    Schema::dropIfExists('user_permissions');
+    Schema::dropIfExists('permissions');
+    Schema::create('permissions', function (Blueprint $table): void {
+        $table->id();
+        $table->string('slug');
+        $table->string('module');
+        $table->string('name')->nullable();
+    });
+    Schema::create('user_permissions', function (Blueprint $table): void {
+        $table->id();
+        $table->unsignedBigInteger('user_id');
+        $table->unsignedBigInteger('permission_id');
+    });
+
+    foreach (['NEGOCIOS', 'OPERACIONES', 'ADMINISTRACION'] as $module) {
+        $permission = DB::table('permissions')->insertGetId(['slug' => 'atencion-whatsapp', 'module' => $module, 'name' => 'Atención WhatsApp']);
+
+        foreach ([3, 4, 5] as $userId) {
+            DB::table('user_permissions')->insert(['user_id' => $userId, 'permission_id' => $permission]);
+        }
+    }
+});
+
+it('sin el permiso «Atención WhatsApp» no recibe avisos de casos nuevos aunque sea del área', function (): void {
+    DB::table('users')->insert([
+        ['id' => 4, 'email' => 'ana@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => json_encode(['NEGOCIOS']), 'created_at' => now(), 'updated_at' => now()],
+        ['id' => 8, 'email' => 'beto@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => json_encode(['NEGOCIOS']), 'created_at' => now(), 'updated_at' => now()],
+        ['id' => 9, 'email' => 'jefa@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => json_encode(['SUPERADMIN']), 'created_at' => now(), 'updated_at' => now()],
+    ]);
+
+    $envelope = CrmHandoffEnvelope::query()->create([
+        'handoff_id' => '19',
+        'phone' => '584120000019',
+        'area' => 'comercial',
+        'motivo' => 'quiere un analista',
+        'payload' => ['name' => 'María Peña', 'ultimo_mensaje' => 'necesito ayuda'],
+        'accepted_at' => now(),
+    ]);
+
+    expect(CrmInboxAlerts::recipients($envelope)->pluck('id')->map(fn (mixed $id): int => (int) $id)->sort()->values()->all())->toBe([4, 9]);
 });
 
 it('elige al analista aunque otra suscripción tenga el departamento ilegible', function (): void {

@@ -239,6 +239,7 @@ final class DepartmentNavigationPermissionRegistry
         CreditReconciliationResource::class => ['conciliacion-de-credito'],
         ProspectAgentResource::class => ['capacitacion'],
         \App\Filament\Business\Pages\DashboardCaptacion::class => ['capacitacion'],
+        \App\Filament\Business\Pages\AtencionWhatsapp::class => ['atencion-whatsapp'],
         BusinessAppointmentsResource::class => ['citas'],
         PlanGeneratorResource::class => ['generador-de-planes'],
         PlanGeneratorImageResource::class => ['galeria-imagenes'],
@@ -273,6 +274,7 @@ final class DepartmentNavigationPermissionRegistry
 
         // ADMINISTRACION
         AdministrationEscritorio::class => ['escritorio'],
+        \App\Filament\Administration\Pages\AtencionWhatsapp::class => ['atencion-whatsapp'],
         AdministrationAgendaCorporativa::class => ['agenda-corporativa'],
         AdministrationCalendariosTdg::class => ['calendarios-tdg'],
         AdministrationGuardiasOperaciones::class => ['guardias-operaciones'],
@@ -356,6 +358,7 @@ final class DepartmentNavigationPermissionRegistry
         ManageOperationInventoryParameters::class => ['parametros-inventario'],
         ManageOperationServiceOrderParameters::class => ['parametros-ordenes-servicio'],
         ManageServiceOrderPatientWhatsApp::class => ['whatsapp-paciente-ordenes'],
+        \App\Filament\Operations\Pages\AtencionWhatsapp::class => ['atencion-whatsapp'],
         TelemedicineDoctorResource::class => ['doctores'],
         TelemedicinePatientResource::class => ['pacientes'],
         TelemedicineCaseResource::class => ['gestion-casos'],

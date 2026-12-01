@@ -643,6 +643,27 @@ it('pasa un caso a un compañero o a otro equipo y no toca uno que ya está en a
         ['id' => 4, 'name' => 'Laura Méndez', 'email' => 'laura@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => json_encode(['NEGOCIOS']), 'created_at' => now(), 'updated_at' => now()],
         ['id' => 5, 'name' => 'Roto', 'email' => 'roto@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => 'no-es-json', 'created_at' => now(), 'updated_at' => now()],
         ['id' => 6, 'name' => 'Omar Operaciones', 'email' => 'omar@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => json_encode(['OPERACIONES']), 'created_at' => now(), 'updated_at' => now()],
+        ['id' => 7, 'name' => 'Beto Sin Permiso', 'email' => 'beto@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => json_encode(['NEGOCIOS']), 'created_at' => now(), 'updated_at' => now()],
+    ]);
+
+    Schema::dropIfExists('user_permissions');
+    Schema::dropIfExists('permissions');
+    Schema::create('permissions', function (Blueprint $table): void {
+        $table->id();
+        $table->string('slug');
+        $table->string('module');
+        $table->string('name')->nullable();
+    });
+    Schema::create('user_permissions', function (Blueprint $table): void {
+        $table->id();
+        $table->unsignedBigInteger('user_id');
+        $table->unsignedBigInteger('permission_id');
+    });
+
+    $inbox = DB::table('permissions')->insertGetId(['slug' => 'atencion-whatsapp', 'module' => 'NEGOCIOS', 'name' => 'Atención WhatsApp']);
+    DB::table('user_permissions')->insert([
+        ['user_id' => 3, 'permission_id' => $inbox],
+        ['user_id' => 4, 'permission_id' => $inbox],
     ]);
 
     config(['crm-inbox.queue_connection' => 'sync']);
