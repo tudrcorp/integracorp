@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\Models\CrmHandoffEnvelope;
+use App\Models\User;
 use App\Support\CrmInbox\CrmHandoffIngress;
 use App\Support\CrmInbox\CrmInboxAlerts;
+use App\Support\CrmInbox\CrmInboxAreas;
 use App\Support\CrmInbox\CrmWebPush;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -78,6 +80,8 @@ class NotifyCrmHandoffJob implements ShouldQueue
             JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         );
         $failed = false;
+        $shared = CrmInboxAreas::isShared($envelope->area);
+        $viewers = [];
 
         foreach (CrmInboxAlerts::subscriptionsFor($envelope, $onlyUserId, $this->notice) as $subscription) {
             $key = match ($this->notice) {
@@ -92,7 +96,7 @@ class NotifyCrmHandoffJob implements ShouldQueue
             }
 
             try {
-                $result = $push->send($subscription, $payload);
+                $result = $push->send($subscription, $shared ? $this->sharedPayload($envelope, (int) $subscription->user_id, $viewers) : $payload);
             } catch (Throwable $exception) {
                 Log::warning('CRM push: el aviso no salió', [
                     'handoff_id' => $this->handoffId,
@@ -127,6 +131,23 @@ class NotifyCrmHandoffJob implements ShouldQueue
         if ($failed) {
             throw new RuntimeException('CRM push: algún aviso no salió.');
         }
+    }
+
+    /**
+     * Aviso de un área compartida: el enlace lleva a la bandeja que atiende quien lo recibe.
+     *
+     * @param  array<int, string>  $viewers  aviso ya armado por usuario
+     */
+    private function sharedPayload(CrmHandoffEnvelope $envelope, int $userId, array &$viewers): string
+    {
+        if (! isset($viewers[$userId])) {
+            $viewers[$userId] = json_encode(
+                CrmInboxAlerts::payload($envelope, $this->notice, $this->onlyUserId, User::query()->find($userId)),
+                JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
+            );
+        }
+
+        return $viewers[$userId];
     }
 
     private function cache(): \Illuminate\Contracts\Cache\Repository

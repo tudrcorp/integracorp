@@ -8,7 +8,6 @@ use App\Models\CrmHandoffEnvelope;
 use App\Models\User;
 use App\Support\CrmInbox\CrmHandoffReply;
 use App\Support\CrmInbox\CrmHandoffTakeover;
-use App\Support\CrmInbox\CrmInboxAreas;
 use App\Support\CrmInbox\CrmInboxPresence;
 use App\Support\CrmInbox\CrmInboxPulse;
 use App\Support\CrmInbox\CrmIncomingAlerts;
@@ -346,7 +345,8 @@ class CrmIncomingAlertModal extends Component
 
     private function openInbox(CrmHandoffEnvelope $envelope): void
     {
-        $panel = CrmInboxAreas::panelFor($envelope->area);
+        $user = $this->user();
+        $panel = CrmIncomingAlerts::panelForUser($envelope->area, $user !== null ? CrmIncomingAlerts::panelsFor($user) : [], $this->hostPanel);
 
         $this->redirect(CrmIncomingAlerts::inboxUrl($panel, (string) $envelope->handoff_id), navigate: $panel === $this->hostPanel);
     }

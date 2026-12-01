@@ -98,7 +98,34 @@ final class CrmIncomingAlerts
 
     public static function canSee(User $user, CrmHandoffEnvelope $envelope): bool
     {
-        return in_array(CrmInboxAreas::panelFor($envelope->area), self::panelsFor($user), true);
+        return array_intersect(CrmInboxAreas::panelsFor($envelope->area), self::panelsFor($user)) !== [];
+    }
+
+    /**
+     * Bandeja donde el usuario abre el caso. En un área compartida, la del panel donde ya está si la atiende,
+     * si no la primera que atiende.
+     *
+     * @param  list<string>  $userPanels
+     */
+    public static function panelForUser(?string $area, array $userPanels, ?string $prefer = null): string
+    {
+        $panels = CrmInboxAreas::panelsFor($area);
+
+        if (count($panels) === 1) {
+            return $panels[0];
+        }
+
+        if ($prefer !== null && in_array($prefer, $panels, true) && in_array($prefer, $userPanels, true)) {
+            return $prefer;
+        }
+
+        foreach ($userPanels as $panel) {
+            if (in_array($panel, $panels, true)) {
+                return $panel;
+            }
+        }
+
+        return $panels[0];
     }
 
     /**
@@ -152,7 +179,7 @@ final class CrmIncomingAlerts
         $names = self::names($shown->flatMap(fn (CrmHandoffEnvelope $envelope): array => array_filter([$envelope->assigned_by, $envelope->moved_by]))->all());
 
         return [
-            'items' => $shown->map(fn (CrmHandoffEnvelope $envelope): array => self::item($envelope, $userId, $names, $now))->all(),
+            'items' => $shown->map(fn (CrmHandoffEnvelope $envelope): array => self::item($envelope, $userId, $names, $now, $panels))->all(),
             'total' => $mine->count(),
             'wake_at' => $snoozed !== [] ? min($snoozed) : null,
         ];
@@ -160,9 +187,10 @@ final class CrmIncomingAlerts
 
     /**
      * @param  array<int, string>  $names
+     * @param  list<string>  $userPanels  bandejas que atiende el usuario (elige la de un área compartida)
      * @return array<string, mixed>
      */
-    public static function item(CrmHandoffEnvelope $envelope, int $userId, array $names, Carbon $now): array
+    public static function item(CrmHandoffEnvelope $envelope, int $userId, array $names, Carbon $now, array $userPanels = []): array
     {
         $row = CrmInboxCase::row($envelope, $now);
         $kind = match (true) {
@@ -176,7 +204,7 @@ final class CrmIncomingAlerts
             default => null,
         };
         $motivo = trim((string) $envelope->motivo);
-        $panel = CrmInboxAreas::panelFor($envelope->area);
+        $panel = self::panelForUser($envelope->area, $userPanels);
 
         return [
             'id' => (string) $envelope->handoff_id,

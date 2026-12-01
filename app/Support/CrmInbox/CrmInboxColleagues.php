@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Analistas del mismo departamento que pueden abrir la bandeja: SUPERADMIN o con el permiso
  * «Atención WhatsApp» del panel. Pasar o asignar un caso a alguien sin acceso lo dejaría varado.
+ * En un área compartida («Información general») vale cualquiera de las tres bandejas, siempre que
+ * el departamento y el permiso sean del mismo módulo.
  * La lista se arma al abrir el control, no en cada refresco.
  */
 final class CrmInboxColleagues
@@ -25,10 +27,9 @@ final class CrmInboxColleagues
             return [];
         }
 
-        $department = CrmInboxAreas::departmentFor($area);
         $colleagues = [];
 
-        $permitted = self::permittedUserIds($area);
+        $permitted = self::permittedByDepartment($area);
 
         $rows = DB::table('users')
             ->where('status', 'ACTIVO')
@@ -45,11 +46,7 @@ final class CrmInboxColleagues
 
             $departments = self::departmentsOf($row->departament);
 
-            if (! in_array($department, $departments, true)) {
-                continue;
-            }
-
-            if ($permitted !== null && ! in_array('SUPERADMIN', $departments, true) && ! isset($permitted[$id])) {
+            if (! self::attends($id, $departments, $permitted)) {
                 continue;
             }
 
@@ -79,15 +76,55 @@ final class CrmInboxColleagues
     }
 
     /**
-     * Usuarios con el permiso de la bandeja del área (id => true), sin contar a los SUPERADMIN,
-     * que entran siempre. Null si la página no exige permiso.
+     * Por cada departamento que atiende el área, quién tiene el permiso de su bandeja (id => true),
+     * sin contar a los SUPERADMIN, que entran siempre. Null en un departamento cuya página no exige permiso.
+     *
+     * @return array<string, array<int, true>|null>
+     */
+    public static function permittedByDepartment(?string $area): array
+    {
+        $result = [];
+
+        foreach (CrmInboxAreas::panelsFor($area) as $panel) {
+            $result[CrmInboxAreas::departmentOfPanel($panel)] = self::permittedForPanel($panel);
+        }
+
+        return $result;
+    }
+
+    /**
+     * ¿Atiende el área? Tiene el departamento de alguna de sus bandejas y, en ese mismo módulo,
+     * el permiso (o es SUPERADMIN).
+     *
+     * @param  list<string>  $departments
+     * @param  array<string, array<int, true>|null>  $permitted
+     */
+    public static function attends(int $userId, array $departments, array $permitted): bool
+    {
+        $superAdmin = in_array('SUPERADMIN', $departments, true);
+
+        foreach ($permitted as $department => $ids) {
+            if (! in_array($department, $departments, true)) {
+                continue;
+            }
+
+            if ($ids === null || $superAdmin || isset($ids[$userId])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Usuarios con el permiso de la bandeja del panel (id => true). Null si la página no exige permiso.
      *
      * @return array<int, true>|null
      */
-    public static function permittedUserIds(?string $area): ?array
+    private static function permittedForPanel(string $panel): ?array
     {
-        $department = CrmInboxAreas::departmentFor($area);
-        $page = CrmIncomingAlerts::inboxPage(CrmInboxAreas::panelFor($area));
+        $department = CrmInboxAreas::departmentOfPanel($panel);
+        $page = CrmIncomingAlerts::inboxPage($panel);
         $slugs = $page !== null ? DepartmentNavigationPermissionRegistry::slugsFor($page) : [];
 
         if ($slugs === []) {
@@ -111,7 +148,7 @@ final class CrmInboxColleagues
     /**
      * @return list<string>
      */
-    private static function departmentsOf(mixed $raw): array
+    public static function departmentsOf(mixed $raw): array
     {
         if (is_array($raw)) {
             $decoded = $raw;
