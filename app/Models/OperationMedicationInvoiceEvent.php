@@ -30,6 +30,12 @@ class OperationMedicationInvoiceEvent extends Model
     /** El SUPERADMIN deshizo un pago registrado por error: la factura vuelve a PENDIENTE POR COBRAR. */
     public const EVENT_PAYMENT_REVERTED = 'PAGO_REVERTIDO';
 
+    /** Se marcó como facturada: ya se le emitió la factura al cliente o a la empresa. */
+    public const EVENT_INVOICED = 'FACTURADA';
+
+    /** Se quitó la marca de facturada (vuelve a PENDIENTE POR COBRAR). */
+    public const EVENT_INVOICED_REVERTED = 'FACTURADA_REVERTIDA';
+
     public const UPDATED_AT = null;
 
     protected $table = 'operation_medication_invoice_events';

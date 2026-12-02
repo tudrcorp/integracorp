@@ -17,7 +17,7 @@ class ListOperationMedicationInvoices extends ListRecords
     protected static ?string $title = 'Facturas a pacientes';
 
     /**
-     * Conteos por estado de esta petición (una sola consulta para las cuatro pestañas).
+     * Conteos por estado de esta petición (una sola consulta para todas las pestañas).
      *
      * @var array<string, int>|null
      */
@@ -44,6 +44,11 @@ class ListOperationMedicationInvoices extends ListRecords
                 ->badge($counts[OperationMedicationInvoice::STATUS_PENDING_PAYMENT])
                 ->badgeColor('warning')
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('operation_medication_invoices.status', OperationMedicationInvoice::STATUS_PENDING_PAYMENT)),
+            'invoiced' => Tab::make('Facturadas')
+                ->icon('heroicon-o-document-check')
+                ->badge($counts[OperationMedicationInvoice::STATUS_INVOICED])
+                ->badgeColor('info')
+                ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('operation_medication_invoices.status', OperationMedicationInvoice::STATUS_INVOICED)),
             'paid' => Tab::make('Cobradas')
                 ->icon('heroicon-o-check-circle')
                 ->badge($counts[OperationMedicationInvoice::STATUS_PAID])
@@ -81,6 +86,7 @@ class ListOperationMedicationInvoices extends ListRecords
 
         $counts = [
             OperationMedicationInvoice::STATUS_PENDING_PAYMENT => (int) ($rows[OperationMedicationInvoice::STATUS_PENDING_PAYMENT] ?? 0),
+            OperationMedicationInvoice::STATUS_INVOICED => (int) ($rows[OperationMedicationInvoice::STATUS_INVOICED] ?? 0),
             OperationMedicationInvoice::STATUS_PAID => (int) ($rows[OperationMedicationInvoice::STATUS_PAID] ?? 0),
             OperationMedicationInvoice::STATUS_ANNULLED => (int) ($rows[OperationMedicationInvoice::STATUS_ANNULLED] ?? 0),
         ];

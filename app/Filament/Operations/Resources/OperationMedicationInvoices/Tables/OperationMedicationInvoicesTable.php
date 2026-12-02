@@ -121,6 +121,7 @@ class OperationMedicationInvoicesTable
                     ->label('Estado')
                     ->options([
                         OperationMedicationInvoice::STATUS_PENDING_PAYMENT => 'Pendiente por cobrar',
+                        OperationMedicationInvoice::STATUS_INVOICED => 'Facturada',
                         OperationMedicationInvoice::STATUS_PAID => 'Cobrada',
                         OperationMedicationInvoice::STATUS_ANNULLED => 'Anulada',
                     ]),
@@ -142,6 +143,8 @@ class OperationMedicationInvoicesTable
                     MedicationInvoiceActions::whatsAppPdf(),
                     MedicationInvoiceActions::setNumber(),
                     MedicationInvoiceActions::changePayer(),
+                    MedicationInvoiceActions::markInvoiced(),
+                    MedicationInvoiceActions::unmarkInvoiced(),
                     MedicationInvoiceActions::registerPayment(),
                     MedicationInvoiceActions::annul(),
                 ]),

@@ -38,9 +38,14 @@ final class MedicationInvoicePayerChange
         OperationMedicationInvoice::STATUS_PAID,
     ];
 
+    /**
+     * Una factura que ya se emitió al cliente (facturada, o cobrada después de facturarse) ya salió a
+     * nombre de alguien: no se cambia.
+     */
     public static function isChangeable(OperationMedicationInvoice $invoice): bool
     {
         return in_array($invoice->status, self::CHANGEABLE_STATUSES, true)
+            && ! $invoice->wasInvoiced()
             && filled($invoice->operation_coordination_service_id);
     }
 
@@ -103,8 +108,10 @@ final class MedicationInvoicePayerChange
 
             $number = $locked->displayNumber();
 
-            if (! in_array($locked->status, self::CHANGEABLE_STATUSES, true)) {
-                throw new MedicationInvoiceException('La factura '.$number.' está anulada: no se le cambia el responsable.');
+            if (! in_array($locked->status, self::CHANGEABLE_STATUSES, true) || $locked->wasInvoiced()) {
+                throw new MedicationInvoiceException($locked->wasInvoiced()
+                    ? 'La factura '.$number.' ya se emitió al cliente (facturada): no se le cambia el responsable.'
+                    : 'La factura '.$number.' está anulada: no se le cambia el responsable.');
             }
 
             $options = self::options($locked);

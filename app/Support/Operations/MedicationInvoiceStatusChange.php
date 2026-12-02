@@ -15,9 +15,11 @@ use Throwable;
  * factura pasa por el mismo proceso que la acción individual, así la cuenta por cobrar, el inventario,
  * la bitácora y la auditoría quedan igual que si se hiciera una por una.
  *
- *   PENDIENTE POR COBRAR → COBRADA   registerPayment (mismos datos de pago para todas)
- *   PENDIENTE POR COBRAR → ANULADA   annul (devuelve existencia y libera los medicamentos)
- *   COBRADA → PENDIENTE POR COBRAR   revertPayment (deshace un pago registrado por error)
+ *   PENDIENTE → FACTURADA            markInvoiced (solo las que ya tienen N.º de factura)
+ *   PENDIENTE o FACTURADA → COBRADA  registerPayment (mismos datos de pago para todas)
+ *   PENDIENTE o FACTURADA → ANULADA  annul (devuelve existencia y libera los medicamentos)
+ *   COBRADA → deshacer el pago       revertPayment (vuelve a FACTURADA si lo estaba, si no a PENDIENTE)
+ *   FACTURADA → PENDIENTE            unmarkInvoiced (quita la marca de facturada)
  *
  * Una factura anulada no cambia de estado. Cada una va en su propia transacción: si una falla se
  * omite con el motivo y las demás siguen.
@@ -25,6 +27,9 @@ use Throwable;
 final class MedicationInvoiceStatusChange
 {
     public const MAX_SELECTED = 200;
+
+    /** No es un estado: deshace el pago y la factura vuelve a donde estaba (facturada o pendiente). */
+    public const REVERT_PAYMENT = 'DESHACER_PAGO';
 
     /**
      * Estados a los que se puede llevar una selección, con la etiqueta para el formulario.
@@ -34,9 +39,11 @@ final class MedicationInvoiceStatusChange
     public static function targetOptions(): array
     {
         return [
+            OperationMedicationInvoice::STATUS_INVOICED => 'Facturada',
             OperationMedicationInvoice::STATUS_PAID => 'Cobrada (registrar el pago)',
             OperationMedicationInvoice::STATUS_ANNULLED => 'Anulada',
-            OperationMedicationInvoice::STATUS_PENDING_PAYMENT => 'Pendiente por cobrar (deshacer el pago)',
+            self::REVERT_PAYMENT => 'Deshacer el pago',
+            OperationMedicationInvoice::STATUS_PENDING_PAYMENT => 'Pendiente por cobrar (quitar la marca de facturada)',
         ];
     }
 
@@ -50,17 +57,39 @@ final class MedicationInvoiceStatusChange
     /**
      * Por qué esta factura no puede pasar al estado pedido, o null si puede.
      */
-    public static function blocker(?string $current, string $target): ?string
+    public static function blocker(?string $current, string $target, bool $hasNumber = true): ?string
     {
+        $pending = OperationMedicationInvoice::STATUS_PENDING_PAYMENT;
+        $invoiced = OperationMedicationInvoice::STATUS_INVOICED;
+        $paid = OperationMedicationInvoice::STATUS_PAID;
+        $annulled = OperationMedicationInvoice::STATUS_ANNULLED;
+
         if ($current === $target) {
             return 'ya está '.mb_strtolower(MedicationInvoiceLifecycle::statusLabel($current));
         }
 
-        return match (true) {
-            $current === OperationMedicationInvoice::STATUS_ANNULLED => 'está anulada; una factura anulada no cambia de estado',
-            $current === OperationMedicationInvoice::STATUS_PAID && $target === OperationMedicationInvoice::STATUS_ANNULLED => 'está cobrada; primero deshaga el pago (pasarla a pendiente) y luego anúlela',
-            $current === OperationMedicationInvoice::STATUS_PENDING_PAYMENT && in_array($target, [OperationMedicationInvoice::STATUS_PAID, OperationMedicationInvoice::STATUS_ANNULLED], true) => null,
-            $current === OperationMedicationInvoice::STATUS_PAID && $target === OperationMedicationInvoice::STATUS_PENDING_PAYMENT => null,
+        if ($current === $annulled) {
+            return 'está anulada; una factura anulada no cambia de estado';
+        }
+
+        return match ($target) {
+            $invoiced => match (true) {
+                $current !== $pending => 'está '.mb_strtolower(MedicationInvoiceLifecycle::statusLabel($current)).'; solo una pendiente por cobrar se marca como facturada',
+                ! $hasNumber => 'no tiene N.º de factura registrado; regístrelo y vuelva a intentarlo',
+                default => null,
+            },
+            $paid => in_array($current, [$pending, $invoiced], true) ? null : 'ese cambio de estado no está permitido',
+            $annulled => match (true) {
+                in_array($current, [$pending, $invoiced], true) => null,
+                $current === $paid => 'está cobrada; primero deshaga el pago y luego anúlela',
+                default => 'ese cambio de estado no está permitido',
+            },
+            self::REVERT_PAYMENT => $current === $paid ? null : 'no está cobrada; no hay pago que deshacer',
+            $pending => match ($current) {
+                $invoiced => null,
+                $paid => 'está cobrada; use «Deshacer el pago»',
+                default => 'ese cambio de estado no está permitido',
+            },
             default => 'ese cambio de estado no está permitido',
         };
     }
@@ -95,7 +124,7 @@ final class MedicationInvoiceStatusChange
 
         foreach ($invoices as $invoice) {
             $number = $invoice->displayNumber();
-            $blocker = self::blocker($invoice->status, $target);
+            $blocker = self::blocker($invoice->status, $target, $invoice->hasManualNumber());
 
             if ($blocker !== null) {
                 $skipped[] = ['number' => $number, 'reason' => $blocker];
@@ -105,9 +134,11 @@ final class MedicationInvoiceStatusChange
 
             try {
                 match ($target) {
+                    OperationMedicationInvoice::STATUS_INVOICED => MedicationInvoiceLifecycle::markInvoiced($invoice, null, $user),
                     OperationMedicationInvoice::STATUS_PAID => MedicationInvoiceLifecycle::registerPayment($invoice, $data, $user),
                     OperationMedicationInvoice::STATUS_ANNULLED => MedicationInvoiceLifecycle::annul($invoice, (string) ($data['reason'] ?? ''), $user),
-                    default => MedicationInvoiceLifecycle::revertPayment($invoice, (string) ($data['reason'] ?? ''), $user),
+                    self::REVERT_PAYMENT => MedicationInvoiceLifecycle::revertPayment($invoice, (string) ($data['reason'] ?? ''), $user),
+                    default => MedicationInvoiceLifecycle::unmarkInvoiced($invoice, (string) ($data['reason'] ?? ''), $user),
                 };
                 $changed[] = $number;
             } catch (MedicationInvoiceException $exception) {

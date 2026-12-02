@@ -23,8 +23,9 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Pago y anulación de una factura de medicamentos. Solo una factura PENDIENTE POR COBRAR puede
- * pagarse o anularse; una pagada queda cerrada.
+ * Ciclo de una factura a paciente: PENDIENTE POR COBRAR → (FACTURADA) → COBRADA, o ANULADA.
+ * Solo una factura por cobrar (pendiente o facturada) puede cobrarse o anularse. FACTURADA significa
+ * que ya se le emitió la factura al cliente o a la empresa (exige el N.º de factura) y falta cobrarla.
  *
  * Anular devuelve las unidades al almacén del que salieron, deja el medicamento recetado
  * PENDIENTE (puede gestionarse de nuevo) y reabre la coordinación si estaba finalizada.
@@ -38,6 +39,10 @@ final class MedicationInvoiceLifecycle
     public const AUDIT_NUMBER_SET = 'AUDIT_OPERATIONS_MEDICATION_INVOICE_NUMBER_SET';
 
     public const AUDIT_PAYMENT_REVERTED = 'AUDIT_OPERATIONS_MEDICATION_INVOICE_PAYMENT_REVERTED';
+
+    public const AUDIT_INVOICED = 'AUDIT_OPERATIONS_MEDICATION_INVOICE_INVOICED';
+
+    public const AUDIT_INVOICED_REVERTED = 'AUDIT_OPERATIONS_MEDICATION_INVOICE_INVOICED_REVERTED';
 
     public const REVERT_REASON_MIN = 10;
 
@@ -251,8 +256,124 @@ final class MedicationInvoiceLifecycle
     }
 
     /**
-     * Deshace un pago registrado por error (solo SUPERADMIN, lo controla quien llama). La factura y su
-     * cuenta por cobrar vuelven a PENDIENTE POR COBRAR; los datos del pago quedan en la bitácora.
+     * Marca como FACTURADA una factura pendiente por cobrar: ya se le emitió la factura al cliente o a la
+     * empresa. Exige el N.º de factura: si no lo tiene, se registra aquí con las mismas reglas de siempre
+     * (no se repite). Número y marca van juntos: si algo falla no queda ninguno. La cuenta por cobrar
+     * sigue PENDIENTE (la deuda sigue abierta).
+     *
+     * @throws MedicationInvoiceException
+     */
+    public static function markInvoiced(OperationMedicationInvoice $invoice, mixed $number = null, ?User $user = null): OperationMedicationInvoice
+    {
+        $user ??= Auth::user();
+        $userName = filled($user?->name) ? (string) $user->name : 'SISTEMA';
+
+        $result = DB::transaction(function () use ($invoice, $number, $userName, $user): OperationMedicationInvoice {
+            $current = OperationMedicationInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->first();
+
+            if (! $current instanceof OperationMedicationInvoice) {
+                throw new MedicationInvoiceException('La factura ya no existe.');
+            }
+
+            if (! $current->isPendingPayment()) {
+                throw new MedicationInvoiceException('La factura '.$current->displayNumber().' está '.mb_strtolower(self::statusLabel($current->status)).': solo una pendiente por cobrar se marca como facturada.');
+            }
+
+            if (! $current->hasManualNumber()) {
+                if (self::normalizeManualNumber($number) === '') {
+                    throw new MedicationInvoiceException('La factura '.$current->displayNumber().' no tiene N.º de factura: regístrelo para marcarla como facturada.');
+                }
+
+                self::setManualNumber($current, $number, null, $user);
+            }
+
+            $locked = OperationMedicationInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
+
+            $locked->forceFill([
+                'status' => OperationMedicationInvoice::STATUS_INVOICED,
+                'invoiced_at' => now(),
+                'invoiced_by_name' => mb_substr($userName, 0, 120),
+            ])->save();
+
+            OperationMedicationInvoiceEvent::query()->create([
+                'operation_medication_invoice_id' => $locked->getKey(),
+                'event' => OperationMedicationInvoiceEvent::EVENT_INVOICED,
+                'description' => 'Marcada como facturada por '.$userName.' con el N.º de factura '.$locked->manual_invoice_number.'. Falta cobrarla.',
+                'payload' => ['number' => $locked->manual_invoice_number],
+                'user_id' => $user?->getKey(),
+                'user_name' => $userName,
+            ]);
+
+            return $locked;
+        });
+
+        SecurityAudit::log(self::AUDIT_INVOICED, MedicationInvoiceIssuer::AUDIT_ROUTE, [
+            'operation_medication_invoice_id' => $result->getKey(),
+            'number' => $result->manual_invoice_number,
+        ], $user);
+
+        return $result;
+    }
+
+    /**
+     * Quita la marca de FACTURADA (vuelve a PENDIENTE POR COBRAR). Exige motivo. El N.º de factura no se toca.
+     *
+     * @throws MedicationInvoiceException
+     */
+    public static function unmarkInvoiced(OperationMedicationInvoice $invoice, string $reason, ?User $user = null): OperationMedicationInvoice
+    {
+        $reason = trim($reason);
+
+        if (mb_strlen($reason) < self::REVERT_REASON_MIN) {
+            throw new MedicationInvoiceException('Explique por qué se quita la marca de facturada (al menos '.self::REVERT_REASON_MIN.' caracteres).');
+        }
+
+        $user ??= Auth::user();
+        $userName = filled($user?->name) ? (string) $user->name : 'SISTEMA';
+
+        $result = DB::transaction(function () use ($invoice, $reason, $userName, $user): OperationMedicationInvoice {
+            $locked = OperationMedicationInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->first();
+
+            if (! $locked instanceof OperationMedicationInvoice) {
+                throw new MedicationInvoiceException('La factura ya no existe.');
+            }
+
+            if (! $locked->isInvoiced()) {
+                throw new MedicationInvoiceException('La factura '.$locked->displayNumber().' no está facturada (está '.mb_strtolower(self::statusLabel($locked->status)).').');
+            }
+
+            $previous = ['invoiced_at' => $locked->invoiced_at?->toDateTimeString(), 'invoiced_by_name' => $locked->invoiced_by_name];
+
+            $locked->forceFill([
+                'status' => OperationMedicationInvoice::STATUS_PENDING_PAYMENT,
+                'invoiced_at' => null,
+                'invoiced_by_name' => null,
+            ])->save();
+
+            OperationMedicationInvoiceEvent::query()->create([
+                'operation_medication_invoice_id' => $locked->getKey(),
+                'event' => OperationMedicationInvoiceEvent::EVENT_INVOICED_REVERTED,
+                'description' => 'Marca de facturada quitada por '.$userName.'; vuelve a pendiente por cobrar. Motivo: '.mb_substr($reason, 0, 1500)
+                    .(filled($previous['invoiced_by_name']) ? '. La había marcado '.$previous['invoiced_by_name'] : '').'.',
+                'payload' => ['reason' => $reason, 'previous' => $previous],
+                'user_id' => $user?->getKey(),
+                'user_name' => $userName,
+            ]);
+
+            return $locked;
+        });
+
+        SecurityAudit::log(self::AUDIT_INVOICED_REVERTED, MedicationInvoiceIssuer::AUDIT_ROUTE, [
+            'operation_medication_invoice_id' => $result->getKey(),
+        ], $user);
+
+        return $result;
+    }
+
+    /**
+     * Deshace un pago registrado por error (solo SUPERADMIN, lo controla quien llama). La factura vuelve
+     * a FACTURADA si ya se le había emitido al cliente, o a PENDIENTE POR COBRAR; su cuenta por cobrar
+     * vuelve a PENDIENTE. Los datos del pago quedan en la bitácora.
      *
      * @throws MedicationInvoiceException
      */
@@ -287,8 +408,11 @@ final class MedicationInvoiceLifecycle
                 'payment_registered_by_name' => $locked->payment_registered_by_name,
             ];
 
+            // Si ya se le había emitido la factura al cliente, vuelve a FACTURADA; si no, a PENDIENTE.
+            $backTo = $locked->wasInvoiced() ? OperationMedicationInvoice::STATUS_INVOICED : OperationMedicationInvoice::STATUS_PENDING_PAYMENT;
+
             $locked->forceFill([
-                'status' => OperationMedicationInvoice::STATUS_PENDING_PAYMENT,
+                'status' => $backTo,
                 'paid_at' => null,
                 'payment_method' => null,
                 'payment_reference' => null,
@@ -302,7 +426,7 @@ final class MedicationInvoiceLifecycle
             OperationMedicationInvoiceEvent::query()->create([
                 'operation_medication_invoice_id' => $locked->getKey(),
                 'event' => OperationMedicationInvoiceEvent::EVENT_PAYMENT_REVERTED,
-                'description' => 'Pago deshecho por '.$userName.'. Motivo: '.mb_substr($reason, 0, 1500)
+                'description' => 'Pago deshecho por '.$userName.'; la factura vuelve a '.mb_strtolower(self::statusLabel($backTo)).'. Motivo: '.mb_substr($reason, 0, 1500)
                     .'. Pago anterior: '.self::paymentMethodLabel($previous['payment_method'])
                     .(filled($previous['payment_reference']) ? ', referencia '.$previous['payment_reference'] : '')
                     .(filled($previous['paid_at']) ? ', del '.Carbon::parse($previous['paid_at'])->format('d/m/Y') : '')
@@ -529,7 +653,7 @@ final class MedicationInvoiceLifecycle
             throw new MedicationInvoiceException('La factura ya no existe.');
         }
 
-        if (! $locked->isPendingPayment()) {
+        if (! $locked->isCollectable()) {
             throw new MedicationInvoiceException('La factura '.$locked->displayNumber().' ya está '.self::statusLabel($locked->status).'. Recargue la página.');
         }
 
@@ -564,6 +688,7 @@ final class MedicationInvoiceLifecycle
     {
         return match ($status) {
             OperationMedicationInvoice::STATUS_PENDING_PAYMENT => 'Pendiente por cobrar',
+            OperationMedicationInvoice::STATUS_INVOICED => 'Facturada',
             OperationMedicationInvoice::STATUS_PAID => 'Cobrada',
             OperationMedicationInvoice::STATUS_ANNULLED => 'Anulada',
             default => filled($status) ? (string) $status : '—',
@@ -574,6 +699,7 @@ final class MedicationInvoiceLifecycle
     {
         return match ($status) {
             OperationMedicationInvoice::STATUS_PENDING_PAYMENT => 'warning',
+            OperationMedicationInvoice::STATUS_INVOICED => 'info',
             OperationMedicationInvoice::STATUS_PAID => 'success',
             OperationMedicationInvoice::STATUS_ANNULLED => 'danger',
             default => 'gray',

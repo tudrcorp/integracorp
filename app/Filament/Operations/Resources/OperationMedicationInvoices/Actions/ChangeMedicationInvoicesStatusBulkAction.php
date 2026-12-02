@@ -34,6 +34,8 @@ final class ChangeMedicationInvoicesStatusBulkAction
         $paid = OperationMedicationInvoice::STATUS_PAID;
         $annulled = OperationMedicationInvoice::STATUS_ANNULLED;
         $pending = OperationMedicationInvoice::STATUS_PENDING_PAYMENT;
+        $invoiced = OperationMedicationInvoice::STATUS_INVOICED;
+        $revert = MedicationInvoiceStatusChange::REVERT_PAYMENT;
 
         return BulkAction::make('change_medication_invoices_status')
             ->label('Cambiar estado')
@@ -51,9 +53,11 @@ final class ChangeMedicationInvoicesStatusBulkAction
                     ->label('Estado nuevo')
                     ->options(MedicationInvoiceStatusChange::targetOptions())
                     ->descriptions([
-                        $paid => 'Solo las pendientes por cobrar. Todas quedan con el mismo pago (fecha, forma y referencia) y su cuenta por cobrar pasa a COBRADA.',
-                        $annulled => 'Solo las pendientes por cobrar. En las de medicamentos la existencia vuelve al almacén y los medicamentos recetados vuelven a PENDIENTE. La cuenta por cobrar queda ANULADA. No se puede deshacer.',
-                        $pending => 'Solo las cobradas: deshace un pago registrado por error. Se borran los datos del pago (quedan en el historial) y la cuenta por cobrar vuelve a PENDIENTE.',
+                        $invoiced => 'Solo las pendientes por cobrar que ya tienen N.º de factura registrado (las demás se omiten). La cuenta por cobrar sigue pendiente.',
+                        $paid => 'Las pendientes por cobrar y las facturadas. Todas quedan con el mismo pago (fecha, forma y referencia) y su cuenta por cobrar pasa a COBRADA.',
+                        $annulled => 'Las pendientes por cobrar y las facturadas. En las de medicamentos la existencia vuelve al almacén y los medicamentos recetados vuelven a PENDIENTE. La cuenta por cobrar queda ANULADA. No se puede deshacer.',
+                        $revert => 'Solo las cobradas: deshace un pago registrado por error. Vuelven a facturada si lo estaban, si no a pendiente. Los datos del pago quedan en el historial y la cuenta por cobrar vuelve a PENDIENTE.',
+                        $pending => 'Solo las facturadas: quita la marca y vuelven a pendiente por cobrar. El N.º de factura se conserva.',
                     ])
                     ->in(array_keys(MedicationInvoiceStatusChange::targetOptions()))
                     ->required()
@@ -86,16 +90,22 @@ final class ChangeMedicationInvoicesStatusBulkAction
                     ->maxLength(2000)
                     ->visible(fn (Get $get): bool => $get('status') === $paid),
                 Textarea::make('reason')
-                    ->label(fn (Get $get): string => $get('status') === $annulled ? 'Motivo de la anulación' : 'Por qué se deshace el pago')
-                    ->placeholder(fn (Get $get): string => $get('status') === $annulled
-                        ? 'Ej.: el paciente no retiró el medicamento; se cargó el producto equivocado…'
-                        : 'Ej.: el pago se registró en la factura equivocada…')
+                    ->label(fn (Get $get): string => match ($get('status')) {
+                        $annulled => 'Motivo de la anulación',
+                        $revert => 'Por qué se deshace el pago',
+                        default => 'Por qué se quita la marca de facturada',
+                    })
+                    ->placeholder(fn (Get $get): string => match ($get('status')) {
+                        $annulled => 'Ej.: el paciente no retiró el medicamento; se cargó el producto equivocado…',
+                        $revert => 'Ej.: el pago se registró en la factura equivocada…',
+                        default => 'Ej.: se marcaron por error; la factura al cliente se anuló…',
+                    })
                     ->rows(3)
                     ->minLength(MedicationInvoiceLifecycle::REVERT_REASON_MIN)
                     ->maxLength(2000)
                     ->helperText('Queda en el historial de cada factura.')
-                    ->visible(fn (Get $get): bool => in_array($get('status'), [$annulled, $pending], true))
-                    ->required(fn (Get $get): bool => in_array($get('status'), [$annulled, $pending], true)),
+                    ->visible(fn (Get $get): bool => in_array($get('status'), [$annulled, $revert, $pending], true))
+                    ->required(fn (Get $get): bool => in_array($get('status'), [$annulled, $revert, $pending], true)),
             ])
             ->deselectRecordsAfterCompletion()
             ->action(function (BulkAction $action, array $data): void {
@@ -133,7 +143,9 @@ final class ChangeMedicationInvoicesStatusBulkAction
                     return;
                 }
 
-                self::notify($result, MedicationInvoiceLifecycle::statusLabel($target));
+                self::notify($result, $target === MedicationInvoiceStatusChange::REVERT_PAYMENT
+                    ? 'sin el pago (facturadas o pendientes, según estaban)'
+                    : MedicationInvoiceLifecycle::statusLabel($target));
             });
     }
 
