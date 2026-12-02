@@ -47,6 +47,7 @@ final class MedicationInvoiceReportBuilder
     {
         return [
             OperationMedicationInvoice::STATUS_PENDING_PAYMENT => MedicationInvoiceLifecycle::statusLabel(OperationMedicationInvoice::STATUS_PENDING_PAYMENT),
+            OperationMedicationInvoice::STATUS_INVOICED => MedicationInvoiceLifecycle::statusLabel(OperationMedicationInvoice::STATUS_INVOICED),
             OperationMedicationInvoice::STATUS_PAID => MedicationInvoiceLifecycle::statusLabel(OperationMedicationInvoice::STATUS_PAID),
             OperationMedicationInvoice::STATUS_ANNULLED => MedicationInvoiceLifecycle::statusLabel(OperationMedicationInvoice::STATUS_ANNULLED),
         ];
@@ -144,12 +145,13 @@ final class MedicationInvoiceReportBuilder
     /**
      * Totales: una consulta agregada por facturas y otra por sus líneas. Montos y unidades excluyen las anuladas.
      *
-     * @return array{count: int, annulled_count: int, pending_count: int, paid_count: int, pending_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int}
+     * @return array{count: int, annulled_count: int, pending_count: int, invoiced_count: int, paid_count: int, pending_usd: float, invoiced_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int}
      */
     public static function summary(OperationReportFilters $filters): array
     {
         $annulled = OperationMedicationInvoice::STATUS_ANNULLED;
         $pending = OperationMedicationInvoice::STATUS_PENDING_PAYMENT;
+        $invoiced = OperationMedicationInvoice::STATUS_INVOICED;
         $paid = OperationMedicationInvoice::STATUS_PAID;
         $invoiceIds = self::query($filters)->select('operation_medication_invoices.id');
 
@@ -159,8 +161,10 @@ final class MedicationInvoiceReportBuilder
             ->selectRaw('COUNT(*) AS total_count')
             ->selectRaw('SUM(status = ?) AS annulled_count', [$annulled])
             ->selectRaw('SUM(status = ?) AS pending_count', [$pending])
+            ->selectRaw('SUM(status = ?) AS invoiced_count', [$invoiced])
             ->selectRaw('SUM(status = ?) AS paid_count', [$paid])
             ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS pending_usd', [$pending])
+            ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS invoiced_usd', [$invoiced])
             ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS paid_usd', [$paid])
             ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS annulled_usd', [$annulled])
             ->selectRaw('COALESCE(SUM(CASE WHEN status <> ? THEN total_usd END), 0) AS sum_usd', [$annulled])
@@ -180,8 +184,10 @@ final class MedicationInvoiceReportBuilder
             'count' => (int) ($row->total_count ?? 0),
             'annulled_count' => (int) ($row->annulled_count ?? 0),
             'pending_count' => (int) ($row->pending_count ?? 0),
+            'invoiced_count' => (int) ($row->invoiced_count ?? 0),
             'paid_count' => (int) ($row->paid_count ?? 0),
             'pending_usd' => round((float) ($row->pending_usd ?? 0), 2),
+            'invoiced_usd' => round((float) ($row->invoiced_usd ?? 0), 2),
             'paid_usd' => round((float) ($row->paid_usd ?? 0), 2),
             'annulled_usd' => round((float) ($row->annulled_usd ?? 0), 2),
             'total_usd' => round((float) ($row->sum_usd ?? 0), 2),
@@ -215,7 +221,7 @@ final class MedicationInvoiceReportBuilder
     }
 
     /**
-     * @param  array{count: int, annulled_count: int, pending_count: int, paid_count: int, pending_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int}  $summary
+     * @param  array{count: int, annulled_count: int, pending_count: int, invoiced_count: int, paid_count: int, pending_usd: float, invoiced_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int}  $summary
      * @return list<string>
      */
     private static function summaryLines(array $summary): array
@@ -223,7 +229,7 @@ final class MedicationInvoiceReportBuilder
         $usd = static fn (float $amount): string => 'US$ '.number_format($amount, 2, ',', '.');
 
         return [
-            'Pendientes por cobrar: '.$summary['pending_count'].' ('.$usd($summary['pending_usd']).') · Cobradas: '.$summary['paid_count'].' ('.$usd($summary['paid_usd']).')'
+            'Pendientes por cobrar: '.$summary['pending_count'].' ('.$usd($summary['pending_usd']).') · Facturadas: '.$summary['invoiced_count'].' ('.$usd($summary['invoiced_usd']).') · Cobradas: '.$summary['paid_count'].' ('.$usd($summary['paid_usd']).')'
                 .' · Anuladas: '.$summary['annulled_count'].' ('.$usd($summary['annulled_usd']).', no suman)',
             'Total facturado: '.$usd($summary['total_usd']).' · Bs. '.number_format($summary['total_ves'], 2, ',', '.').' · '.$summary['units'].($summary['units'] === 1 ? ' unidad.' : ' unidades.'),
         ];

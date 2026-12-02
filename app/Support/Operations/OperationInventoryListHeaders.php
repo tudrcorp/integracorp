@@ -113,6 +113,7 @@ final class OperationInventoryListHeaders
     {
         $summary = OperationsListHeaderCounts::aggregate(OperationMedicationInvoice::query(), [
             'pending' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_PENDING_PAYMENT]],
+            'invoiced' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_INVOICED]],
             'paid' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_PAID]],
             'annulled' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_ANNULLED]],
         ]);
@@ -126,6 +127,7 @@ final class OperationInventoryListHeaders
             'description' => 'Lo no cubierto que se factura al paciente: medicamentos del inventario, laboratorios, estudios y consultas con especialista. Cada factura tiene su cuenta por cobrar. Factura interna, no fiscal.',
             'stats' => [
                 ['label' => 'Pendientes por cobrar', 'value' => $summary['pending'], 'icon' => 'heroicon-m-clock', 'tone' => 'warning', 'hint' => 'Facturas emitidas que aún no se han cobrado'],
+                ['label' => 'Facturadas', 'value' => $summary['invoiced'], 'icon' => 'heroicon-m-document-check', 'tone' => 'info', 'hint' => 'Ya se le emitió la factura al cliente; falta cobrarla'],
                 ['label' => 'Cobradas', 'value' => $summary['paid'], 'icon' => 'heroicon-m-check-circle', 'tone' => 'success', 'hint' => 'Facturas con el cobro total registrado'],
                 ['label' => 'Anuladas', 'value' => $summary['annulled'], 'icon' => 'heroicon-m-no-symbol', 'tone' => 'gray', 'hint' => 'Facturas anuladas: la existencia volvió al inventario'],
             ],

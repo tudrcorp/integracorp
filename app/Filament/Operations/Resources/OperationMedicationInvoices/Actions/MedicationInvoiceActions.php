@@ -56,6 +56,11 @@ final class MedicationInvoiceActions
         return BusinessFilamentActionAccess::userCan(BusinessFilamentActionPermissionRegistry::CHANGE_MEDICATION_INVOICE_PAYER);
     }
 
+    public static function canMarkInvoiced(): bool
+    {
+        return BusinessFilamentActionAccess::userCan(BusinessFilamentActionPermissionRegistry::MARK_MEDICATION_INVOICE_INVOICED);
+    }
+
     public const MAX_EMAILS = 5;
 
     public static function previewPdf(): Action
@@ -376,13 +381,118 @@ final class MedicationInvoiceActions
         return ! (MedicationInvoicePayerChange::currentType($record) === $type && filled($record->payer_address));
     }
 
+    /**
+     * Marcar como facturada: ya se le emitió la factura al cliente o a la empresa y falta cobrarla.
+     * Exige el N.º de factura; si no lo tiene, se registra en el mismo formulario.
+     */
+    public static function markInvoiced(): Action
+    {
+        return Action::make('mark_medication_invoice_invoiced')
+            ->label('Marcar como facturada')
+            ->icon(Heroicon::OutlinedDocumentCheck)
+            ->color('info')
+            ->visible(fn (OperationMedicationInvoice $record): bool => $record->isPendingPayment() && self::canMarkInvoiced())
+            ->modalHeading(fn (OperationMedicationInvoice $record): string => 'Marcar como facturada la factura '.$record->displayNumber())
+            ->modalDescription(fn (OperationMedicationInvoice $record): string => ($record->hasManualNumber()
+                ? 'Se marca con el N.º de factura '.$record->manual_invoice_number.'. '
+                : 'Escriba el N.º de la factura que se le emitió al cliente o a la empresa. ')
+                .'La cuenta por cobrar sigue pendiente hasta que se registre el pago. Desde ahora ya no se puede cambiar a nombre de quién va.')
+            ->modalIcon(Heroicon::OutlinedDocumentCheck)
+            ->modalWidth(Width::Large)
+            ->modalSubmitActionLabel('Marcar como facturada')
+            ->schema([
+                TextInput::make('number')
+                    ->label('N.º de factura')
+                    ->placeholder('Ej.: 00012345')
+                    ->helperText('Tal como aparece en la factura. No puede repetirse con el de otra factura.')
+                    ->maxLength(OperationMedicationInvoice::MANUAL_NUMBER_MAX)
+                    ->autofocus()
+                    ->visible(fn (OperationMedicationInvoice $record): bool => ! $record->hasManualNumber())
+                    ->required(fn (OperationMedicationInvoice $record): bool => ! $record->hasManualNumber())
+                    ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail): void {
+                        $problem = MedicationInvoiceLifecycle::manualNumberProblem(MedicationInvoiceLifecycle::normalizeManualNumber($value));
+
+                        if ($problem !== null) {
+                            $fail($problem);
+                        }
+                    }),
+            ])
+            ->action(function (OperationMedicationInvoice $record, array $data, Action $action): void {
+                if (! self::canMarkInvoiced()) {
+                    Notification::make()->title('Sin permiso')->body('No tiene permiso para marcar facturas a pacientes como facturadas.')->danger()->send();
+                    $action->halt();
+                }
+
+                try {
+                    $invoiced = MedicationInvoiceLifecycle::markInvoiced($record, $data['number'] ?? null);
+                } catch (MedicationInvoiceException $exception) {
+                    Notification::make()->title('No se marcó como facturada')->body($exception->getMessage())->danger()->send();
+                    $action->halt();
+
+                    return;
+                }
+
+                $record->setRawAttributes($invoiced->getAttributes(), true);
+
+                Notification::make()
+                    ->title('Factura marcada como facturada')
+                    ->body('La factura '.$invoiced->displayNumber().' quedó FACTURADA. Falta registrar el pago.')
+                    ->success()
+                    ->send();
+            });
+    }
+
+    /**
+     * Quitar la marca de facturada: vuelve a pendiente por cobrar (con motivo). El N.º de factura no cambia.
+     */
+    public static function unmarkInvoiced(): Action
+    {
+        return Action::make('unmark_medication_invoice_invoiced')
+            ->label('Quitar marca de facturada')
+            ->icon(Heroicon::OutlinedArrowUturnLeft)
+            ->color('gray')
+            ->visible(fn (OperationMedicationInvoice $record): bool => $record->isInvoiced() && self::canMarkInvoiced())
+            ->requiresConfirmation()
+            ->modalHeading(fn (OperationMedicationInvoice $record): string => 'Quitar la marca de facturada a la factura '.$record->displayNumber())
+            ->modalDescription('Vuelve a PENDIENTE POR COBRAR. El N.º de factura se conserva. Queda en el historial con su motivo.')
+            ->modalSubmitActionLabel('Quitar la marca')
+            ->schema([
+                Textarea::make('reason')
+                    ->label('Motivo')
+                    ->placeholder('Ej.: se marcó la factura equivocada; la factura al cliente se anuló…')
+                    ->rows(2)
+                    ->minLength(MedicationInvoiceLifecycle::REVERT_REASON_MIN)
+                    ->maxLength(2000)
+                    ->required(),
+            ])
+            ->action(function (OperationMedicationInvoice $record, array $data, Action $action): void {
+                if (! self::canMarkInvoiced()) {
+                    Notification::make()->title('Sin permiso')->body('No tiene permiso para quitar la marca de facturada.')->danger()->send();
+                    $action->halt();
+                }
+
+                try {
+                    $pending = MedicationInvoiceLifecycle::unmarkInvoiced($record, (string) ($data['reason'] ?? ''));
+                } catch (MedicationInvoiceException $exception) {
+                    Notification::make()->title('No se quitó la marca')->body($exception->getMessage())->danger()->send();
+                    $action->halt();
+
+                    return;
+                }
+
+                $record->setRawAttributes($pending->getAttributes(), true);
+
+                Notification::make()->title('Marca de facturada quitada')->body('La factura '.$pending->displayNumber().' volvió a pendiente por cobrar.')->success()->send();
+            });
+    }
+
     public static function registerPayment(): Action
     {
         return Action::make('register_medication_invoice_payment')
             ->label('Registrar pago')
             ->icon(Heroicon::OutlinedBanknotes)
             ->color('success')
-            ->visible(fn (OperationMedicationInvoice $record): bool => $record->isPendingPayment() && self::canRegisterPayment())
+            ->visible(fn (OperationMedicationInvoice $record): bool => $record->isCollectable() && self::canRegisterPayment())
             ->modalHeading(fn (OperationMedicationInvoice $record): string => 'Registrar pago de la factura '.$record->displayNumber())
             ->modalDescription(fn (OperationMedicationInvoice $record): string => 'Pago total de US$ '.number_format((float) $record->total_usd, 2, '.', ',')
                 .' (Bs. '.number_format((float) $record->total_ves, 2, '.', ',').' a la tasa de emisión). La factura y su cuenta por cobrar quedan COBRADAS y ya no podrán anularse.')
@@ -442,7 +552,7 @@ final class MedicationInvoiceActions
             ->label('Anular factura')
             ->icon(Heroicon::OutlinedNoSymbol)
             ->color('danger')
-            ->visible(fn (OperationMedicationInvoice $record): bool => $record->isPendingPayment() && self::canAnnul())
+            ->visible(fn (OperationMedicationInvoice $record): bool => $record->isCollectable() && self::canAnnul())
             ->requiresConfirmation()
             ->modalHeading(fn (OperationMedicationInvoice $record): string => 'Anular la factura '.$record->displayNumber())
             ->modalDescription(fn (OperationMedicationInvoice $record): string => $record->isMedications() && ! $record->isFromQuote()

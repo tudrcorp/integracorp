@@ -166,6 +166,17 @@ class OperationMedicationInvoiceInfolist
                                     ])
                                     ->columns(4)
                                     ->columnSpanFull(),
+                                Section::make('Facturación al cliente')
+                                    ->icon(Heroicon::DocumentCheck)
+                                    ->visible(fn (OperationMedicationInvoice $record): bool => $record->wasInvoiced())
+                                    ->extraAttributes(['class' => self::SECTION_CARD])
+                                    ->schema([
+                                        TextEntry::make('manual_invoice_number')->label('N.º de factura')->placeholder('—')->copyable(),
+                                        TextEntry::make('invoiced_at')->label('Marcada como facturada')->dateTime('d/m/Y H:i'),
+                                        TextEntry::make('invoiced_by_name')->label('Por')->placeholder('—'),
+                                    ])
+                                    ->columns(3)
+                                    ->columnSpanFull(),
                                 Section::make('Anulación')
                                     ->icon(Heroicon::NoSymbol)
                                     ->visible(fn (OperationMedicationInvoice $record): bool => $record->status === OperationMedicationInvoice::STATUS_ANNULLED)
@@ -198,6 +209,8 @@ class OperationMedicationInvoiceInfolist
                                                 'SINIESTRO_REGISTRADO' => 'N.º de siniestro',
                                                 'RESPONSABLE_CAMBIADO' => 'A nombre de',
                                                 'PAGO_REVERTIDO' => 'Pago revertido',
+                                                'FACTURADA' => 'Facturada',
+                                                'FACTURADA_REVERTIDA' => 'Marca de facturada quitada',
                                                 default => $state,
                                             })
                                             ->color(fn (string $state): string => match ($state) {
@@ -209,6 +222,8 @@ class OperationMedicationInvoiceInfolist
                                                 'SINIESTRO_REGISTRADO' => 'gray',
                                                 'RESPONSABLE_CAMBIADO' => 'primary',
                                                 'PAGO_REVERTIDO' => 'warning',
+                                                'FACTURADA' => 'info',
+                                                'FACTURADA_REVERTIDA' => 'warning',
                                                 default => 'gray',
                                             })
                                             ->columnSpan(1),

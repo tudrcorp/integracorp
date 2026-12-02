@@ -20,6 +20,9 @@ class OperationMedicationInvoice extends Model
 
     public const STATUS_PENDING_PAYMENT = 'PENDIENTE_PAGO';
 
+    /** Ya se le emitió la factura al cliente o a la empresa (tiene N.º de factura) y falta cobrarla. */
+    public const STATUS_INVOICED = 'FACTURADA';
+
     public const STATUS_PAID = 'PAGADA';
 
     public const STATUS_ANNULLED = 'ANULADA';
@@ -77,6 +80,8 @@ class OperationMedicationInvoice extends Model
         'payment_notes',
         'payment_registered_at',
         'payment_registered_by_name',
+        'invoiced_at',
+        'invoiced_by_name',
         'annulled_at',
         'annulled_by_name',
         'annulment_reason',
@@ -95,6 +100,7 @@ class OperationMedicationInvoice extends Model
             'manual_invoice_number_set_at' => 'datetime',
             'paid_at' => 'date',
             'payment_registered_at' => 'datetime',
+            'invoiced_at' => 'datetime',
             'annulled_at' => 'datetime',
         ];
     }
@@ -183,6 +189,27 @@ class OperationMedicationInvoice extends Model
     public function isPendingPayment(): bool
     {
         return $this->status === self::STATUS_PENDING_PAYMENT;
+    }
+
+    public function isInvoiced(): bool
+    {
+        return $this->status === self::STATUS_INVOICED;
+    }
+
+    /**
+     * Falta cobrarla: pendiente por cobrar o facturada. Solo estas se cobran o se anulan.
+     */
+    public function isCollectable(): bool
+    {
+        return $this->isPendingPayment() || $this->isInvoiced();
+    }
+
+    /**
+     * Ya se le emitió la factura al cliente (está o estuvo facturada antes de cobrarse).
+     */
+    public function wasInvoiced(): bool
+    {
+        return $this->invoiced_at !== null;
     }
 
     /**

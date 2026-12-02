@@ -57,6 +57,10 @@ class ViewOperationMedicationInvoice extends ViewRecord
                         ->after(fn () => $this->refreshInvoice()),
                 ])->dropdown(false),
                 ActionGroup::make([
+                    MedicationInvoiceActions::markInvoiced()
+                        ->after(fn () => $this->refreshInvoice()),
+                    MedicationInvoiceActions::unmarkInvoiced()
+                        ->after(fn () => $this->refreshInvoice()),
                     MedicationInvoiceActions::registerPayment()
                         ->after(fn () => $this->refreshInvoice()),
                     MedicationInvoiceActions::annul()
