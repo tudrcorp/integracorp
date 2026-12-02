@@ -37,6 +37,10 @@ final class MedicationInvoiceLifecycle
 
     public const AUDIT_NUMBER_SET = 'AUDIT_OPERATIONS_MEDICATION_INVOICE_NUMBER_SET';
 
+    public const AUDIT_PAYMENT_REVERTED = 'AUDIT_OPERATIONS_MEDICATION_INVOICE_PAYMENT_REVERTED';
+
+    public const REVERT_REASON_MIN = 10;
+
     public const RESTOCK_ENTRY_TYPE = 'REPOSICIÓN DE INVENTARIO';
 
     /**
@@ -240,6 +244,81 @@ final class MedicationInvoiceLifecycle
         SecurityAudit::log(self::AUDIT_PAID, MedicationInvoiceIssuer::AUDIT_ROUTE, [
             'operation_medication_invoice_id' => $result->getKey(),
             'payment_method' => $method,
+            'total_usd' => (float) $result->total_usd,
+        ], $user);
+
+        return $result;
+    }
+
+    /**
+     * Deshace un pago registrado por error (solo SUPERADMIN, lo controla quien llama). La factura y su
+     * cuenta por cobrar vuelven a PENDIENTE POR COBRAR; los datos del pago quedan en la bitácora.
+     *
+     * @throws MedicationInvoiceException
+     */
+    public static function revertPayment(OperationMedicationInvoice $invoice, string $reason, ?User $user = null): OperationMedicationInvoice
+    {
+        $reason = trim($reason);
+
+        if (mb_strlen($reason) < self::REVERT_REASON_MIN) {
+            throw new MedicationInvoiceException('Explique por qué se deshace el pago (al menos '.self::REVERT_REASON_MIN.' caracteres).');
+        }
+
+        $user ??= Auth::user();
+        $userName = filled($user?->name) ? (string) $user->name : 'SISTEMA';
+
+        [$result, $previous] = DB::transaction(function () use ($invoice, $reason, $userName, $user): array {
+            $locked = OperationMedicationInvoice::query()->whereKey($invoice->getKey())->lockForUpdate()->first();
+
+            if (! $locked instanceof OperationMedicationInvoice) {
+                throw new MedicationInvoiceException('La factura ya no existe.');
+            }
+
+            if ($locked->status !== OperationMedicationInvoice::STATUS_PAID) {
+                throw new MedicationInvoiceException('La factura '.$locked->displayNumber().' no está cobrada (está '.self::statusLabel($locked->status).').');
+            }
+
+            $previous = [
+                'paid_at' => $locked->paid_at?->toDateString(),
+                'payment_method' => $locked->payment_method,
+                'payment_reference' => $locked->payment_reference,
+                'payment_notes' => $locked->payment_notes,
+                'payment_registered_at' => $locked->payment_registered_at?->toDateTimeString(),
+                'payment_registered_by_name' => $locked->payment_registered_by_name,
+            ];
+
+            $locked->forceFill([
+                'status' => OperationMedicationInvoice::STATUS_PENDING_PAYMENT,
+                'paid_at' => null,
+                'payment_method' => null,
+                'payment_reference' => null,
+                'payment_notes' => null,
+                'payment_registered_at' => null,
+                'payment_registered_by_name' => null,
+            ])->save();
+
+            self::syncReceivable($locked, OperationAccountsReceivable::STATUS_PENDING_PAYMENT, $userName);
+
+            OperationMedicationInvoiceEvent::query()->create([
+                'operation_medication_invoice_id' => $locked->getKey(),
+                'event' => OperationMedicationInvoiceEvent::EVENT_PAYMENT_REVERTED,
+                'description' => 'Pago deshecho por '.$userName.'. Motivo: '.mb_substr($reason, 0, 1500)
+                    .'. Pago anterior: '.self::paymentMethodLabel($previous['payment_method'])
+                    .(filled($previous['payment_reference']) ? ', referencia '.$previous['payment_reference'] : '')
+                    .(filled($previous['paid_at']) ? ', del '.Carbon::parse($previous['paid_at'])->format('d/m/Y') : '')
+                    .(filled($previous['payment_registered_by_name']) ? ', registrado por '.$previous['payment_registered_by_name'] : '').'.',
+                'payload' => ['reason' => $reason, 'previous_payment' => $previous],
+                'user_id' => $user?->getKey(),
+                'user_name' => $userName,
+            ]);
+
+            return [$locked, $previous];
+        });
+
+        SecurityAudit::log(self::AUDIT_PAYMENT_REVERTED, MedicationInvoiceIssuer::AUDIT_ROUTE, [
+            'operation_medication_invoice_id' => $result->getKey(),
+            'previous_payment_method' => $previous['payment_method'],
+            'previous_paid_at' => $previous['paid_at'],
             'total_usd' => (float) $result->total_usd,
         ], $user);
 

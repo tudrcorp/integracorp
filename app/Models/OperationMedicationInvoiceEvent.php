@@ -27,6 +27,9 @@ class OperationMedicationInvoiceEvent extends Model
     /** El analista cambió a nombre de quién va la factura (paciente o grupo corporativo). */
     public const EVENT_PAYER_CHANGED = 'RESPONSABLE_CAMBIADO';
 
+    /** El SUPERADMIN deshizo un pago registrado por error: la factura vuelve a PENDIENTE POR COBRAR. */
+    public const EVENT_PAYMENT_REVERTED = 'PAGO_REVERTIDO';
+
     public const UPDATED_AT = null;
 
     protected $table = 'operation_medication_invoice_events';
