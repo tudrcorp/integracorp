@@ -197,6 +197,7 @@ class OperationMedicationInvoiceInfolist
                                                 'NUMERO_REGISTRADO' => 'N.º de factura',
                                                 'SINIESTRO_REGISTRADO' => 'N.º de siniestro',
                                                 'RESPONSABLE_CAMBIADO' => 'A nombre de',
+                                                'PAGO_REVERTIDO' => 'Pago revertido',
                                                 default => $state,
                                             })
                                             ->color(fn (string $state): string => match ($state) {
@@ -207,6 +208,7 @@ class OperationMedicationInvoiceInfolist
                                                 'NUMERO_REGISTRADO' => 'warning',
                                                 'SINIESTRO_REGISTRADO' => 'gray',
                                                 'RESPONSABLE_CAMBIADO' => 'primary',
+                                                'PAGO_REVERTIDO' => 'warning',
                                                 default => 'gray',
                                             })
                                             ->columnSpan(1),

@@ -3,6 +3,7 @@
 namespace App\Filament\Operations\Resources\OperationMedicationInvoices\Tables;
 
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ChangeMedicationInvoicesPayerBulkAction;
+use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ChangeMedicationInvoicesStatusBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ExportMedicationInvoicesBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\MedicationInvoiceActions;
 use App\Models\OperationMedicationInvoice;
@@ -149,6 +150,7 @@ class OperationMedicationInvoicesTable
                 BulkActionGroup::make([
                     ExportMedicationInvoicesBulkAction::make(),
                     ChangeMedicationInvoicesPayerBulkAction::make(),
+                    ChangeMedicationInvoicesStatusBulkAction::make(),
                 ]),
             ])
             ->emptyStateHeading('Aún no hay facturas a pacientes')
