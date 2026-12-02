@@ -8,6 +8,7 @@ use App\Support\CrmInbox\CrmInboxPulse;
 use Database\Factories\CrmHandoffEnvelopeFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class CrmHandoffEnvelope extends Model
 {
@@ -56,6 +57,18 @@ class CrmHandoffEnvelope extends Model
     {
         static::saved(fn () => CrmInboxPulse::bump());
         static::deleted(fn () => CrmInboxPulse::bump());
+    }
+
+    /**
+     * Etiquetas que el equipo le puso a este caso.
+     *
+     * @return BelongsToMany<CrmTag, $this>
+     */
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(CrmTag::class, 'crm_handoff_envelope_tag')
+            ->withPivot('tagged_by')
+            ->withTimestamps();
     }
 
     protected function casts(): array

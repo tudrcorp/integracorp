@@ -53,6 +53,7 @@ final class CrmInboxQueue
         $names = self::assigneeNames($envelopes);
         $replies = self::lastReplies($envelopes);
         $quotes = self::lastQuotes($envelopes);
+        $tags = CrmInboxTags::forEnvelopes($envelopes->pluck('id')->map(fn (mixed $id): int => (int) $id)->all());
         $rows = $envelopes
             ->map(fn (CrmHandoffEnvelope $envelope): array => [
                 ...CrmInboxCase::row(
@@ -63,6 +64,7 @@ final class CrmInboxQueue
                 'last_reply_at' => $replies[(string) $envelope->handoff_id]['at'] ?? null,
                 'last_reply_text' => $replies[(string) $envelope->handoff_id]['text'] ?? null,
                 'last_quote' => $quotes[(string) $envelope->handoff_id] ?? null,
+                'tags' => $tags[(int) $envelope->id] ?? [],
             ])
             ->map(fn (array $row): array => [...$row, 'stale' => self::stale($row, $now)])
             ->all();
@@ -162,7 +164,12 @@ final class CrmInboxQueue
             }
         }
 
-        return [...$detail, 'last_reply_at' => $lastReply, 'stale' => self::stale([...$detail, 'last_reply_at' => $lastReply], $now)];
+        return [
+            ...$detail,
+            'last_reply_at' => $lastReply,
+            'stale' => self::stale([...$detail, 'last_reply_at' => $lastReply], $now),
+            'tags' => CrmInboxTags::forEnvelopes([(int) $envelope->id])[(int) $envelope->id] ?? [],
+        ];
     }
 
     /**
@@ -202,7 +209,7 @@ final class CrmInboxQueue
             )->first();
         }
 
-        return md5((string) json_encode([$handoffId, (array) $board, $thread !== null ? (array) $thread : null]));
+        return md5((string) json_encode([$handoffId, (array) $board, $thread !== null ? (array) $thread : null, CrmInboxTags::signature()]));
     }
 
     /**

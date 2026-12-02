@@ -787,6 +787,22 @@
         .crm-tag.is-follow { background: var(--crm-sol-bg); color: var(--crm-sol); }
         .crm-tag.is-follow.is-due { background: var(--crm-warn-bg); color: var(--crm-warn); font-weight: 650; }
         .crm-tag.is-stale { background: var(--crm-fail-bg); color: var(--crm-fail); font-weight: 650; }
+        /* Etiquetas del catálogo (SUPERADMIN): color sólido con texto blanco, se lee igual en claro y oscuro. */
+        .crm-label { display: inline-flex; align-items: center; max-width: 11rem; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; line-height: 16px; color: #fff; background: var(--crm-label, #4b5563); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .crm-labels-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+        .crm-labels-bar > small { font-size: 11px; color: var(--crm-faint); margin-right: 2px; }
+        .crm-label-filter { border: 0; cursor: pointer; opacity: .55; transition: opacity .12s, box-shadow .12s; }
+        .crm-label-filter:hover, .crm-label-filter:focus-visible { opacity: .85; }
+        .crm-label-filter[aria-pressed='true'] { opacity: 1; box-shadow: 0 0 0 2px var(--crm-panel), 0 0 0 4px var(--crm-label, #4b5563); }
+        .crm-label-filter b { font-weight: 700; margin-left: 4px; opacity: .85; }
+        .crm-label-add { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--crm-line); background: none; color: var(--crm-muted); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+        .crm-label-add:hover, .crm-label-add:focus-visible { border-style: solid; color: var(--crm-ink, inherit); }
+        .crm-label-menu { left: 0; right: auto; top: calc(100% + 6px); z-index: 30; max-height: 19rem; overflow-y: auto; }
+        .crm-label-menu button { align-items: center; }
+        .crm-label-menu button:disabled { opacity: .45; cursor: not-allowed; }
+        .crm-label-menu .crm-label-check { width: 16px; height: 16px; flex: 0 0 16px; border-radius: 4px; border: 1.5px solid var(--crm-line); display: grid; place-items: center; color: #fff; }
+        .crm-label-menu button[aria-checked='true'] .crm-label-check { background: var(--crm-label, #4b5563); border-color: var(--crm-label, #4b5563); }
+        .crm-label-menu small { display: block; padding: 4px 10px 6px; color: var(--crm-faint); font-size: 11px; }
         .crm-relay { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--crm-line); background: var(--crm-raised); }
         .crm-relay .crm-hint { flex: 1 1 14rem; }
         .crm-follow-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--crm-line-strong); border-radius: 12px; background: var(--crm-raised); }
@@ -861,6 +877,7 @@
         x-data="{
             q: '',
             filter: 'all',
+            tag: '',
             sideOpen: true,
             now: Date.now(),
             skew: 0,
@@ -954,7 +971,11 @@
                 const text = (el.dataset.find || '').toLocaleLowerCase();
                 if (needle !== '' && !text.includes(needle)) return false;
                 if (this.filter !== 'all' && el.closest('[data-lane]')?.dataset.lane !== this.filter) return false;
+                if (this.tag !== '' && !(el.dataset.tags || '').includes(',' + this.tag + ',')) return false;
                 return true;
+            },
+            setTag(value) {
+                this.tag = this.tag === String(value) ? '' : String(value);
             },
             setFilter(value) {
                 this.filter = this.filter === value ? 'all' : value;
@@ -1331,6 +1352,41 @@
                         @endforeach
                     </div>
 
+                    @php
+                        $usedLabels = [];
+                        foreach ($rows as $labelRow) {
+                            foreach ($labelRow['tags'] ?? [] as $label) {
+                                $usedLabels[$label['id']] ??= [...$label, 'count' => 0];
+                                $usedLabels[$label['id']]['count']++;
+                            }
+                        }
+                        uasort($usedLabels, fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+                    @endphp
+                    @if ($usedLabels !== [])
+                        <div class="crm-labels-bar" role="group" aria-label="Filtrar por etiqueta">
+                            <small>Etiquetas</small>
+                            @foreach ($usedLabels as $label)
+                                <button
+                                    type="button"
+                                    class="crm-label crm-label-filter"
+                                    style="--crm-label: {{ $label['hex'] }}"
+                                    wire:key="label-filter-{{ $label['id'] }}"
+                                    x-on:click="setTag(@js((string) $label['id']))"
+                                    x-bind:aria-pressed="tag === @js((string) $label['id'])"
+                                    aria-pressed="false"
+                                    title="Mostrar solo «{{ $label['name'] }}». Otro clic muestra todo."
+                                >{{ $label['name'] }}<b class="crm-num">{{ $label['count'] }}</b></button>
+                            @endforeach
+                            <button type="button" class="crm-link" x-cloak x-show="tag !== ''" x-on:click="tag = ''">Ver todas</button>
+                        </div>
+                    @else
+                        {{-- La etiqueta filtrada ya no está en ninguna conversación de la cola: que no quede la lista vacía sin explicación. --}}
+                        <div class="crm-labels-bar" x-cloak x-show="tag !== ''">
+                            <small>Ninguna conversación tiene esa etiqueta ahora.</small>
+                            <button type="button" class="crm-link" x-on:click="tag = ''">Ver todas</button>
+                        </div>
+                    @endif
+
                     <div class="crm-search" wire:ignore>
                         <input type="search" x-ref="search" x-model="q" placeholder="Buscar nombre, teléfono o mensaje" aria-label="Buscar en la cola" autocomplete="off" x-on:keydown.escape="q = ''; $el.blur()">
                         <span class="crm-kbd" aria-hidden="true">/</span>
@@ -1379,7 +1435,8 @@
                                     type="button"
                                     wire:key="handoff-{{ $row['handoff_id'] }}"
                                     data-handoff="{{ $row['handoff_id'] }}"
-                                    data-find="{{ $row['name'] }} {{ $row['phone_label'] }} {{ $row['last_line'] }}"
+                                    data-find="{{ $row['name'] }} {{ $row['phone_label'] }} {{ $row['last_line'] }} {{ implode(' ', array_column($row['tags'] ?? [], 'name')) }}"
+                                    data-tags=",{{ implode(',', array_column($row['tags'] ?? [], 'id')) }},"
                                     data-assigned="{{ $row['assigned_to'] ?? '' }}"
                                     data-taker="{{ $row['taken_by'] ?? '' }}"
                                     data-since="{{ $row['waiting_since'] ?? '' }}"
@@ -1424,6 +1481,9 @@
                                         </span>
                                     </span>
                                     <span class="crm-row-tags">
+                                        @foreach ($row['tags'] ?? [] as $label)
+                                            <span class="crm-label" style="--crm-label: {{ $label['hex'] }}" title="Etiqueta: {{ $label['name'] }}">{{ $label['name'] }}</span>
+                                        @endforeach
                                         @if ($row['last_quote'] ?? null)
                                             <span class="crm-tag is-doc">{{ \Illuminate\Support\Str::limit(str_replace(' al año', '', $row['last_quote']), 34) }}</span>
                                         @endif
@@ -1510,6 +1570,45 @@
                                     @endif
                                 @endif
                                 <span class="crm-chip-soft">{{ $case['area_label'] }}</span>
+                                @foreach ($case['tags'] ?? [] as $label)
+                                    <span class="crm-label" style="--crm-label: {{ $label['hex'] }}" wire:key="case-label-{{ $case['handoff_id'] }}-{{ $label['id'] }}">{{ $label['name'] }}</span>
+                                @endforeach
+                                @if ($tagCatalog !== [])
+                                    @php
+                                        $caseLabelIds = array_column($case['tags'] ?? [], 'id');
+                                        $caseLabelsFull = count($caseLabelIds) >= $tagMax;
+                                    @endphp
+                                    <span class="crm-menu-wrap" x-data="{ open: false }" x-on:keydown.escape.stop="open = false" x-on:click.outside="open = false" wire:key="case-labels-{{ $case['handoff_id'] }}">
+                                        <button type="button" class="crm-label-add" x-on:click="open = !open" x-bind:aria-expanded="open" aria-haspopup="true" title="Poner o quitar etiquetas para ubicar esta conversación">
+                                            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2.5 8.6V3.5a1 1 0 011-1h5.1l5 5a1 1 0 010 1.4l-4.7 4.7a1 1 0 01-1.4 0z"/><circle cx="5.5" cy="5.5" r="1"/></svg>
+                                            {{ $caseLabelIds === [] ? 'Etiquetar' : 'Etiquetas' }}
+                                        </button>
+                                        <div class="crm-menu crm-label-menu" x-cloak x-show="open" x-transition.origin.top.left role="menu" aria-label="Etiquetas de la conversación">
+                                            <small>Toca para poner o quitar. Hasta {{ $tagMax }} por conversación; las ve todo el equipo.</small>
+                                            @foreach ($tagCatalog as $label)
+                                                @php $checked = in_array($label['id'], $caseLabelIds, true); @endphp
+                                                <button
+                                                    type="button"
+                                                    role="menuitemcheckbox"
+                                                    aria-checked="{{ $checked ? 'true' : 'false' }}"
+                                                    style="--crm-label: {{ $label['hex'] }}"
+                                                    wire:key="case-label-opt-{{ $case['handoff_id'] }}-{{ $label['id'] }}"
+                                                    wire:click="toggleTag({{ $label['id'] }})"
+                                                    wire:loading.attr="disabled"
+                                                    wire:target="toggleTag"
+                                                    @if (! $checked && $caseLabelsFull) disabled title="Ya tiene {{ $tagMax }} etiquetas: quita una para poner esta" @endif
+                                                >
+                                                    <span class="crm-label-check" aria-hidden="true">
+                                                        @if ($checked)
+                                                            <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3.5 8.5l3 3 6-7"/></svg>
+                                                        @endif
+                                                    </span>
+                                                    <span class="crm-label">{{ $label['name'] }}</span>
+                                                </button>
+                                            @endforeach
+                                        </div>
+                                    </span>
+                                @endif
                                 @if ($case['follow_up_label'] ?? null)
                                     <span class="crm-tag is-follow {{ $case['follow_up_due'] ? 'is-due' : '' }}" title="{{ $case['follow_up_note'] ?? 'Recordatorio' }}">{{ $case['follow_up_due'] ? 'Recordatorio vencido' : 'Recordar '.$case['follow_up_label'] }}@if ($case['follow_up_note'] ?? null) · {{ \Illuminate\Support\Str::limit($case['follow_up_note'], 40) }}@endif</span>
                                 @endif

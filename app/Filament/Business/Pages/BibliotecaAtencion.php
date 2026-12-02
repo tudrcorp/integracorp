@@ -6,13 +6,16 @@ namespace App\Filament\Business\Pages;
 
 use App\Models\CrmDocument;
 use App\Models\CrmQuickReply;
+use App\Models\CrmTag;
 use App\Models\User;
 use App\Support\CrmInbox\CrmInboxAreas;
 use App\Support\CrmInbox\CrmInboxLibrary;
 use App\Support\CrmInbox\CrmInboxSupervisor;
+use App\Support\CrmInbox\CrmInboxTags;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -27,9 +30,11 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Url;
 use Throwable;
 
@@ -47,6 +52,7 @@ class BibliotecaAtencion extends Page implements HasTable
     public const TABS = [
         'respuestas' => 'Respuestas rápidas',
         'documentos' => 'Documentos',
+        'etiquetas' => 'Etiquetas',
     ];
 
     protected static ?string $navigationLabel = 'Biblioteca de atención';
@@ -90,19 +96,39 @@ class BibliotecaAtencion extends Page implements HasTable
 
     public function mount(): void
     {
-        if (! isset(self::TABS[$this->tab])) {
+        if (! isset($this->tabs()[$this->tab])) {
             $this->tab = 'respuestas';
         }
     }
 
+    /**
+     * Pestañas que ve este usuario. «Etiquetas» solo la administra el SUPERADMIN.
+     *
+     * @return array<string, string>
+     */
+    public function tabs(): array
+    {
+        $tabs = self::TABS;
+
+        if (! CrmInboxTags::canManage(Auth::user() instanceof User ? Auth::user() : null) || ! CrmInboxTags::ready()) {
+            unset($tabs['etiquetas']);
+        }
+
+        return $tabs;
+    }
+
     public function selectTab(string $tab): void
     {
-        $this->tab = isset(self::TABS[$tab]) ? $tab : 'respuestas';
+        $this->tab = isset($this->tabs()[$tab]) ? $tab : 'respuestas';
         $this->resetTable();
     }
 
     public function table(Table $table): Table
     {
+        if ($this->tab === 'etiquetas' && isset($this->tabs()['etiquetas'])) {
+            return $this->tagsTable($table);
+        }
+
         $documents = $this->tab === 'documentos';
         $areas = CrmInboxAreas::forPanel(static::panelKey());
 
@@ -361,6 +387,194 @@ class BibliotecaAtencion extends Page implements HasTable
             'sort' => max(0, min(999, (int) ($data['sort'] ?? 0))),
             'active' => (bool) ($data['active'] ?? true),
         ];
+    }
+
+    private function tagsTable(Table $table): Table
+    {
+        return $table
+            ->query(fn (): Builder => CrmTag::query()->withCount([
+                'envelopes as open_count' => fn (Builder $query) => $query->whereNull('closed_at')->whereNull('released_at'),
+                'envelopes as total_count',
+            ]))
+            ->defaultSort('name')
+            ->paginated([25, 50])
+            ->emptyStateHeading('Sin etiquetas todavía')
+            ->emptyStateDescription('Crea las etiquetas que el equipo usará para ubicar conversaciones: «Urgente», «Espera pago», «Récipe vencido»…')
+            ->columns([
+                TextColumn::make('name')->label('Etiqueta')->searchable()->sortable()
+                    ->formatStateUsing(fn (CrmTag $record): HtmlString => self::tagChip((string) $record->name, (string) $record->color)),
+                TextColumn::make('color')->label('Color')->formatStateUsing(fn (?string $state): string => CrmInboxTags::COLORS[CrmInboxTags::color($state)]['label']),
+                TextColumn::make('open_count')->label('Conversaciones abiertas')->numeric()->sortable(),
+                TextColumn::make('total_count')->label('Total (con historial)')->numeric()->sortable(),
+                TextColumn::make('updated_at')->label('Actualizada')->since()->sortable(),
+            ])
+            ->headerActions([$this->createTagAction()])
+            ->recordActions([$this->editTagAction(), $this->deleteTagAction()]);
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function tagSchema(): array
+    {
+        $options = [];
+
+        foreach (CrmInboxTags::COLORS as $key => $color) {
+            $options[$key] = self::tagChip($color['label'], $key);
+        }
+
+        return [
+            TextInput::make('name')
+                ->label('Nombre')
+                ->required()
+                ->maxLength(CrmInboxTags::NAME_MAX)
+                ->placeholder('Urgente, Espera pago, Récipe vencido…')
+                ->helperText('Corto y claro: así lo ve el analista en la lista de conversaciones.'),
+            Radio::make('color')
+                ->label('Color')
+                ->options($options)
+                ->default('blue')
+                ->required()
+                ->inline()
+                ->in(array_keys(CrmInboxTags::COLORS)),
+        ];
+    }
+
+    private function createTagAction(): Action
+    {
+        return Action::make('createTag')
+            ->label('Nueva etiqueta')
+            ->icon('heroicon-o-plus')
+            ->modalHeading('Nueva etiqueta')
+            ->modalDescription('Queda disponible para todos los analistas, en las tres bandejas.')
+            ->visible(fn (): bool => CrmInboxTags::canManage($this->viewer()))
+            ->schema($this->tagSchema())
+            ->action(function (array $data, Action $action): void {
+                abort_unless(CrmInboxTags::canManage($this->viewer()), 403);
+                $name = $this->validTagName($data, null, $action);
+
+                try {
+                    CrmTag::query()->create([
+                        'name' => $name,
+                        'color' => CrmInboxTags::color($data['color'] ?? null),
+                        'created_by' => Auth::id(),
+                        'updated_by' => Auth::id(),
+                    ]);
+                } catch (UniqueConstraintViolationException) {
+                    $this->duplicateTag($name, $action);
+                }
+
+                Notification::make()->title('Etiqueta creada')->body('Los analistas ya pueden ponerla en sus conversaciones.')->success()->send();
+            });
+    }
+
+    private function editTagAction(): Action
+    {
+        return Action::make('editTag')
+            ->label('Editar')
+            ->icon('heroicon-o-pencil-square')
+            ->modalHeading('Editar etiqueta')
+            ->modalDescription('El cambio se ve al momento en todas las conversaciones que la tienen.')
+            ->visible(fn (): bool => CrmInboxTags::canManage($this->viewer()))
+            ->fillForm(fn (CrmTag $record): array => ['name' => $record->name, 'color' => CrmInboxTags::color($record->color)])
+            ->schema($this->tagSchema())
+            ->action(function (CrmTag $record, array $data, Action $action): void {
+                abort_unless(CrmInboxTags::canManage($this->viewer()), 403);
+                $name = $this->validTagName($data, (int) $record->getKey(), $action);
+
+                try {
+                    $record->update([
+                        'name' => $name,
+                        'color' => CrmInboxTags::color($data['color'] ?? null),
+                        'updated_by' => Auth::id(),
+                    ]);
+                } catch (UniqueConstraintViolationException) {
+                    $this->duplicateTag($name, $action);
+                }
+
+                Notification::make()->title('Etiqueta actualizada')->success()->send();
+            });
+    }
+
+    private function deleteTagAction(): Action
+    {
+        return Action::make('deleteTag')
+            ->label('Eliminar')
+            ->icon('heroicon-o-trash')
+            ->color('danger')
+            ->visible(fn (): bool => CrmInboxTags::canManage($this->viewer()))
+            ->requiresConfirmation()
+            ->modalHeading(fn (CrmTag $record): string => '¿Eliminar la etiqueta «'.$record->name.'»?')
+            ->modalDescription(function (CrmTag $record): string {
+                $usage = CrmInboxTags::usage((int) $record->getKey());
+
+                if ($usage['total'] === 0) {
+                    return 'Nadie la está usando. Deja de aparecer para los analistas.';
+                }
+
+                return 'La tienen '.$usage['open'].' '.($usage['open'] === 1 ? 'conversación abierta' : 'conversaciones abiertas')
+                    .($usage['total'] > $usage['open'] ? ' y '.($usage['total'] - $usage['open']).' del historial' : '')
+                    .'. Se quitará de todas y no se puede deshacer.';
+            })
+            ->modalSubmitActionLabel('Eliminar')
+            ->action(function (CrmTag $record): void {
+                abort_unless(CrmInboxTags::canManage($this->viewer()), 403);
+
+                DB::transaction(function () use ($record): void {
+                    DB::table('crm_handoff_envelope_tag')->where('crm_tag_id', $record->getKey())->delete();
+                    $record->delete();
+                });
+
+                Notification::make()->title('Etiqueta eliminada')->body('Se quitó de todas las conversaciones.')->success()->send();
+            });
+    }
+
+    /**
+     * Nombre limpio y sin repetir. Si no sirve, avisa y deja el formulario abierto.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function validTagName(array $data, ?int $ignoreId, Action $action): string
+    {
+        $name = CrmInboxTags::name((string) ($data['name'] ?? ''));
+
+        if ($name === '') {
+            Notification::make()->title('Escribe el nombre de la etiqueta')->danger()->send();
+            $action->halt();
+        }
+
+        if (CrmInboxTags::nameTaken($name, $ignoreId)) {
+            $this->duplicateTag($name, $action);
+        }
+
+        return $name;
+    }
+
+    private function duplicateTag(string $name, Action $action): never
+    {
+        Notification::make()->title('Ya existe una etiqueta «'.$name.'»')->body('Usa otro nombre o edita la que ya existe.')->danger()->send();
+        $action->halt();
+
+        throw new \LogicException('halt');
+    }
+
+    private function viewer(): ?User
+    {
+        $user = Auth::user();
+
+        return $user instanceof User ? $user : null;
+    }
+
+    /**
+     * Chip con el color de la etiqueta, igual al que ve el analista en la bandeja.
+     */
+    public static function tagChip(string $name, ?string $color): HtmlString
+    {
+        return new HtmlString(sprintf(
+            '<span style="display:inline-flex;align-items:center;max-width:100%%;padding:2px 10px;border-radius:9999px;background:%s;color:#fff;font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">%s</span>',
+            e(CrmInboxTags::hex($color)),
+            e($name),
+        ));
     }
 
     /**
