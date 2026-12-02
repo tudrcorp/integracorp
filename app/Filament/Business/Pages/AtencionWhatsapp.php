@@ -35,6 +35,7 @@ use App\Support\CrmInbox\CrmInboxPulse;
 use App\Support\CrmInbox\CrmInboxQueue;
 use App\Support\CrmInbox\CrmInboxQuote;
 use App\Support\CrmInbox\CrmInboxSupervisor;
+use App\Support\CrmInbox\CrmInboxTags;
 use App\Support\CrmInbox\CrmInboxWatch;
 use App\Support\CrmInbox\CrmIncomingAlerts;
 use App\Support\CrmInbox\CrmPushSubscriptions;
@@ -798,6 +799,38 @@ class AtencionWhatsapp extends Page
         }
     }
 
+    /**
+     * Pone o quita una etiqueta del catálogo en el caso abierto. Puede hacerlo cualquiera que vea el caso.
+     */
+    public function toggleTag(int $tagId): void
+    {
+        $envelope = $this->selectedEnvelope();
+
+        if ($envelope === null || $tagId <= 0) {
+            return;
+        }
+
+        $result = CrmInboxTags::toggle($envelope, $tagId, $this->analystId());
+
+        if ($result['ok'] === true) {
+            return;
+        }
+
+        Notification::make()
+            ->title(match ($result['reason']) {
+                'limit' => 'Máximo '.CrmInboxTags::MAX_PER_CASE.' etiquetas por conversación',
+                'closed' => 'Esta conversación ya no está abierta',
+                default => 'Esa etiqueta ya no existe',
+            })
+            ->body(match ($result['reason']) {
+                'limit' => 'Quita una de las que tiene para poner otra.',
+                'closed' => 'Se cerró o volvió al bot mientras la tenías abierta.',
+                default => 'El administrador la eliminó. La lista ya está actualizada.',
+            })
+            ->warning()
+            ->send();
+    }
+
     public function countReply(int $id): void
     {
         CrmInboxLibrary::countReply($id);
@@ -1350,6 +1383,8 @@ class AtencionWhatsapp extends Page
             'followUpPresets' => CrmHandoffFollowUp::PRESETS,
             'abandonMinutes' => CrmInboxWatch::abandonMinutes(),
             'supervisionUrl' => $this->isSupervisor() ? $this->supervisionUrl() : null,
+            'tagCatalog' => CrmInboxTags::catalog(),
+            'tagMax' => CrmInboxTags::MAX_PER_CASE,
         ];
     }
 
