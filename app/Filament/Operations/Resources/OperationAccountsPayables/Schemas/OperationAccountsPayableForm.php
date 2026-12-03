@@ -180,7 +180,7 @@ class OperationAccountsPayableForm
                     ->schema([
                         Select::make('payment_status')
                             ->label('Estatus de pago')
-                            ->options(StatusCuentaPorPagar::options())
+                            ->options(StatusCuentaPorPagar::selectableOptions())
                             ->default(StatusCuentaPorPagar::default()->value)
                             ->selectablePlaceholder(false)
                             ->required()

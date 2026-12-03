@@ -147,6 +147,11 @@ return [
         'partner_company' => env('FARMADOC_PARTNER_COMPANY', 'ALDO-2026-0021'),
         'client_id' => env('FARMADOC_CLIENT_ID'),
         'timeout' => (int) env('FARMADOC_TIMEOUT', 20),
+        /*
+         * Inventario de MENE GRANDE (solo existencias). Cliente API propio en Farmadoc, con el
+         * permiso «inventario-mene-grande» y limitado a la IP de IntegraCorp.
+         */
+        'mene_grande_token' => env('FARMADOC_MENE_GRANDE_TOKEN'),
     ],
 
     /*

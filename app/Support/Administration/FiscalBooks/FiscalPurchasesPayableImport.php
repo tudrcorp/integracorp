@@ -50,6 +50,7 @@ final class FiscalPurchasesPayableImport
             ->flip();
 
         return OperationAccountsPayable::query()
+            ->notAnnulled()
             ->whereNotNull('invoice_date')
             ->where('invoice_date', '<=', $period->endOfMonth()->toDateString())
             ->where(fn ($query) => $query->whereNotNull('invoice_number')->where('invoice_number', '<>', ''))

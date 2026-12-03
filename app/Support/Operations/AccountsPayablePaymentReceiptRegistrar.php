@@ -98,6 +98,11 @@ final class AccountsPayablePaymentReceiptRegistrar
                 ->get()
                 ->keyBy('id');
 
+            $annulled = $locked->filter(fn (OperationAccountsPayable $record): bool => $record->isAnnulled());
+            if ($annulled->isNotEmpty()) {
+                throw new InvalidArgumentException('No se registra pago en facturas anuladas: '.$annulled->map(fn (OperationAccountsPayable $record): string => $record->invoiceDocumentLabel())->implode(', ').'. Quítelas de la selección o revierta su anulación.');
+            }
+
             $updated = 0;
 
             foreach ($ids as $id) {

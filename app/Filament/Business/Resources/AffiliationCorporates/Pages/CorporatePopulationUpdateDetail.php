@@ -92,6 +92,9 @@ class CorporatePopulationUpdateDetail extends Page implements HasTable
     /** @var \Illuminate\Support\Collection<int, \App\Models\AfilliationCorporatePlan>|null */
     protected ?\Illuminate\Support\Collection $planRowsMemo = null;
 
+    /** @var list<array{affiliate_id: int, name: string, observed: array<string, string>, current: array<string, string>|null}>|null */
+    protected ?array $staleMemo = null;
+
     protected static string $resource = AffiliationCorporateResource::class;
 
     protected static ?string $title = 'Carga de población';
@@ -170,6 +173,27 @@ class CorporatePopulationUpdateDetail extends Page implements HasTable
     public function isEditable(): bool
     {
         return $this->populationUpdate()->status === CorporatePopulationUpdate::STATUS_ANALYZED;
+    }
+
+    /**
+     * Afiliados seleccionados que alguien cambió (estatus o cédula) después del análisis. Mientras
+     * haya alguno la carga no se puede aplicar: hay que volver a analizar. Se calcula una vez por
+     * petición.
+     *
+     * @return list<array{affiliate_id: int, name: string, observed: array<string, string>, current: array<string, string>|null}>
+     */
+    public function staleAffiliates(): array
+    {
+        if (! $this->isEditable()) {
+            return [];
+        }
+
+        return $this->staleMemo ??= PopulationUpdateApplier::staleItems($this->populationUpdate());
+    }
+
+    public function hasStaleAffiliates(): bool
+    {
+        return $this->staleAffiliates() !== [];
     }
 
     public function setTab(string $tab): void
@@ -307,6 +331,10 @@ class CorporatePopulationUpdateDetail extends Page implements HasTable
             ->icon(Heroicon::OutlinedShieldCheck)
             ->color('success')
             ->visible(fn (): bool => $this->isEditable())
+            ->disabled(fn (): bool => $this->hasStaleAffiliates())
+            ->tooltip(fn (): ?string => $this->hasStaleAffiliates()
+                ? 'La población cambió después del análisis. Use «Más» → «Volver a analizar» antes de aprobar.'
+                : null)
             ->modalHeading('Aprobar y aplicar la actualización')
             ->modalIcon(Heroicon::OutlinedShieldCheck)
             ->modalWidth(Width::TwoExtraLarge)
@@ -487,6 +515,19 @@ class CorporatePopulationUpdateDetail extends Page implements HasTable
         if (array_sum($this->selectedCounts()) === 0) {
             Notification::make()->title('No hay cambios seleccionados')->body('Marque al menos una fila en «Cambios propuestos».')->warning()->send();
             $action->halt();
+
+            return;
+        }
+
+        $this->staleMemo = null;
+        if (($stale = $this->staleAffiliates()) !== []) {
+            Notification::make()
+                ->title('La población cambió después del análisis')
+                ->body('Cambió '.$stale[0]['name'].(count($stale) > 1 ? ' y '.(count($stale) - 1).' afiliado(s) más' : '').'. Use «Más» → «Volver a analizar»: no se pidió ninguna clave OTP.')
+                ->danger()
+                ->persistent()
+                ->send();
+            $action->cancel();
 
             return;
         }

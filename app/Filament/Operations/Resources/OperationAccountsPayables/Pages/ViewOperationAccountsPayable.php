@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Filament\Operations\Resources\OperationAccountsPayables\Pages;
 
+use App\Filament\Operations\Resources\OperationAccountsPayables\Actions\AccountsPayableAnnulmentActions;
+use App\Models\OperationAccountsPayable;
 use App\Filament\Operations\Resources\OperationAccountsPayables\Actions\AccountsPayablePaymentReceiptActions;
 use App\Filament\Operations\Resources\OperationAccountsPayables\OperationAccountsPayableResource;
 use App\Support\Operations\AccountsPayableInvoicePreview;
@@ -20,12 +22,15 @@ class ViewOperationAccountsPayable extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
-            AccountsPayablePaymentReceiptActions::makeRecordAction(),
+            AccountsPayablePaymentReceiptActions::makeRecordAction()
+                ->hidden(fn (OperationAccountsPayable $record): bool => $record->isAnnulled()),
             AccountsPayableInvoicePreview::action(),
             AccountsPayablePaymentReceiptPreview::action(),
             EditAction::make()
                 ->label('Editar factura')
                 ->icon('heroicon-o-pencil-square'),
+            AccountsPayableAnnulmentActions::annul(),
+            AccountsPayableAnnulmentActions::revert(),
         ];
     }
 }

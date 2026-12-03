@@ -42,6 +42,8 @@ final class SelfAuthorizedOtp
             SystemOtpCodeKind::PopulationRollback => Registry::SELF_OTP_POPULATION_ROLLBACK,
             SystemOtpCodeKind::ClinicalUsageAccess => Registry::SELF_OTP_CLINICAL_USAGE_ACCESS,
             SystemOtpCodeKind::ClinicalLimitOverride => Registry::SELF_OTP_CLINICAL_LIMIT_OVERRIDE,
+            /** La reactivación no admite clave propia: este permiso no se ofrece en el catálogo, nadie lo tiene. */
+            SystemOtpCodeKind::AffiliationReactivation => Registry::SELF_OTP_AFFILIATION_REACTIVATION,
         };
     }
 

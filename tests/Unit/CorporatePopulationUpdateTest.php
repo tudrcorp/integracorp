@@ -461,3 +461,37 @@ it('sin el permiso las pantallas responden 403', function (): void {
         ->test(App\Filament\Business\Resources\AffiliationCorporates\Pages\CorporatePopulationUpdates::class, ['record' => $f['owner']->id])
         ->assertForbidden();
 });
+
+it('avisa antes de aprobar si un afiliado cambió después del análisis (misma regla que al aplicar)', function (): void {
+    $item = fn (int $affiliateId, array $observed): Item => (new Item)->forceFill([
+        'affiliate_corporate_id' => $affiliateId,
+        'details' => ['base_name' => 'Afiliado '.$affiliateId, 'observed' => $observed],
+    ]);
+    $affiliate = fn (int $id, string $status, string $document): AffiliateCorporate => (new AffiliateCorporate)->forceFill(['id' => $id, 'status' => $status, 'nro_identificacion' => $document]);
+
+    $affiliates = collect([
+        1 => $affiliate(1, 'ACTIVO', '111'),
+        2 => $affiliate(2, 'ACTIVO', '1626687921'),
+        3 => $affiliate(3, 'inactivo ', '333'),
+    ]);
+
+    $stale = PopulationUpdateApplier::staleAmong([
+        $item(1, ['status' => 'ACTIVO', 'document' => '111']),
+        $item(2, ['status' => 'ACTIVO', 'document' => '00000104']),
+        $item(3, ['status' => 'ACTIVO', 'document' => '333']),
+        $item(4, ['status' => 'ACTIVO', 'document' => '444']),
+        (new Item)->forceFill(['affiliate_corporate_id' => null, 'details' => []]),
+    ], $affiliates);
+
+    expect(array_column($stale, 'affiliate_id'))->toBe([2, 3, 4])
+        ->and($stale[0]['current'])->toBe(['status' => 'ACTIVO', 'document' => '1626687921'])
+        ->and($stale[1]['current']['status'])->toBe('INACTIVO')
+        ->and($stale[2]['current'])->toBeNull();
+
+    $page = file_get_contents(dirname(__DIR__, 2).'/app/Filament/Business/Resources/AffiliationCorporates/Pages/CorporatePopulationUpdateDetail.php');
+    $view = file_get_contents(dirname(__DIR__, 2).'/resources/views/filament/business/resources/affiliation-corporates/pages/population-update-detail.blade.php');
+
+    expect($page)->toContain('->disabled(fn (): bool => $this->hasStaleAffiliates())')
+        ->and($page)->toContain("no se pidió ninguna clave OTP")
+        ->and($view)->toContain("mountAction('reanalyze')");
+});

@@ -135,6 +135,7 @@ final class ProviderPendingWork
         }
 
         $invoiced = OperationAccountsPayable::query()
+            ->notAnnulled()
             ->whereNotNull('operation_service_order_id')
             ->select('operation_service_order_id');
 
@@ -240,7 +241,7 @@ final class ProviderPendingWork
         if ($orderColumn !== null) {
             $invoiced = self::activeOrdersQuery()
                 ->where($orderColumn, $id)
-                ->whereIn('id', OperationAccountsPayable::query()->whereNotNull('operation_service_order_id')->select('operation_service_order_id'))
+                ->whereIn('id', OperationAccountsPayable::query()->notAnnulled()->whereNotNull('operation_service_order_id')->select('operation_service_order_id'))
                 ->count();
 
             if ($invoiced > 0) {

@@ -6,9 +6,11 @@ namespace App\Models;
 
 use App\Enums\StatusCuentaPorPagar;
 use Database\Factories\OperationAccountsPayableFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Factura de proveedor registrada en cuentas por pagar (panel de Operaciones).
@@ -60,7 +62,52 @@ class OperationAccountsPayable extends Model
             'payment_amount_usd' => 'decimal:4',
             'payment_amount_ves' => 'decimal:4',
             'payment_status' => StatusCuentaPorPagar::class,
+            'annulled_at' => 'datetime',
+            'annulled_by_id' => 'integer',
         ];
+    }
+
+    /**
+     * Anulada con «Anular cuenta por pagar»: no se cobra, no se paga y no cuenta como factura de
+     * su orden de servicio (la orden puede recibir otra).
+     */
+    public function isAnnulled(): bool
+    {
+        return StatusCuentaPorPagar::fromStored($this->getRawOriginal('payment_status') ?? $this->getAttributes()['payment_status'] ?? null) === StatusCuentaPorPagar::Anulada;
+    }
+
+    /**
+     * Cuentas vigentes (todas menos las anuladas). Úselo siempre que la pregunta sea «¿esta orden ya
+     * tiene factura?» o al sumar montos.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeNotAnnulled(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $inner): Builder => $inner
+            ->whereNull($this->qualifyColumn('payment_status'))
+            ->orWhereRaw('UPPER(TRIM('.$this->qualifyColumn('payment_status').')) NOT IN (?, ?, ?)', ['ANULADA', 'ANULADO', StatusCuentaPorPagar::Anulada->value]));
+    }
+
+    /**
+     * La factura vigente de una orden de servicio (la última no anulada).
+     */
+    public static function currentForOrder(int $orderId): ?self
+    {
+        return self::query()
+            ->notAnnulled()
+            ->where('operation_service_order_id', $orderId)
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * @return HasMany<OperationAccountsPayableAnnulment, $this>
+     */
+    public function annulments(): HasMany
+    {
+        return $this->hasMany(OperationAccountsPayableAnnulment::class)->orderByDesc('id');
     }
 
     public function supplier(): BelongsTo

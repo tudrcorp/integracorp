@@ -2,6 +2,7 @@
 
 namespace App\Filament\Business\Resources\Affiliations\Tables;
 
+use App\Filament\Business\Actions\ReactivateAffiliationAction;
 use App\Filament\Business\Resources\Affiliations\Actions\RecalculateIndividualTotalsAction;
 use App\Filament\Resources\Affiliations\AffiliationResource;
 use App\Filament\Shared\Affiliations\AffiliationDateCorrectionActions;
@@ -53,6 +54,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -439,6 +441,27 @@ class AffiliationsTable
                     ->label('Plan(es) afiliado(s)')
                     ->relationship('plan', 'description')
                     ->multiple(),
+                SelectFilter::make('person_state')
+                    ->label('Estado (afiliados)')
+                    ->options(fn (): array => DB::table('states')->where('country_id', 189)->orderBy('definition')->pluck('definition', 'id')->all())
+                    ->searchable()
+                    ->native(false)
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        // Mismo criterio que el dashboard: estado de la persona y, si no lo tiene, el del titular.
+                        : $query->whereExists(fn ($sub) => $sub->selectRaw('1')
+                            ->from('affiliates')
+                            ->whereColumn('affiliates.affiliation_id', 'affiliations.id')
+                            ->whereNull('affiliates.deleted_at')
+                            ->whereRaw('COALESCE(affiliates.state_id, affiliations.state_id_ti) = ?', [(int) $data['value']]))),
+                SelectFilter::make('structure_master')
+                    ->label('Estructura (master)')
+                    ->options(fn (): array => ['TDG-100' => 'Tu Dr Group · casa matriz'] + Agency::query()->where('agency_type_id', 1)->orderBy('name_corporative')->pluck('name_corporative', 'code')->all())
+                    ->searchable()
+                    ->native(false)
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->whereRaw("COALESCE(NULLIF(affiliations.owner_code, ''), affiliations.code_agency) = ?", [(string) $data['value']])),
                 SelectFilter::make('payment_frequency')
                     ->label('Frecuencia de Pago')
                     ->options([
@@ -1455,6 +1478,7 @@ class AffiliationsTable
 
                     ...AffiliationDateCorrectionActions::tableActions(),
                 ])->hidden(fn ($record) => $record->status == 'EXCLUIDO' || $record->trashed()),
+                ReactivateAffiliationAction::forAffiliation(),
                 ...AffiliationDeletionActions::recordActions(),
             ])
             ->toolbarActions([

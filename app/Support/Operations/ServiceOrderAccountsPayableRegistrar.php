@@ -37,9 +37,8 @@ final class ServiceOrderAccountsPayableRegistrar
      */
     public static function register(OperationServiceOrder $order, array $data, string $actor): array
     {
-        $payable = OperationAccountsPayable::query()
-            ->where('operation_service_order_id', $order->getKey())
-            ->first();
+        /** Una factura anulada queda como historial: la orden recibe una nueva. */
+        $payable = OperationAccountsPayable::currentForOrder((int) $order->getKey());
 
         $created = $payable === null;
 

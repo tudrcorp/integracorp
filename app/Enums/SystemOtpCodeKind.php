@@ -13,6 +13,7 @@ enum SystemOtpCodeKind: string
     case PopulationRollback = 'POPULATION_ROLLBACK';
     case ClinicalLimitOverride = 'CLINICAL_LIMIT_OVERRIDE';
     case ClinicalUsageAccess = 'CLINICAL_USAGE_ACCESS';
+    case AffiliationReactivation = 'AFFILIATION_REACTIVATION';
 
     public function label(): string
     {
@@ -21,6 +22,7 @@ enum SystemOtpCodeKind: string
             self::PopulationRollback => 'Revertir población corporativa',
             self::ClinicalLimitOverride => 'Servicio fuera de cupo (telemedicina)',
             self::ClinicalUsageAccess => 'Acceso a cupos clínicos',
+            self::AffiliationReactivation => 'Reactivar afiliación excluida',
         };
     }
 
@@ -33,6 +35,7 @@ enum SystemOtpCodeKind: string
             self::PopulationApply, self::PopulationRollback => 'Negocios · Actualizar población',
             self::ClinicalLimitOverride => 'Telemedicina · Nueva consulta',
             self::ClinicalUsageAccess => 'Negocios · Planes y beneficios',
+            self::AffiliationReactivation => 'Negocios · Afiliaciones',
         };
     }
 
@@ -43,6 +46,7 @@ enum SystemOtpCodeKind: string
             self::PopulationRollback => 'warning',
             self::ClinicalLimitOverride => 'danger',
             self::ClinicalUsageAccess => 'info',
+            self::AffiliationReactivation => 'success',
         };
     }
 

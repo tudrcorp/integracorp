@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Resources\AffiliationCorporates\RelationManagers;
 
+use App\Filament\Business\Actions\ReactivateAffiliationAction;
 use App\Filament\Business\Concerns\AssignsUpgradesWithIlsVoucher;
 use App\Filament\Business\Concerns\ManagesAffiliateSpecificBusinessUnit;
 use App\Filament\Business\Resources\AffiliationCorporates\Support\CorporateAffiliateIlsVoucherForm;
@@ -765,6 +766,7 @@ class CorporateAffiliatesRelationManager extends RelationManager
                     )),
             ])
             ->recordActions([
+                ReactivateAffiliationAction::forAffiliate(),
                 ActionGroup::make([
                     AffiliateFichaAction::make(AffiliateFichaData::KIND_CORPORATE),
                     Action::make('sync_with_affiliation')

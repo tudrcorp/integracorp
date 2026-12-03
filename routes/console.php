@@ -14,6 +14,7 @@ use App\Jobs\PrepareAffiliationCorporateRenovations;
 use App\Jobs\PrepareAffiliationRenovations;
 use App\Jobs\ReconcileOrphanedMassNotificationEmails;
 use App\Jobs\RefreshFarmadocOrderStatuses;
+use App\Jobs\RefreshFarmadocTransferOrderStatuses;
 use App\Jobs\RegenerateSupplierReportPdfJob;
 use App\Jobs\ScanAffiliationDateInconsistenciesJob;
 use App\Jobs\ScanPersonIdentityFindingsJob;
@@ -245,6 +246,14 @@ Schedule::job(new SendOperationInventoryLowStockAlert, 'system')
 Schedule::job(new RefreshFarmadocOrderStatuses, 'system')
     ->everyFiveMinutes()
     ->when(static fn (): bool => filled(config('services.farmadoc.token')));
+
+/**
+ * Pedidos MENE GRANDE (Operaciones → Inventario Diagnomóvil): cada 5 minutos trae de Farmadoc el
+ * estado de los pedidos abiertos (traslado creado, en proceso, cancelado…).
+ */
+Schedule::job(new RefreshFarmadocTransferOrderStatuses, 'system')
+    ->everyFiveMinutes()
+    ->when(static fn (): bool => filled(config('services.farmadoc.mene_grande_token')));
 
 /**
  * Reporte de proveedores (Operaciones): deja el PDF listo en disco antes de la jornada.
