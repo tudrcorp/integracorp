@@ -363,6 +363,7 @@ final class ServiceOrderBulkInvoice
         }
 
         $blocked = OperationAccountsPayable::query()
+            ->notAnnulled()
             ->whereIn('operation_service_order_id', $ids)
             ->get(['operation_service_order_id', 'payment_status'])
             ->filter(fn (OperationAccountsPayable $payable): bool => StatusCuentaPorPagar::fromStored($payable->payment_status) !== StatusCuentaPorPagar::PendientePorPagar)

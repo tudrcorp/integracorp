@@ -372,6 +372,8 @@ final class DepartmentNavigationPermissionRegistry
         \App\Filament\Operations\Resources\OperationMedicationInvoices\OperationMedicationInvoiceResource::class => ['facturas-medicamentos'],
         \App\Filament\Operations\Resources\OperationMedicationFailures\OperationMedicationFailureResource::class => ['fallas-medicamentos'],
         \App\Filament\Operations\Resources\FarmadocOrders\FarmadocOrderResource::class => ['pedidos-farmadoc', 'servicios-medicos'],
+        \App\Filament\Operations\Pages\InventarioMeneGrande::class => ['inventario-mene-grande'],
+        \App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource::class => ['pedidos-mene-grande'],
         AccountsPayableResource::class => ['cuentas-por-pagar'],
         OperationAccountsPayableResource::class => ['cuentas-por-pagar-facturas'],
         \App\Filament\Operations\Resources\OperationCashPayments\OperationCashPaymentResource::class => ['pagos-de-contado'],

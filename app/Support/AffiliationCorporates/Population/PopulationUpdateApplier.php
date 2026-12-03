@@ -458,6 +458,52 @@ final class PopulationUpdateApplier
      */
     private static function assertFresh($items, $affiliates): void
     {
+        $stale = self::staleAmong($items, $affiliates);
+
+        if ($stale !== []) {
+            throw new RuntimeException('La población cambió después del análisis ('.$stale[0]['name'].'). Vuelva a analizar el archivo para no aplicar sobre datos viejos.');
+        }
+    }
+
+    /**
+     * Afiliados de las filas seleccionadas que cambiaron en la base (estatus o cédula) después
+     * del análisis. Si hay alguno, aplicar fallaría: la pantalla lo avisa antes de pedir la OTP.
+     *
+     * @return list<array{affiliate_id: int, name: string, observed: array<string, string>, current: array<string, string>|null}>
+     */
+    public static function staleItems(CorporatePopulationUpdate $update): array
+    {
+        $items = Item::query()
+            ->where('corporate_population_update_id', $update->getKey())
+            ->where('selected', true)
+            ->whereIn('action', [...Item::CHANGING_ACTIONS, Item::ACTION_DUPLICATE_BASE])
+            ->whereNotNull('affiliate_corporate_id')
+            ->orderBy('id')
+            ->get(['id', 'affiliate_corporate_id', 'details']);
+
+        if ($items->isEmpty()) {
+            return [];
+        }
+
+        $affiliates = AffiliateCorporate::query()
+            ->whereIn('id', $items->pluck('affiliate_corporate_id')->unique()->all())
+            ->get(['id', 'status', 'nro_identificacion'])
+            ->keyBy('id');
+
+        return self::staleAmong($items, $affiliates);
+    }
+
+    /**
+     * Misma regla que se exige al aplicar: la huella de hoy debe ser la que vio el análisis.
+     *
+     * @param  iterable<int, Item>  $items
+     * @param  \Illuminate\Support\Collection<int, AffiliateCorporate>  $affiliates  por id
+     * @return list<array{affiliate_id: int, name: string, observed: array<string, string>, current: array<string, string>|null}>
+     */
+    public static function staleAmong(iterable $items, $affiliates): array
+    {
+        $stale = [];
+
         foreach ($items as $item) {
             if ($item->affiliate_corporate_id === null) {
                 continue;
@@ -465,11 +511,19 @@ final class PopulationUpdateApplier
 
             $affiliate = $affiliates->get((int) $item->affiliate_corporate_id);
             $observed = (array) ($item->details['observed'] ?? []);
+            $current = $affiliate instanceof AffiliateCorporate ? PopulationUpdateAnalyzer::fingerprint($affiliate) : null;
 
-            if (! $affiliate instanceof AffiliateCorporate || PopulationUpdateAnalyzer::fingerprint($affiliate) !== $observed) {
-                throw new RuntimeException('La población cambió después del análisis ('.($item->details['base_name'] ?? 'un afiliado').'). Vuelva a analizar el archivo para no aplicar sobre datos viejos.');
+            if ($current === null || $current !== $observed) {
+                $stale[] = [
+                    'affiliate_id' => (int) $item->affiliate_corporate_id,
+                    'name' => (string) ($item->details['base_name'] ?? 'un afiliado'),
+                    'observed' => $observed,
+                    'current' => $current,
+                ];
             }
         }
+
+        return $stale;
     }
 
     private static function assertNoOtherBusyUpdate(CorporatePopulationUpdate $update): void

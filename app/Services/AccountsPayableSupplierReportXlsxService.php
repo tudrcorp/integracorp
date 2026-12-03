@@ -105,6 +105,7 @@ final class AccountsPayableSupplierReportXlsxService
                     'invoice_amount', 'invoice_currency', 'payment_status',
                 ])
                 ->with(AccountsPayableSupplierReport::eagerLoads())
+                ->notAnnulled()
                 ->whereKey($chunk)
                 ->lazyById(500)
                 ->each(function (OperationAccountsPayable $record) use (&$rows): void {

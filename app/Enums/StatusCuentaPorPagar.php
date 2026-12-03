@@ -22,6 +22,9 @@ enum StatusCuentaPorPagar: string
 
     case Pagada = 'PAGADA';
 
+    /** Factura anulada con nota y permiso: no se cobra ni se paga, queda como historial. No usar «CANCELADA»: es un alias histórico de «Pagada». */
+    case Anulada = 'ANULADA';
+
     public static function default(): self
     {
         return self::PendientePorPagar;
@@ -33,6 +36,7 @@ enum StatusCuentaPorPagar: string
             self::PendientePorPagar => 'Pendiente por pagar',
             self::EnGestion => 'En gestión',
             self::Pagada => 'Pagada',
+            self::Anulada => 'Anulada',
         };
     }
 
@@ -42,6 +46,7 @@ enum StatusCuentaPorPagar: string
             self::PendientePorPagar => 'danger',
             self::EnGestion => 'warning',
             self::Pagada => 'success',
+            self::Anulada => 'gray',
         };
     }
 
@@ -51,6 +56,7 @@ enum StatusCuentaPorPagar: string
             self::PendientePorPagar => 'heroicon-m-exclamation-circle',
             self::EnGestion => 'heroicon-m-arrow-path',
             self::Pagada => 'heroicon-m-check-circle',
+            self::Anulada => 'heroicon-m-no-symbol',
         };
     }
 
@@ -76,12 +82,27 @@ enum StatusCuentaPorPagar: string
         return $out;
     }
 
+    /**
+     * Estatus que el analista puede elegir a mano en un formulario. «Anulada» solo se pone con la
+     * acción «Anular cuenta por pagar» (permiso y nota obligatoria).
+     *
+     * @return array<string, string>
+     */
+    public static function selectableOptions(): array
+    {
+        $options = self::options();
+        unset($options[self::Anulada->value]);
+
+        return $options;
+    }
+
     protected static function legacyAliases(string $lower): ?self
     {
         return match ($lower) {
             'pagado', 'cancelada', 'cancelado' => self::Pagada,
             'en gestion', 'en gestión', 'gestionando', 'en proceso' => self::EnGestion,
             'pendiente', 'pendiente por pagar', 'por pagar' => self::PendientePorPagar,
+            'anulada', 'anulado' => self::Anulada,
             default => null,
         };
     }

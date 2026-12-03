@@ -123,6 +123,36 @@ class OperationAccountsPayableInfolist
                             ->color(fn (OperationAccountsPayable $record): string => $record->hasPaymentReceipt() ? 'success' : 'gray'),
                     ]),
 
+                Section::make('Anulación')
+                    ->icon('heroicon-o-no-symbol')
+                    ->description('Factura anulada: no se cobra ni se paga y no cuenta como factura de su orden de servicio.')
+                    ->visible(fn (OperationAccountsPayable $record): bool => $record->isAnnulled())
+                    ->columns(2)
+                    ->columnSpanFull()
+                    ->schema([
+                        TextEntry::make('annulled_by_name')->label('Anulada por')->placeholder('—'),
+                        TextEntry::make('annulled_at')->label('Fecha')->dateTime('d/m/Y h:i a')->placeholder('—'),
+                        TextEntry::make('annulment_reason')->label('Nota')->placeholder('—')->columnSpanFull(),
+                    ]),
+
+                Section::make('Historial de anulaciones')
+                    ->icon('heroicon-o-clock')
+                    ->visible(fn (OperationAccountsPayable $record): bool => $record->annulments()->exists())
+                    ->collapsed(fn (OperationAccountsPayable $record): bool => ! $record->isAnnulled())
+                    ->columnSpanFull()
+                    ->schema([
+                        TextEntry::make('annulment_history')
+                            ->hiddenLabel()
+                            ->state(fn (OperationAccountsPayable $record): array => $record->annulments()->limit(20)->get()
+                                ->map(fn (\App\Models\OperationAccountsPayableAnnulment $entry): string => $entry->created_at?->timezone((string) config('app.timezone'))->format('d/m/Y h:i a')
+                                    .' · '.$entry->actionLabel().' · '.($entry->user_name ?? '—')
+                                    .' · '.(StatusCuentaPorPagar::fromStored($entry->status_before)?->label() ?? '—').' → '.(StatusCuentaPorPagar::fromStored($entry->status_after)?->label() ?? '—')
+                                    .' · «'.$entry->reason.'»')
+                                ->all())
+                            ->listWithLineBreaks()
+                            ->bulleted(),
+                    ]),
+
                 Section::make('Registro')
                     ->icon('heroicon-o-clipboard-document-list')
                     ->columns(2)

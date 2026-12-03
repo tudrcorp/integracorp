@@ -263,7 +263,7 @@ final class ServiceOrderCashPaymentSection
 
     private static function payableIsPending(OperationServiceOrder $record): bool
     {
-        $payable = OperationAccountsPayable::query()->where('operation_service_order_id', $record->getKey())->first();
+        $payable = OperationAccountsPayable::currentForOrder((int) $record->getKey());
 
         return ! $payable instanceof OperationAccountsPayable
             || StatusCuentaPorPagar::fromStored($payable->payment_status) === StatusCuentaPorPagar::PendientePorPagar;

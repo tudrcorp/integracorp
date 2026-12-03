@@ -147,6 +147,10 @@ final class CashPaymentService
     {
         $locked = OperationAccountsPayable::query()->lockForUpdate()->findOrFail($payable->getKey());
 
+        if ($locked->isAnnulled()) {
+            throw new InvalidArgumentException('La cuenta por pagar de esta factura está anulada: no se le registra pago.');
+        }
+
         if (OperationCashPayment::query()->where('operation_accounts_payable_id', $locked->getKey())->where('status', OperationCashPayment::STATUS_REGISTERED)->exists()) {
             throw new InvalidArgumentException('Esta factura ya tiene un pago de contado registrado. Para cambiarlo, reverse primero ese pago.');
         }

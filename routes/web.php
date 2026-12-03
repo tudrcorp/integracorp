@@ -168,6 +168,12 @@ Route::get('operations/farmadoc-orders/{farmadocOrder}/nota-de-recibido', App\Ht
     ->whereNumber('farmadocOrder')
     ->name('operations.farmadoc-orders.receipt-note');
 
+Route::get('operations/pedidos-mene-grande/{farmadocTransferOrder}/notas/{number}', App\Http\Controllers\Operations\FarmadocTransferOrderDocumentController::class)
+    ->middleware(['web', 'auth'])
+    ->whereNumber('farmadocTransferOrder')
+    ->where('number', 'N[ER]-[0-9]{6,9}')
+    ->name('operations.farmadoc-transfer-orders.document');
+
 Route::get('operations/export-suppliers-csv', App\Http\Controllers\SupplierExportCsvController::class)
     ->middleware(['web', 'auth'])
     ->name('operations.suppliers.export-csv');

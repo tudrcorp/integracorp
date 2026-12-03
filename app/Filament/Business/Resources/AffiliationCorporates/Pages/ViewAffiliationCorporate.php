@@ -2,6 +2,7 @@
 
 namespace App\Filament\Business\Resources\AffiliationCorporates\Pages;
 
+use App\Filament\Business\Actions\ReactivateAffiliationAction;
 use App\Filament\Business\Resources\AffiliationCorporates\Actions\AffiliationCorporateFichaPdfActions;
 use App\Filament\Business\Resources\AffiliationCorporates\AffiliationCorporateResource;
 use App\Filament\Business\Resources\AffiliationCorporates\Concerns\OptimizesAffiliationCorporateInfolistPerformance;
@@ -45,6 +46,7 @@ class ViewAffiliationCorporate extends ViewRecord
                 ->extraAttributes([
                     'class' => FilamentIosButton::extraClassForFilamentColor('gray'),
                 ]),
+            ReactivateAffiliationAction::forAffiliation(),
             FilamentIosActionsMenu::make([
                 Action::make('generateCertificate')
                     ->label('Generar certificado')

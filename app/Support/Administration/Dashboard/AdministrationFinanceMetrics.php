@@ -311,6 +311,7 @@ final class AdministrationFinanceMetrics
     public static function invoicesBetween(CarbonImmutable $from, CarbonImmutable $to): Builder
     {
         return DB::table('operation_accounts_payables')
+            ->whereRaw("UPPER(TRIM(COALESCE(operation_accounts_payables.payment_status, ''))) NOT IN ('ANULADA', 'ANULADO')")
             ->whereRaw('COALESCE(operation_accounts_payables.invoice_registration_date, DATE(operation_accounts_payables.created_at)) BETWEEN ? AND ?', [$from->toDateString(), $to->toDateString()]);
     }
 

@@ -20,6 +20,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use UnitEnum;
 
 class OperationAccountsPayableResource extends Resource
@@ -51,6 +52,14 @@ class OperationAccountsPayableResource extends Resource
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    /**
+     * Una factura anulada no se edita: primero se revierte la anulación.
+     */
+    public static function canEdit(Model $record): bool
+    {
+        return parent::canEdit($record) && ! ($record instanceof OperationAccountsPayable && $record->isAnnulled());
     }
 
     public static function form(Schema $schema): Schema

@@ -1,0 +1,348 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Operations\Pages;
+
+use App\Filament\Concerns\AuthorizesDepartmentNavigation;
+use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
+use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
+use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
+use BackedEnum;
+use Filament\Actions\Action;
+use Filament\Notifications\Notification;
+use Filament\Pages\Page;
+use Filament\Support\Enums\FontFamily;
+use Filament\Support\Enums\FontWeight;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Enums\FiltersLayout;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
+use UnitEnum;
+
+/**
+ * Inventario de la sucursal «MENE GRANDE - MAPFRE TDG» de Farmadoc, en solo lectura y sin costos.
+ * Los datos vienen del API de Farmadoc ({@see FarmadocMeneGrandeInventoryClient}); acceso con el
+ * permiso de menú `inventario-mene-grande` de Operaciones.
+ */
+class InventarioMeneGrande extends Page implements HasTable
+{
+    use AuthorizesDepartmentNavigation;
+    use InteractsWithTable;
+
+    /** Segundos entre dos «Actualizar» del mismo analista. */
+    private const REFRESH_COOLDOWN_SECONDS = 15;
+
+    protected static ?string $navigationLabel = 'Inventario MENE GRANDE';
+
+    protected static ?string $title = 'Inventario MENE GRANDE';
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingStorefront;
+
+    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+
+    protected static ?int $navigationSort = 11;
+
+    protected static ?string $slug = 'inventario-mene-grande';
+
+    protected string $view = 'filament.operations.pages.inventario-mene-grande';
+
+    /**
+     * @var array{branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}|null
+     */
+    private ?array $snapshot = null;
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        $snapshot = $this->snapshot();
+        $branch = $snapshot['branch_name'] ?? 'MENE GRANDE - MAPFRE TDG';
+
+        return $branch.'. Existencias en Farmadoc, solo lectura.'
+            .($snapshot['fetched_at'] !== null ? ' Consultado '.$this->dateLabel($snapshot['fetched_at']).'.' : '');
+    }
+
+    /**
+     * @return array{products: int, low: int, out: int, units: float}
+     */
+    public function getSummary(): array
+    {
+        return FarmadocMeneGrandeInventory::summary($this->snapshot()['rows']);
+    }
+
+    public function getNotice(): ?string
+    {
+        $snapshot = $this->snapshot();
+
+        if ($snapshot['error'] === null || ! $snapshot['stale']) {
+            return null;
+        }
+
+        return 'No fue posible actualizar desde Farmadoc ('.$snapshot['error'].'). Se muestra el inventario consultado '
+            .$this->dateLabel($snapshot['fetched_at']).'.';
+    }
+
+    public function getError(): ?string
+    {
+        $snapshot = $this->snapshot();
+
+        return $snapshot['error'] !== null && ! $snapshot['stale'] ? $snapshot['error'] : null;
+    }
+
+    public function formatQuantity(float $value): string
+    {
+        return FarmadocMeneGrandeInventory::quantity($value);
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->records(fn (?string $search, int|string $page, int|string $recordsPerPage, ?string $sortColumn, ?string $sortDirection, ?array $filters): LengthAwarePaginator => FarmadocMeneGrandeInventory::paginate(
+                $this->snapshot()['rows'],
+                $filters,
+                $search,
+                (int) $page,
+                is_numeric($recordsPerPage) ? (int) $recordsPerPage : 25,
+                $sortColumn,
+                $sortDirection,
+            ))
+            ->searchable()
+            ->searchDebounce('400ms')
+            ->searchPlaceholder('Buscar por producto, código, principio activo o ubicación')
+            ->emptyStateHeading(fn (): string => $this->getError() !== null ? 'No se pudo cargar el inventario' : 'Sin productos')
+            ->emptyStateDescription(fn (): string => match (true) {
+                $this->getError() !== null => $this->getError().' Pulse «Actualizar» para reintentar.',
+                filled($this->getTableSearch()) || $this->hasActiveFilters() => 'Ningún producto coincide con la búsqueda o los filtros. Pruebe con otro término o quite los filtros.',
+                default => 'Farmadoc no tiene productos registrados en esta sucursal.',
+            })
+            ->emptyStateIcon(Heroicon::OutlinedCube)
+            ->paginated(FarmadocMeneGrandeInventory::PER_PAGE_OPTIONS)
+            ->defaultPaginationPageOption(25)
+            ->defaultSort('name')
+            ->striped()
+            ->deferFilters(false)
+            ->persistFiltersInSession()
+            ->persistSearchInSession()
+            ->filters([
+                SelectFilter::make('stock_status')
+                    ->label('Estado')
+                    ->options(FarmadocMeneGrandeInventory::statusOptions())
+                    ->native(false),
+                SelectFilter::make('category')
+                    ->label('Categoría')
+                    ->options(fn (): array => FarmadocMeneGrandeInventory::categoryOptions($this->snapshot()['rows']))
+                    ->searchable()
+                    ->native(false),
+                Filter::make('only_active')
+                    ->label('Solo productos activos')
+                    ->toggle(),
+            ], layout: FiltersLayout::AboveContentCollapsible)
+            ->columns([
+                TextColumn::make('name')
+                    ->label('Producto')
+                    ->description(fn (array $record): ?string => FarmadocMeneGrandeInventory::detailsLine($record))
+                    ->weight(FontWeight::Medium)
+                    ->wrap()
+                    ->lineClamp(2)
+                    ->icon(Heroicon::Cube)
+                    ->iconColor('gray')
+                    ->sortable(),
+                TextColumn::make('code')
+                    ->label('Código')
+                    ->badge()
+                    ->color('primary')
+                    ->fontFamily(FontFamily::Mono)
+                    ->copyable()
+                    ->copyMessage('Código copiado')
+                    ->placeholder('—')
+                    ->sortable()
+                    ->toggleable(),
+                TextColumn::make('active_ingredients')
+                    ->label('Principio(s) activo(s)')
+                    ->placeholder('—')
+                    ->limit(48)
+                    ->tooltip(fn (array $record): ?string => $record['active_ingredients'] ?? null)
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('stock_status')
+                    ->label('Estado')
+                    ->formatStateUsing(fn (?string $state): string => FarmadocMeneGrandeInventory::statusLabel($state))
+                    ->badge()
+                    ->color(fn (?string $state): string => FarmadocMeneGrandeInventory::statusColor($state)),
+                TextColumn::make('quantity')
+                    ->label('Existencias')
+                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::quantity($state))
+                    ->weight(FontWeight::Medium)
+                    ->alignEnd()
+                    ->sortable(),
+                TextColumn::make('available_quantity')
+                    ->label('Disponible')
+                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::quantity($state))
+                    ->weight(FontWeight::Medium)
+                    ->alignEnd()
+                    ->sortable(),
+                TextColumn::make('reserved_quantity')
+                    ->label('Reservado')
+                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::quantity($state))
+                    ->alignEnd()
+                    ->sortable()
+                    ->toggleable(),
+                TextColumn::make('reorder_point')
+                    ->label('Reorden')
+                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::quantity($state))
+                    ->placeholder('—')
+                    ->alignEnd()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('minimum_stock')
+                    ->label('Stock mínimo')
+                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::quantity($state))
+                    ->placeholder('—')
+                    ->alignEnd()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('maximum_stock')
+                    ->label('Stock máximo')
+                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::quantity($state))
+                    ->placeholder('—')
+                    ->alignEnd()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('storage_location')
+                    ->label('Ubicación')
+                    ->placeholder('—')
+                    ->limit(30)
+                    ->tooltip(fn (array $record): ?string => $record['storage_location'] ?? null)
+                    ->icon(Heroicon::MapPin)
+                    ->iconColor('gray')
+                    ->toggleable(),
+                IconColumn::make('allow_negative_stock')
+                    ->label('Negativo')
+                    ->boolean()
+                    ->trueIcon(Heroicon::CheckCircle)
+                    ->falseIcon(Heroicon::XCircle)
+                    ->trueColor('warning')
+                    ->falseColor('gray')
+                    ->alignCenter()
+                    ->tooltip(fn (array $record): string => ($record['allow_negative_stock'] ?? false)
+                        ? 'Se permite saldo negativo en esta sucursal'
+                        : 'No se permite saldo negativo')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('last_movement_at')
+                    ->label('Último movimiento')
+                    ->dateTime('d/m/Y H:i', (string) config('app.timezone'))
+                    ->placeholder('—')
+                    ->sortable()
+                    ->toggleable(),
+                TextColumn::make('last_stock_take_at')
+                    ->label('Último conteo')
+                    ->dateTime('d/m/Y H:i', (string) config('app.timezone'))
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
+            ]);
+    }
+
+    /**
+     * @return array<Action>
+     */
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('newOrder')
+                ->label('Nuevo pedido')
+                ->icon(Heroicon::OutlinedShoppingCart)
+                ->color('warning')
+                ->visible(fn (): bool => PedidoMeneGrande::canAccess())
+                ->url(fn (): string => PedidoMeneGrande::getUrl()),
+            Action::make('orders')
+                ->label('Pedidos')
+                ->icon(Heroicon::OutlinedClipboardDocumentList)
+                ->color('gray')
+                ->visible(fn (): bool => FarmadocTransferOrderResource::canAccess())
+                ->url(fn (): string => FarmadocTransferOrderResource::getUrl()),
+            Action::make('refreshInventory')
+                ->label('Actualizar')
+                ->icon(Heroicon::OutlinedArrowPath)
+                ->color('gray')
+                ->action(function (): void {
+                    $this->refreshInventory();
+                }),
+        ];
+    }
+
+    public function refreshInventory(): void
+    {
+        abort_unless(static::canAccess(), 403);
+
+        $limiterKey = 'farmadoc-mene-grande-refresh:'.Auth::id();
+
+        if (RateLimiter::tooManyAttempts($limiterKey, 1)) {
+            Notification::make()
+                ->title('Espere unos segundos')
+                ->body('El inventario se acaba de actualizar. Puede volver a intentarlo en '.RateLimiter::availableIn($limiterKey).' s.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        RateLimiter::hit($limiterKey, self::REFRESH_COOLDOWN_SECONDS);
+
+        $this->snapshot = app(FarmadocMeneGrandeInventoryClient::class)->snapshot(refresh: true);
+        $this->flushCachedTableRecords();
+
+        if ($this->snapshot['error'] !== null) {
+            Notification::make()
+                ->title('No se pudo actualizar')
+                ->body($this->snapshot['stale']
+                    ? $this->snapshot['error'].' Se sigue mostrando la última consulta.'
+                    : $this->snapshot['error'])
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        Notification::make()
+            ->title('Inventario actualizado')
+            ->body(count($this->snapshot['rows']).' productos de MENE GRANDE.')
+            ->success()
+            ->send();
+    }
+
+    /**
+     * @return array{branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}
+     */
+    private function snapshot(): array
+    {
+        return $this->snapshot ??= app(FarmadocMeneGrandeInventoryClient::class)->snapshot();
+    }
+
+    private function hasActiveFilters(): bool
+    {
+        $filters = $this->tableFilters ?? [];
+
+        return filled($filters['stock_status']['value'] ?? null)
+            || filled($filters['category']['value'] ?? null)
+            || (bool) ($filters['only_active']['isActive'] ?? false);
+    }
+
+    private function dateLabel(?string $iso): string
+    {
+        if ($iso === null) {
+            return 'anteriormente';
+        }
+
+        try {
+            return 'el '.Carbon::parse($iso)->timezone((string) config('app.timezone'))->format('d/m/Y \a \l\a\s h:i a');
+        } catch (Throwable) {
+            return 'anteriormente';
+        }
+    }
+}

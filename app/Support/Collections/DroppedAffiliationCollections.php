@@ -303,6 +303,41 @@ final class DroppedAffiliationCollections
     }
 
     /**
+     * Qué haría {@see self::restoreOnReactivation()} con las cuotas anuladas por la baja, sin
+     * escribir: cada cuota con el motivo por el que no volvería (null = vuelve a «POR PAGAR»).
+     *
+     * @return list<array{collection: Collection, blocker: ?string}>
+     */
+    public static function restorePreview(string $code): array
+    {
+        $code = trim($code);
+
+        if ($code === '') {
+            return [];
+        }
+
+        $reviews = CollectionDropoutReview::query()
+            ->active()
+            ->where('affiliation_code', $code)
+            ->where('decision', CollectionDropoutReview::DECISION_AUTO_CANCELLED)
+            ->orderBy('id')
+            ->get();
+
+        $collections = Collection::query()->whereKey($reviews->pluck('collection_id')->all() ?: [0])->get()->keyBy('id');
+        $preview = [];
+
+        foreach ($reviews as $review) {
+            $collection = $collections->get($review->collection_id);
+
+            if ($collection instanceof Collection) {
+                $preview[] = ['collection' => $collection, 'blocker' => self::restoreBlocker($collection, $review)];
+            }
+        }
+
+        return $preview;
+    }
+
+    /**
      * Resumen exacto de una selección, para mostrarlo antes de confirmar.
      *
      * @param  iterable<Collection>  $collections

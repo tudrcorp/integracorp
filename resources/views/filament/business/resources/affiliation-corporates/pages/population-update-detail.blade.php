@@ -80,7 +80,47 @@
             </div>
         @endif
 
-        @if (filled($update->error))
+        @php
+            $stale = $this->staleAffiliates();
+        @endphp
+        @if ($stale !== [])
+            <div class="rounded-xl px-4 py-3 text-sm ring-1 ring-inset {{ $tone['warning'] }}" role="alert">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0 space-y-1">
+                        <p class="font-semibold">
+                            La población cambió después del análisis: {{ count($stale) === 1 ? '1 afiliado' : count($stale).' afiliados' }} de esta carga {{ count($stale) === 1 ? 'fue modificado' : 'fueron modificados' }} en la base.
+                        </p>
+                        <p>Así no se puede aplicar, porque se haría sobre datos viejos. Vuelva a analizar el archivo y revise la propuesta nueva antes de aprobar. No se pierde nada: las correcciones guardadas en las fichas se conservan.</p>
+                        <ul class="mt-1 list-disc space-y-0.5 ps-5">
+                            @foreach (array_slice($stale, 0, 5) as $row)
+                                @php
+                                    $before = $row['observed'];
+                                    $now = $row['current'];
+                                    $what = [];
+                                    if ($now === null) {
+                                        $what[] = 'ya no está en la afiliación';
+                                    } else {
+                                        if (($before['document'] ?? null) !== ($now['document'] ?? null)) {
+                                            $what[] = 'cédula '.(($before['document'] ?? '') !== '' ? $before['document'] : 'vacía').' → '.(($now['document'] ?? '') !== '' ? $now['document'] : 'vacía');
+                                        }
+                                        if (($before['status'] ?? null) !== ($now['status'] ?? null)) {
+                                            $what[] = 'estatus '.(($before['status'] ?? '') !== '' ? $before['status'] : '—').' → '.(($now['status'] ?? '') !== '' ? $now['status'] : '—');
+                                        }
+                                    }
+                                @endphp
+                                <li wire:key="stale-{{ $row['affiliate_id'] }}"><span class="font-medium">{{ $row['name'] }}</span>: {{ implode(' · ', $what) }}</li>
+                            @endforeach
+                            @if (count($stale) > 5)
+                                <li>… y {{ count($stale) - 5 }} más.</li>
+                            @endif
+                        </ul>
+                    </div>
+                    <x-filament::button color="warning" icon="heroicon-m-arrow-path" wire:click="mountAction('reanalyze')" wire:loading.attr="disabled">
+                        Volver a analizar
+                    </x-filament::button>
+                </div>
+            </div>
+        @elseif (filled($update->error))
             <div class="rounded-xl px-4 py-3 text-sm ring-1 ring-inset {{ $tone['danger'] }}">{{ $update->error }}</div>
         @endif
 

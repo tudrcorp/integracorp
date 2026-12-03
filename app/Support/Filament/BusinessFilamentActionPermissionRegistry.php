@@ -54,6 +54,8 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const FINALIZE_OPERATION_SERVICE_ORDER = 'finalizar-ordenes-servicio';
 
+    public const ANNUL_ACCOUNTS_PAYABLE = 'anular-cuentas-por-pagar';
+
     public const EXTERNAL_MANAGE_COVERED_ITEMS = 'gestion-externa-items-cubiertos';
 
     public const REVERSE_FINALIZED_ITEMS = 'reversar-items-finalizados';
@@ -82,6 +84,11 @@ final class BusinessFilamentActionPermissionRegistry
     public const RECALCULATE_CORPORATE_TOTALS = 'recalcular-totales-afiliacion-corporativa';
 
     public const RECALCULATE_INDIVIDUAL_TOTALS = 'recalcular-totales-afiliacion-individual';
+
+    public const REACTIVATE_AFFILIATIONS = 'reactivar-afiliaciones';
+
+    /** Sin entrada en {@see self::all()}: la reactivación siempre exige la clave del autorizador. */
+    public const SELF_OTP_AFFILIATION_REACTIVATION = 'usar-clave-propia-reactivar-afiliacion';
 
     public const DESIGN_PLAN_CERTIFICATE = 'disenar-certificado-plan';
 
@@ -317,6 +324,11 @@ final class BusinessFilamentActionPermissionRegistry
                 'group' => 'COORDINACIÓN DE SERVICIOS',
                 'modules' => ['OPERACIONES'],
             ],
+            self::ANNUL_ACCOUNTS_PAYABLE => [
+                'name' => 'Anular cuentas por pagar (y revertir la anulación), con nota obligatoria',
+                'group' => 'COORDINACIÓN DE SERVICIOS',
+                'modules' => ['OPERACIONES'],
+            ],
             self::INVOICE_MEDICATIONS_FROM_INVENTORY => [
                 'name' => 'Facturar al paciente lo no cubierto (medicamentos del inventario, laboratorios, estudios y especialistas)',
                 'group' => 'COORDINACIÓN DE SERVICIOS',
@@ -434,6 +446,11 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::RECALCULATE_INDIVIDUAL_TOTALS => [
                 'name' => 'Recalcular población, tarifa anual y total de una afiliación individual con sus afiliados activos',
+                'group' => 'AFILIACIONES',
+                'modules' => [self::OWNER_MODULE],
+            ],
+            self::REACTIVATE_AFFILIATIONS => [
+                'name' => 'Reactivar afiliaciones excluidas y sus afiliados (individuales y corporativas), con clave OTP',
                 'group' => 'AFILIACIONES',
                 'modules' => [self::OWNER_MODULE],
             ],

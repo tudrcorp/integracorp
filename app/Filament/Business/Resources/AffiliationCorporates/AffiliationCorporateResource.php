@@ -2,6 +2,7 @@
 
 namespace App\Filament\Business\Resources\AffiliationCorporates;
 
+use App\Filament\Business\Resources\AffiliationCorporates\Pages\AffiliationCorporatesDashboard;
 use App\Filament\Business\Resources\AffiliationCorporates\Pages\CorporateCertificateGenerator;
 use App\Filament\Business\Resources\AffiliationCorporates\Pages\CorporatePopulationUpdateDetail;
 use App\Filament\Business\Resources\AffiliationCorporates\Pages\CorporatePopulationUpdates;
@@ -178,6 +179,7 @@ class AffiliationCorporateResource extends Resource
             'index' => ListAffiliationCorporates::route('/'),
             'create' => CreateAffiliationCorporate::route('/create'),
             'certificate-generator' => CorporateCertificateGenerator::route('/generador-certificado'),
+            'dashboard' => AffiliationCorporatesDashboard::route('/dashboard'),
             'population' => CorporatePopulationUpdates::route('/{record}/poblacion'),
             'affiliates' => ManageAffiliationCorporateAffiliates::route('/{record}/afiliados'),
             'population-detail' => CorporatePopulationUpdateDetail::route('/{record}/poblacion/{update}'),

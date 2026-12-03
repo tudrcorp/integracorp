@@ -126,6 +126,7 @@ final class AccountsPayableMonthlyLoad
         ];
 
         $row = DB::table('operation_accounts_payables')
+            ->whereRaw("UPPER(TRIM(COALESCE(payment_status, ''))) NOT IN ('ANULADA', 'ANULADO')")
             ->whereBetween('invoice_registration_date', [$previousFrom->toDateString(), $until->toDateString()])
             ->selectRaw(implode(', ', array_column($parts, 0)), array_merge(...array_column($parts, 1)))
             ->first();

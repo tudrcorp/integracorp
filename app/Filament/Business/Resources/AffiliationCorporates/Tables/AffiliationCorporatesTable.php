@@ -2,6 +2,7 @@
 
 namespace App\Filament\Business\Resources\AffiliationCorporates\Tables;
 
+use App\Filament\Business\Actions\ReactivateAffiliationAction;
 use App\Exceptions\CorporatePaymentFrequencyChangeBlockedException;
 use App\Filament\Business\Resources\AffiliationCorporates\Actions\RecalculateCorporateTotalsAction;
 use App\Filament\Business\Resources\AffiliationCorporates\AffiliationCorporateResource;
@@ -54,6 +55,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -425,6 +427,34 @@ class AffiliationCorporatesTable
                     ->label('Sin agente')
                     ->toggle()
                     ->query(fn (Builder $query): Builder => AffiliationCorporatesRankingQuery::constrainWithoutAgent($query)),
+                SelectFilter::make('person_plan')
+                    ->label('Plan (afiliados)')
+                    ->options(fn (): array => DB::table('plans')->orderBy('description')->pluck('description', 'id')->all())
+                    ->searchable()
+                    ->native(false)
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->whereExists(fn ($sub) => $sub->selectRaw('1')
+                            ->from('affiliate_corporates')
+                            ->whereColumn('affiliate_corporates.affiliation_corporate_id', 'affiliation_corporates.id')
+                            ->whereNull('affiliate_corporates.deleted_at')
+                            ->where('affiliate_corporates.plan_id', (int) $data['value']))),
+                SelectFilter::make('company_state')
+                    ->label('Estado de la empresa')
+                    ->options(fn (): array => DB::table('states')->where('country_id', 189)->orderBy('definition')->pluck('definition', 'id')->all())
+                    ->searchable()
+                    ->native(false)
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->where('affiliation_corporates.state_id', (int) $data['value'])),
+                SelectFilter::make('structure_master')
+                    ->label('Estructura (master)')
+                    ->options(fn (): array => ['TDG-100' => 'Tu Dr Group · casa matriz'] + Agency::query()->where('agency_type_id', 1)->orderBy('name_corporative')->pluck('name_corporative', 'code')->all())
+                    ->searchable()
+                    ->native(false)
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->whereRaw("COALESCE(NULLIF(affiliation_corporates.owner_code, ''), affiliation_corporates.code_agency) = ?", [(string) $data['value']])),
                 SelectFilter::make('payment_frequency')
                     ->label('Frecuencia de pago')
                     ->options([
@@ -1343,6 +1373,7 @@ class AffiliationCorporatesTable
                     self::changePaymentFrequencyAction(),
                     ...AffiliationDateCorrectionActions::tableActions(),
                 ])->hidden(fn ($record) => $record->status == 'EXCLUIDO' || $record->trashed()),
+                ReactivateAffiliationAction::forAffiliation(),
                 ...AffiliationDeletionActions::recordActions(),
             ])
             ->toolbarActions([

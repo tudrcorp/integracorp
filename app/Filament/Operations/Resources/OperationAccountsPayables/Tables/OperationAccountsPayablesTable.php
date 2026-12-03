@@ -6,6 +6,7 @@ namespace App\Filament\Operations\Resources\OperationAccountsPayables\Tables;
 
 use App\Enums\StatusCuentaPorPagar;
 use App\Filament\Forms\Components\DateRangePicker;
+use App\Filament\Operations\Resources\OperationAccountsPayables\Actions\AccountsPayableAnnulmentActions;
 use App\Filament\Operations\Resources\OperationAccountsPayables\Actions\AccountsPayablePaymentReceiptActions;
 use App\Http\Controllers\OperationAccountsPayableExportCsvController;
 use App\Models\BusinessUnit;
@@ -297,11 +298,14 @@ class OperationAccountsPayablesTable
                     }),
             ])
             ->recordActions([
-                AccountsPayablePaymentReceiptActions::makeRecordAction(),
+                AccountsPayablePaymentReceiptActions::makeRecordAction()
+                    ->hidden(fn (OperationAccountsPayable $record): bool => $record->isAnnulled()),
                 AccountsPayableInvoicePreview::action(),
                 AccountsPayablePaymentReceiptPreview::action(),
                 ViewAction::make()->label('Ver'),
                 EditAction::make()->label('Editar'),
+                AccountsPayableAnnulmentActions::annul(),
+                AccountsPayableAnnulmentActions::revert(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([

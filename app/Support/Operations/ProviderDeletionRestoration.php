@@ -158,7 +158,7 @@ final class ProviderDeletionRestoration
             return self::verdict(false, 'La orden cambió de proveedor después de cancelarse.');
         }
 
-        if (OperationAccountsPayable::query()->where('operation_service_order_id', $order->getKey())->exists()) {
+        if (OperationAccountsPayable::query()->notAnnulled()->where('operation_service_order_id', $order->getKey())->exists()) {
             return self::verdict(false, 'La orden tiene una factura registrada en Cuentas por pagar.');
         }
 

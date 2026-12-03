@@ -6,21 +6,15 @@ use App\Filament\Business\Resources\Affiliations\Widgets\AffiliationsByAgencyTab
 use App\Filament\Business\Resources\Affiliations\Widgets\AffiliationsByAgentTable;
 use Filament\Widgets\TableWidget;
 
-it('registra los widgets de ranking debajo de los graficos', function (): void {
+it('la tabla de afiliaciones individuales ya no carga widgets: solo el botón al dashboard', function (): void {
     $path = dirname(__DIR__, 2).'/app/Filament/Business/Resources/Affiliations/Pages/ListAffiliations.php';
     $code = file_get_contents($path);
 
     expect($code)->not->toBeFalse()
-        ->and($code)->toContain('AffiliationSupplierChart::class')
-        ->and($code)->toContain('AffiliationsByAgencyTable::class')
-        ->and($code)->toContain('AffiliationsByAgentTable::class');
-
-    $chartPos = strpos($code, 'AffiliationSupplierChart::class');
-    $agencyPos = strpos($code, 'AffiliationsByAgencyTable::class');
-    $agentPos = strpos($code, 'AffiliationsByAgentTable::class');
-
-    expect($chartPos)->toBeInt()->toBeLessThan($agencyPos)
-        ->and($agencyPos)->toBeLessThan($agentPos);
+        ->and($code)->not->toContain('getHeaderWidgets')
+        ->and($code)->not->toContain('AffiliationsByAgencyTable::class')
+        ->and($code)->toContain("Action::make('dashboard')")
+        ->and($code)->toContain('AffiliationsDashboard::getUrl()');
 });
 
 it('define el widget de afiliaciones individuales por agencia con periodo y sin agente', function (): void {

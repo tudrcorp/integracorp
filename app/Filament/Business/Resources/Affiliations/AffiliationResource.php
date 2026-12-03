@@ -3,6 +3,7 @@
 namespace App\Filament\Business\Resources\Affiliations;
 
 use App\Filament\Business\Resources\Affiliations\Pages\AffiliationPayments;
+use App\Filament\Business\Resources\Affiliations\Pages\AffiliationsDashboard;
 use App\Filament\Business\Resources\Affiliations\Pages\CertificateGenerator;
 use App\Filament\Business\Resources\Affiliations\Pages\CreateAffiliation;
 use App\Filament\Business\Resources\Affiliations\Pages\EditAffiliation;
@@ -174,6 +175,7 @@ class AffiliationResource extends Resource
             'index' => ListAffiliations::route('/'),
             'create' => CreateAffiliation::route('/create'),
             'certificate-generator' => CertificateGenerator::route('/generador-certificado'),
+            'dashboard' => AffiliationsDashboard::route('/dashboard'),
             'view' => ViewAffiliation::route('/{record}'),
             'payments' => AffiliationPayments::route('/{record}/pagos'),
             'affiliates' => ManageAffiliationAffiliates::route('/{record}/afiliados'),
