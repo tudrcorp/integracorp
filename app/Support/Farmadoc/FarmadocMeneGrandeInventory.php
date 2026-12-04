@@ -10,8 +10,9 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Inventario de la sucursal «MENE GRANDE - MAPFRE TDG» de Farmadoc, tal como lo ve Operaciones.
- * Solo existencias: no hay costos ni precios.
+ * Inventario de la sucursal «MENE GRANDE - MAPFRE TDG» de Farmadoc, tal como lo ve Operaciones:
+ * existencias, el precio de venta que se cobra en la sucursal y el costo (en USD). El costo solo se
+ * muestra a quien tiene el permiso {@see \App\Support\Filament\BusinessFilamentActionPermissionRegistry::VIEW_MENE_GRANDE_COSTS}.
  *
  * Todo lo que llega del API pasa por {@see normalize()}: solo se guardan las claves conocidas, con su
  * tipo y largo acotados. Un campo nuevo o inesperado de Farmadoc nunca llega a la vista.
@@ -32,10 +33,22 @@ final class FarmadocMeneGrandeInventory
     /** @var list<int> */
     public const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
-    /** @var list<string> */
-    private const SORTABLE = ['name', 'code', 'category', 'quantity', 'available_quantity', 'reserved_quantity', 'last_movement_at'];
+    public const PRICE_SPECIAL = 'special';
 
-    private const NUMERIC_SORT = ['quantity', 'available_quantity', 'reserved_quantity'];
+    public const PRICE_DIRECT = 'direct';
+
+    public const PRICE_CALCULATED = 'calculated';
+
+    /** Columnas que solo puede ver (ni ordenar) quien tiene el permiso de costos. */
+    public const COST_COLUMNS = ['cost_price', 'cost_with_vat'];
+
+    /** @var list<string> */
+    private const SORTABLE = ['name', 'code', 'category', 'quantity', 'available_quantity', 'reserved_quantity', 'last_movement_at', 'sale_price', 'sale_price_with_vat', 'cost_price', 'cost_with_vat'];
+
+    private const NUMERIC_SORT = ['quantity', 'available_quantity', 'reserved_quantity', 'sale_price', 'sale_price_with_vat', 'cost_price', 'cost_with_vat'];
+
+    /** Un monto unitario por encima de esto es un dato roto, no un precio. */
+    private const MAX_AMOUNT = 1_000_000;
 
     /**
      * @return array<string, string>
@@ -61,6 +74,39 @@ final class FarmadocMeneGrandeInventory
             self::STATUS_LOW => 'danger',
             default => 'success',
         };
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function priceSourceOptions(): array
+    {
+        return [
+            self::PRICE_SPECIAL => 'Precio especial de la sucursal',
+            self::PRICE_DIRECT => 'Precio directo del producto',
+            self::PRICE_CALCULATED => 'Precio calculado',
+        ];
+    }
+
+    /**
+     * Segunda línea de la columna de precio: solo cuando no es el calculado, que es lo normal.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    public static function priceSourceNote(array $row): ?string
+    {
+        $source = $row['price_source'] ?? null;
+
+        return in_array($source, [self::PRICE_SPECIAL, self::PRICE_DIRECT], true) ? self::priceSourceOptions()[$source] : null;
+    }
+
+    public static function money(mixed $value): string
+    {
+        if (! is_numeric($value)) {
+            return '—';
+        }
+
+        return '$ '.number_format((float) $value, 2, ',', '.');
     }
 
     /**
@@ -116,7 +162,13 @@ final class FarmadocMeneGrandeInventory
         int $perPage,
         ?string $sortColumn = null,
         ?string $sortDirection = null,
+        bool $canSeeCosts = false,
     ): LengthAwarePaginator {
+        if (! $canSeeCosts && in_array($sortColumn, self::COST_COLUMNS, true)) {
+            $sortColumn = null;
+            $sortDirection = null;
+        }
+
         $perPage = in_array($perPage, self::PER_PAGE_OPTIONS, true) ? $perPage : 25;
         $sorted = self::sort(self::search(self::applyFilters($rows, $filters), $search), $sortColumn, $sortDirection);
         $total = count($sorted);
@@ -294,6 +346,12 @@ final class FarmadocMeneGrandeInventory
             'allow_negative_stock' => ($raw['allow_negative_stock'] ?? false) === true,
             'last_movement_at' => self::date($raw['last_movement_at'] ?? null),
             'last_stock_take_at' => self::date($raw['last_stock_take_at'] ?? null),
+            'sale_price' => self::amount($raw['sale_price'] ?? null),
+            'sale_price_with_vat' => self::amount($raw['sale_price_with_vat'] ?? null),
+            'applies_vat' => is_bool($raw['applies_vat'] ?? null) ? $raw['applies_vat'] : null,
+            'price_source' => is_string($raw['price_source'] ?? null) && array_key_exists($raw['price_source'], self::priceSourceOptions()) ? $raw['price_source'] : null,
+            'cost_price' => self::amount($raw['cost_price'] ?? null),
+            'cost_with_vat' => self::amount($raw['cost_with_vat'] ?? null),
         ];
 
         $row['search_text'] = Str::lower(implode(' ', array_filter(
@@ -331,7 +389,7 @@ final class FarmadocMeneGrandeInventory
 
         usort($rows, static function (array $left, array $right) use ($column, $descending, $numeric): int {
             $comparison = $numeric
-                ? ((float) $left[$column]) <=> ((float) $right[$column])
+                ? ((float) ($left[$column] ?? 0)) <=> ((float) ($right[$column] ?? 0))
                 : strnatcasecmp((string) ($left[$column] ?? ''), (string) ($right[$column] ?? ''));
 
             if ($comparison === 0) {
@@ -364,6 +422,20 @@ final class FarmadocMeneGrandeInventory
         $number = (float) $value;
 
         return is_finite($number) && abs($number) < 1e12 ? round($number, 3) : null;
+    }
+
+    /**
+     * Monto unitario en USD: numérico, finito, no negativo y razonable; si no, no se muestra.
+     */
+    private static function amount(mixed $value): ?float
+    {
+        if (! is_int($value) && ! is_float($value) && ! (is_string($value) && is_numeric($value))) {
+            return null;
+        }
+
+        $number = (float) $value;
+
+        return is_finite($number) && $number >= 0 && $number < self::MAX_AMOUNT ? round($number, 4) : null;
     }
 
     private static function positiveInt(mixed $value): ?int
