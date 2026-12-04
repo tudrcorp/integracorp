@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Jobs\NotifyCrmHandoffJob;
 use App\Jobs\StoreCrmHandoffEnvelopeJob;
 use App\Models\CrmHandoffEnvelope;
@@ -40,16 +42,29 @@ final class CrmHandoffAssign
             return ['ok' => true, 'already' => true, 'name' => $name];
         }
 
-        $updated = CrmHandoffEnvelope::query()
-            ->whereKey($envelope->id)
-            ->whereNull('taken_at')
-            ->whereNull('released_at')
-            ->whereNull('closed_at')
-            ->update([
-                'assigned_to' => $assigneeId,
-                'assigned_by' => $actorId,
-                'assigned_at' => now(),
-            ]);
+        $now = now();
+        $updated = DB::transaction(static function () use ($envelope, $assigneeId, $actorId, $name, $now): int {
+            $updated = CrmHandoffEnvelope::query()
+                ->whereKey($envelope->id)
+                ->whereNull('taken_at')
+                ->whereNull('released_at')
+                ->whereNull('closed_at')
+                ->update([
+                    'assigned_to' => $assigneeId,
+                    'assigned_by' => $actorId,
+                    'assigned_at' => $now,
+                ]);
+
+            if ($updated > 0) {
+                CrmAuditTrail::record($envelope, CrmAuditTrail::ASSIGNED, $actorId, [
+                    'to_id' => $assigneeId,
+                    'to_name' => $name,
+                    'from_id' => $envelope->assigned_to !== null ? (int) $envelope->assigned_to : null,
+                ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::ASSIGNED, $now));
+            }
+
+            return $updated;
+        });
 
         if ($updated > 0) {
             CrmInboxPulse::bump();

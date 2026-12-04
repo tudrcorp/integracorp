@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Pages;
 
+use UnitEnum;
+use App\Support\Filament\BusinessPanelNavigationGroups;
 use App\Enums\CrmCaseOutcome;
 use App\Filament\Concerns\AuthorizesDepartmentNavigation;
 use App\Models\CrmHandoffEnvelope;
@@ -67,7 +69,9 @@ class AtencionWhatsapp extends Page
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-chat-bubble-left-right';
 
-    protected static ?int $navigationSort = 4;
+    protected static string|UnitEnum|null $navigationGroup = BusinessPanelNavigationGroups::ARM_CRM;
+
+    protected static ?int $navigationSort = 1;
 
     protected string $view = 'filament.crm.pages.atencion-whatsapp';
 

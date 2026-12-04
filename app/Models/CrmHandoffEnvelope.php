@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\CrmInbox\Audit\CrmAuditObserver;
 use App\Support\CrmInbox\CrmInboxPulse;
 use Database\Factories\CrmHandoffEnvelopeFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -57,6 +58,8 @@ class CrmHandoffEnvelope extends Model
     {
         static::saved(fn () => CrmInboxPulse::bump());
         static::deleted(fn () => CrmInboxPulse::bump());
+        static::created(fn (CrmHandoffEnvelope $envelope) => CrmAuditObserver::envelopeCreated($envelope));
+        static::deleted(fn (CrmHandoffEnvelope $envelope) => CrmAuditObserver::envelopeDeleted($envelope));
     }
 
     /**

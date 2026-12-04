@@ -166,6 +166,8 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const SUPERVISE_WHATSAPP_INBOX = 'supervisar-atencion-whatsapp';
 
+    public const AUDIT_WHATSAPP_INBOX = 'auditar-atencion-whatsapp';
+
     /**
      * Módulo dueño de estas acciones. Es el valor por defecto de `modules`.
      */
@@ -578,6 +580,11 @@ final class BusinessFilamentActionPermissionRegistry
                 'name' => 'Supervisar Atención WhatsApp (tablero, relevos, respuestas y documentos)',
                 'group' => 'ATENCIÓN WHATSAPP',
                 'modules' => [self::OWNER_MODULE, 'OPERACIONES', 'ADMINISTRACION'],
+            ],
+            self::AUDIT_WHATSAPP_INBOX => [
+                'name' => 'Auditar Atención WhatsApp (expedientes de conversaciones y estadísticas por analista)',
+                'group' => 'ATENCIÓN WHATSAPP',
+                'modules' => [self::OWNER_MODULE],
             ],
         ];
     }

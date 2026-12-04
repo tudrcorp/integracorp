@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Resources\PlanGeneratorImages;
 
+use UnitEnum;
 use App\Filament\Business\Resources\PlanGeneratorImages\Pages\CreatePlanGeneratorImage;
 use App\Filament\Business\Resources\PlanGeneratorImages\Pages\EditPlanGeneratorImage;
 use App\Filament\Business\Resources\PlanGeneratorImages\Pages\ListPlanGeneratorImages;
@@ -30,6 +31,8 @@ class PlanGeneratorImageResource extends Resource
     protected static ?string $pluralModelLabel = 'imágenes';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedPhoto;
+
+    protected static string|UnitEnum|null $navigationGroup = 'CONFIGURACIÓN';
 
     protected static ?int $navigationSort = 5;
 

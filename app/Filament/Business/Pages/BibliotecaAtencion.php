@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Pages;
 
+use UnitEnum;
+use App\Support\Filament\BusinessPanelNavigationGroups;
 use App\Models\CrmDocument;
 use App\Models\CrmQuickReply;
 use App\Models\CrmTag;
@@ -63,7 +65,9 @@ class BibliotecaAtencion extends Page implements HasTable
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-book-open';
 
-    protected static ?int $navigationSort = 6;
+    protected static string|UnitEnum|null $navigationGroup = BusinessPanelNavigationGroups::ARM_CRM;
+
+    protected static ?int $navigationSort = 3;
 
     protected Width|string|null $maxContentWidth = Width::Full;
 

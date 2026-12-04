@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Enums\CrmCaseOutcome;
 use App\Models\CrmHandoffEnvelope;
 use Illuminate\Support\Facades\Http;
@@ -65,13 +67,26 @@ final class CrmHandoffRelease
             return ['ok' => false, 'reason' => 'rejected'];
         }
 
-        $released = CrmHandoffEnvelope::query()
-            ->whereKey($envelope->id)
-            ->whereNull('released_at')
-            ->update([
-                'released_at' => now(),
-                ...CrmHandoffOutcome::columns($outcome, $note, $userId),
-            ]);
+        $now = now();
+        $released = DB::transaction(static function () use ($envelope, $userId, $outcome, $note, $now): int {
+            $released = CrmHandoffEnvelope::query()
+                ->whereKey($envelope->id)
+                ->whereNull('released_at')
+                ->update([
+                    'released_at' => $now,
+                    ...CrmHandoffOutcome::columns($outcome, $note, $userId),
+                ]);
+
+            if ($released > 0) {
+                CrmAuditTrail::record($envelope, CrmAuditTrail::RELEASED, $userId ?? ($envelope->taken_by !== null ? (int) $envelope->taken_by : null), [
+                    'outcome' => $outcome?->value,
+                    'outcome_note' => $note,
+                    'holder_id' => $envelope->taken_by !== null ? (int) $envelope->taken_by : null,
+                ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::RELEASED));
+            }
+
+            return $released;
+        });
 
         if ($released > 0) {
             CrmInboxPulse::bump();

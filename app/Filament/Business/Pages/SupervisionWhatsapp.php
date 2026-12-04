@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Pages;
 
+use UnitEnum;
+use App\Support\Filament\BusinessPanelNavigationGroups;
 use App\Models\User;
 use App\Support\CrmInbox\CrmBotMetrics;
 use App\Support\CrmInbox\CrmChannelHealth;
@@ -40,7 +42,9 @@ class SupervisionWhatsapp extends Page
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-presentation-chart-line';
 
-    protected static ?int $navigationSort = 5;
+    protected static string|UnitEnum|null $navigationGroup = BusinessPanelNavigationGroups::ARM_CRM;
+
+    protected static ?int $navigationSort = 2;
 
     protected Width|string|null $maxContentWidth = Width::Full;
 

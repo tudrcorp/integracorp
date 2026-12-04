@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Enums\CrmCaseOutcome;
 use App\Models\CrmHandoffEnvelope;
 
@@ -25,16 +27,28 @@ final class CrmHandoffClose
             return ['ok' => false, 'reason' => 'taken'];
         }
 
-        $closed = CrmHandoffEnvelope::query()
-            ->whereKey($envelope->id)
-            ->whereNull('closed_at')
-            ->whereNull('taken_at')
-            ->whereNull('released_at')
-            ->update([
-                'closed_at' => now(),
-                'closed_by' => $userId,
-                ...CrmHandoffOutcome::columns($outcome, $note, $userId),
-            ]);
+        $now = now();
+        $closed = DB::transaction(static function () use ($envelope, $userId, $outcome, $note, $now): int {
+            $closed = CrmHandoffEnvelope::query()
+                ->whereKey($envelope->id)
+                ->whereNull('closed_at')
+                ->whereNull('taken_at')
+                ->whereNull('released_at')
+                ->update([
+                    'closed_at' => $now,
+                    'closed_by' => $userId,
+                    ...CrmHandoffOutcome::columns($outcome, $note, $userId),
+                ]);
+
+            if ($closed > 0) {
+                CrmAuditTrail::record($envelope, CrmAuditTrail::CLOSED, $userId, [
+                    'outcome' => $outcome?->value,
+                    'outcome_note' => $note,
+                ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::CLOSED));
+            }
+
+            return $closed;
+        });
 
         if ($closed > 0) {
             CrmInboxPulse::bump();

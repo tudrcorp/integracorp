@@ -235,8 +235,8 @@ it('tabla de asociados soporta vista agrupada y filtrada por responsable', funct
 
     expect($cluster)
         ->toContain('Nuevos Negocios')
-        ->toContain('protected static string|UnitEnum|null $navigationGroup = null;')
-        ->toContain('protected static ?int $navigationSort = 5;')
+        ->toContain('protected static string|UnitEnum|null $navigationGroup = \'ESTRUCTURA COMERCIAL\';')
+        ->toContain('protected static ?int $navigationSort = 9;')
         ->toContain('SubNavigationPosition::Top');
 
     expect($provider)->toContain('discoverClusters');

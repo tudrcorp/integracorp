@@ -38,6 +38,7 @@ final class AdministrationPanelNavigationGroups
                 ->label('ADMINISTRACIÓN')
                 ->icon('heroicon-o-calculator')
                 ->collapsed(),
+            SharedNavigationGroups::armCrm(),
             NavigationGroup::make()
                 ->label('REPORTES')
                 ->icon('heroicon-o-document-chart-bar')

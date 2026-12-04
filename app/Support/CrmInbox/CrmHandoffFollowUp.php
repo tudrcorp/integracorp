@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Models\CrmHandoffEnvelope;
 use Illuminate\Support\Carbon;
 
@@ -51,12 +54,19 @@ final class CrmHandoffFollowUp
 
         $note = trim(preg_replace('/\s+/u', ' ', $note) ?? '');
 
-        $envelope->forceFill([
-            'follow_up_at' => $at,
-            'follow_up_note' => $note !== '' ? mb_substr($note, 0, 200) : null,
-            'follow_up_by' => $userId,
-            'follow_up_notified_at' => null,
-        ])->save();
+        DB::transaction(static function () use ($envelope, $at, $note, $userId): void {
+            $envelope->forceFill([
+                'follow_up_at' => $at,
+                'follow_up_note' => $note !== '' ? mb_substr($note, 0, 200) : null,
+                'follow_up_by' => $userId,
+                'follow_up_notified_at' => null,
+            ])->save();
+
+            CrmAuditTrail::record($envelope, CrmAuditTrail::FOLLOW_UP_SET, $userId, [
+                'at' => $at->toIso8601String(),
+                'note' => $note !== '' ? mb_substr($note, 0, 200) : null,
+            ]);
+        });
 
         return ['ok' => true, 'at' => $at];
     }
@@ -67,11 +77,21 @@ final class CrmHandoffFollowUp
             return;
         }
 
-        $envelope->forceFill([
-            'follow_up_at' => null,
-            'follow_up_note' => null,
-            'follow_up_notified_at' => null,
-        ])->save();
+        DB::transaction(static function () use ($envelope): void {
+            $previous = $envelope->follow_up_at?->toIso8601String();
+
+            $envelope->forceFill([
+                'follow_up_at' => null,
+                'follow_up_note' => null,
+                'follow_up_notified_at' => null,
+            ])->save();
+
+            $actor = Auth::id();
+
+            CrmAuditTrail::record($envelope, CrmAuditTrail::FOLLOW_UP_CLEARED, $actor !== null ? (int) $actor : null, [
+                'was_at' => $previous,
+            ]);
+        });
     }
 
     /**
