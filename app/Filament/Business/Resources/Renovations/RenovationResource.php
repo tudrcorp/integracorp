@@ -49,7 +49,8 @@ class RenovationResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with([
+        /** Solo propuestas pendientes de afiliaciones ACTIVA: las anuladas y las de excluidas no se renuevan. */
+        return parent::getEloquentQuery()->pending()->with([
             'affiliation.agency',
             'affiliation.agent',
             'affiliation.plan',

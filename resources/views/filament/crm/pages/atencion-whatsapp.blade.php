@@ -1140,11 +1140,36 @@
                         <div class="crm-q-title">
                             <h2>Cola</h2>
                             <span class="crm-live" title="La cola se actualiza sola"><i aria-hidden="true"></i>En vivo</span>
-                            <div class="crm-presence crm-menu-wrap" x-data="{ open: false }" x-on:keydown.escape.stop="open = false" x-on:click.outside="open = false">
-                                <button type="button" class="crm-presence-btn is-{{ $presence }}" x-on:click="open = !open" x-bind:aria-expanded="open" aria-haspopup="true" title="{{ $presenceOptions[$presence]['hint'] ?? '' }}">
+                            {{-- El panel de la cola recorta lo que sobresale (overflow: hidden): el menú se ubica fijo en la
+                                 pantalla, bajo el botón y siempre dentro de la ventana. Se cierra al desplazar o redimensionar. --}}
+                            <div
+                                class="crm-presence crm-menu-wrap"
+                                x-data="{
+                                    open: false,
+                                    pos: '',
+                                    place() {
+                                        const rect = this.$refs.trigger.getBoundingClientRect();
+                                        const width = Math.min(288, window.innerWidth - 16);
+                                        const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+                                        this.pos = `position: fixed; top: ${Math.round(rect.bottom + 6)}px; left: ${Math.round(left)}px; right: auto; width: ${width}px; min-width: 0; max-width: ${width}px; z-index: 50;`;
+                                    },
+                                    toggle() {
+                                        if (! this.open) {
+                                            this.place();
+                                        }
+
+                                        this.open = ! this.open;
+                                    },
+                                }"
+                                x-on:keydown.escape.stop="open = false"
+                                x-on:click.outside="open = false"
+                                x-on:resize.window="open = false"
+                                x-on:scroll.window="open = false"
+                            >
+                                <button type="button" x-ref="trigger" class="crm-presence-btn is-{{ $presence }}" x-on:click="toggle()" x-bind:aria-expanded="open" aria-haspopup="true" title="{{ $presenceOptions[$presence]['hint'] ?? '' }}">
                                     <i aria-hidden="true"></i>{{ $presenceOptions[$presence]['label'] ?? 'Disponible' }}
                                 </button>
-                                <div class="crm-menu" x-cloak x-show="open" x-transition.origin.top.left role="menu" aria-label="Tu estado" style="left: 0; right: auto;">
+                                <div class="crm-menu" x-cloak x-show="open" x-transition.origin.top.left role="menu" aria-label="Tu estado" x-bind:style="pos">
                                     @foreach ($presenceOptions as $value => $option)
                                         <button type="button" role="menuitemradio" aria-checked="{{ $presence === $value ? 'true' : 'false' }}" x-on:click="open = false; $wire.setPresence(@js($value))" wire:key="presence-{{ $value }}">
                                             <span class="crm-presence-btn is-{{ $value }}" style="border: 0; padding: 0; background: none;" aria-hidden="true"><i></i></span>

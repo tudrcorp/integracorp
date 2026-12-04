@@ -9,6 +9,7 @@ use App\Models\RenovationCorporate;
 use App\Support\AffiliationAffiliateFeeCalculator;
 use App\Support\AffiliationCorporates\CorporateAffiliateUpgradeManager;
 use App\Support\Concerns\ReportsScheduledExecution;
+use App\Support\Renovations\StaleRenovations;
 use App\Support\ScheduledTaskRunReport;
 use App\Support\Upgrades\UpgradeRenewalRepricer;
 use Carbon\Carbon;
@@ -230,6 +231,8 @@ class PrepareAffiliationCorporateRenovations implements ShouldQueue
                                 [
                                     'remaining_days' => $daysUntilRenewal,
                                     'status' => $status,
+                                    'annulled_at' => null,
+                                    'annulled_reason' => null,
                                     'updated_by' => self::SYSTEM_ACTOR,
                                     'code_affiliation' => (string) $affiliation->code,
                                     'agent_id' => (string) ($affiliation->agent_id ?? ''),
@@ -263,7 +266,10 @@ class PrepareAffiliationCorporateRenovations implements ShouldQueue
                         }
                     });
 
+                $annulled = StaleRenovations::annul([StaleRenovations::CORPORATE]);
+
                 ScheduledTaskRunReport::addMetric('Afiliaciones procesadas', $processed);
+                ScheduledTaskRunReport::addMetric('Propuestas anuladas (afiliación no activa o fecha cambiada)', $annulled[StaleRenovations::CORPORATE]);
                 ScheduledTaskRunReport::addMetric('Renovaciones upsert', $upserted);
                 ScheduledTaskRunReport::addMetric('En período de renovación', $inRenewalPeriod);
                 ScheduledTaskRunReport::addMetric('Afiliados tarificados', $affiliatesPriced);
@@ -280,6 +286,7 @@ class PrepareAffiliationCorporateRenovations implements ShouldQueue
                     'missing_coverage_warnings' => $missingCoverageWarnings,
                     'missing_fee_warnings' => $missingFeeWarnings,
                     'run_date' => $today->toDateString(),
+                    'annulled' => $annulled[StaleRenovations::CORPORATE],
                 ]);
             },
             'Prepara o actualiza propuestas de renovación en renovation_corporates para afiliaciones corporativas activas, sin modificar el expediente vigente.',

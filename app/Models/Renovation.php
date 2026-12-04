@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -16,6 +17,8 @@ class Renovation extends Model
         'date_renewal',
         'remaining_days',
         'status',
+        'annulled_at',
+        'annulled_reason',
         'created_by',
         'updated_by',
         'code_affiliation',
@@ -40,9 +43,32 @@ class Renovation extends Model
         'previous_plan_id',
     ];
 
+    /**
+     * Propuesta que dejó de valer: la afiliación ya no está ACTIVA o su fecha de renovación cambió.
+     * No se borra; queda con cuándo y por qué ({@see \App\Support\Renovations\StaleRenovations}).
+     */
+    public const STATUS_ANNULLED = 'ANULADA';
+
+    /**
+     * Propuestas pendientes de verdad: no anuladas y de una afiliación que hoy está ACTIVA.
+     * Es lo que muestran las pantallas de renovaciones, el CSV y los indicadores.
+     *
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    public function scopePending(Builder $query): Builder
+    {
+        $status = $query->qualifyColumn('status');
+
+        return $query
+            ->where(fn (Builder $inner): Builder => $inner->whereNull($status)->orWhere($status, '!=', self::STATUS_ANNULLED))
+            ->whereHas('affiliation', fn (Builder $affiliation): Builder => $affiliation->where('status', 'ACTIVA'));
+    }
+
     protected function casts(): array
     {
         return [
+            'annulled_at' => 'datetime',
             'date_renewal' => 'date',
             'birth_date' => 'date',
             'age' => 'integer',

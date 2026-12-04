@@ -296,6 +296,7 @@ final class AdministrationFinanceMetrics
 
             foreach (['renovations', 'renovation_corporates'] as $table) {
                 $row = DB::table($table)
+                    ->where('status', '!=', 'ANULADA')
                     ->whereBetween('date_renewal', [$from, $to])
                     ->selectRaw('COUNT(*) as total, COALESCE(SUM(subtotal_anual), 0) as amount')
                     ->first();
