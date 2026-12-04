@@ -238,7 +238,7 @@ final class CrmInboxQueue
     }
 
     /**
-     * El cliente escribió hace más del umbral de abandono y no hubo respuesta después: un compañero puede relevar.
+     * El cliente escribió hace más del umbral de relevo y no hubo respuesta después: un compañero puede relevar.
      *
      * @param  array<string, mixed>  $row
      */
@@ -251,7 +251,7 @@ final class CrmInboxQueue
             return false;
         }
 
-        return $now->getTimestamp() - $since >= CrmInboxWatch::abandonMinutes() * 60;
+        return $now->getTimestamp() - $since >= CrmInboxWatch::relayMinutes() * 60;
     }
 
     /**

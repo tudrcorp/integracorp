@@ -19,12 +19,19 @@
         .dark .fi-mg-alert--error { background: rgb(244 63 94 / 0.1); color: rgb(254 205 211); box-shadow: 0 0 0 1px rgb(244 63 94 / 0.3); }
     </style>
 
-    <div class="flex flex-col gap-4" wire:loading.class="opacity-60" wire:target="refreshInventory,mountAction">
+    <div class="flex flex-col gap-4" wire:loading.class="opacity-60" wire:target="refreshInventory,mountAction,branch">
+        @include('filament.operations.pages.partials.farmadoc-branch-picker', [
+            'label' => 'Sucursal',
+            'hint' => 'Solo aparecen las sucursales que Farmadoc habilitó para IntegraCorp.',
+        ])
+
         @if ($notice = $this->getNotice())
             <div class="fi-mg-alert fi-mg-alert--warn" role="status">{{ $notice }}</div>
         @endif
 
-        @if ($error = $this->getError())
+        @if ($this->currentBranch() === null)
+            {{-- Sin sucursal elegida: el selector de arriba dice qué hacer. --}}
+        @elseif ($error = $this->getError())
             <div class="fi-mg-alert fi-mg-alert--error" role="alert">{{ $error }}</div>
         @else
             @php($summary = $this->getSummary())

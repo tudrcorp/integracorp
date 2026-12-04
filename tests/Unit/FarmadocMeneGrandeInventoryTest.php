@@ -10,7 +10,7 @@ use App\Support\Farmadoc\FarmadocMeneGrandeInventory as Inventory;
  */
 function meneGrandePayload(array $rows): array
 {
-    return ['branch' => ['name' => 'MENE GRANDE - MAPFRE TDG'], 'generated_at' => '2026-12-03T10:00:00-04:00', 'data' => $rows];
+    return ['branch' => ['id' => 72, 'name' => 'MENE GRANDE - MAPFRE TDG'], 'generated_at' => '2026-12-03T10:00:00-04:00', 'data' => $rows];
 }
 
 it('normaliza la respuesta y solo deja pasar los montos conocidos', function (): void {
@@ -26,6 +26,7 @@ it('normaliza la respuesta y solo deja pasar los montos conocidos', function ():
     $keys = array_unique(array_merge(...array_map(array_keys(...), $result['rows'])));
 
     expect($result['branch_name'])->toBe('MENE GRANDE - MAPFRE TDG')
+        ->and($result['branch_id'])->toBe(72)
         ->and($result['rows'])->toHaveCount(3)
         ->and(array_values(array_filter($keys, fn (string $key): bool => (bool) preg_match('/cost|price|vat|discount/', $key))))
         ->toBe(['sale_price', 'sale_price_with_vat', 'applies_vat', 'price_source', 'cost_price', 'cost_with_vat'])
@@ -108,7 +109,10 @@ it('la página está en INVENTARIO DIAGNOMOVIL con permiso propio y el cliente p
     $http = file_get_contents(dirname(__DIR__, 2).'/app/Services/Farmadoc/FarmadocMeneGrandeHttp.php');
 
     expect($page)->toContain("\$navigationGroup = 'INVENTARIO DIAGNOMOVIL'")
-        ->and($page)->toContain("\$navigationLabel = 'Inventario MENE GRANDE'")
+        ->and($page)->toContain("\$navigationLabel = 'Inventario TDG'")
+        ->and($page)->toContain('use SelectsFarmadocBranch;')
+        ->and($client)->toContain("['branch_id' => \$branchId]")
+        ->and($client)->toContain("(\$value['branch_id'] ?? null) !== \$branchId")
         ->and($page)->toContain('use AuthorizesDepartmentNavigation;')
         ->and($page)->toContain('abort_unless(static::canAccess(), 403);')
         ->and($page)->toContain('BusinessFilamentActionPermissionRegistry::VIEW_MENE_GRANDE_COSTS')

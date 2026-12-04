@@ -10,6 +10,7 @@ use Filament\Actions\ViewAction;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 
 final class FarmadocTransferOrdersTable
@@ -25,6 +26,11 @@ final class FarmadocTransferOrdersTable
                     ->description(fn (FarmadocTransferOrder $record): ?string => $record->service_order_number !== null ? 'OS '.$record->service_order_number : null)
                     ->searchable()
                     ->copyable(),
+                TextColumn::make('destination_branch_name')
+                    ->label('Sucursal destino')
+                    ->placeholder('—')
+                    ->wrap()
+                    ->searchable(),
                 TextColumn::make('status')
                     ->label('Estado')
                     ->badge()
@@ -56,6 +62,19 @@ final class FarmadocTransferOrdersTable
                     ->description(fn (FarmadocTransferOrder $record): ?string => $record->approved_at?->format('d/m/Y h:i a'))
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
+            ->filters([
+                SelectFilter::make('destination_branch_name')
+                    ->label('Sucursal destino')
+                    ->options(fn (): array => FarmadocTransferOrder::query()
+                        ->whereNotNull('destination_branch_name')
+                        ->distinct()
+                        ->orderBy('destination_branch_name')
+                        ->limit(200)
+                        ->pluck('destination_branch_name', 'destination_branch_name')
+                        ->all())
+                    ->searchable()
+                    ->native(false),
+            ])
             ->defaultSort('created_at', 'desc')
             ->recordActions([
                 ViewAction::make()->label('Abrir'),
@@ -64,6 +83,6 @@ final class FarmadocTransferOrdersTable
             ->paginated([10, 25, 50])
             ->defaultPaginationPageOption(25)
             ->emptyStateHeading('Aún no hay pedidos')
-            ->emptyStateDescription('Use «Nuevo pedido» para pedir reposición desde Las Delicias.');
+            ->emptyStateDescription('Use «Nuevo pedido», elija la sucursal destino y pida reposición desde Las Delicias.');
     }
 }

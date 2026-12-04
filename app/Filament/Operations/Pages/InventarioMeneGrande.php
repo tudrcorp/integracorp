@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Filament\Operations\Pages;
 
 use App\Filament\Concerns\AuthorizesDepartmentNavigation;
+use App\Filament\Concerns\SelectsFarmadocBranch;
 use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
 use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
 use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
+use App\Support\Farmadoc\FarmadocVisibleBranches;
 use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
 use BackedEnum;
@@ -34,8 +36,8 @@ use Throwable;
 use UnitEnum;
 
 /**
- * Inventario de la sucursal «MENE GRANDE - MAPFRE TDG» de Farmadoc, en solo lectura: existencias y
- * precio de venta que se cobra. Los datos vienen del API de Farmadoc ({@see FarmadocMeneGrandeInventoryClient});
+ * Inventario TDG: inventario de una sucursal de Farmadoc (de las que Farmadoc habilitó para IntegraCorp),
+ * en solo lectura: existencias y precio de venta que se cobra. Los datos vienen del API de Farmadoc ({@see FarmadocMeneGrandeInventoryClient});
  * acceso con el permiso de menú `inventario-mene-grande` de Operaciones. Los costos se muestran (y se
  * pueden ordenar) solo con el permiso aparte `ver-costos-mene-grande`.
  */
@@ -43,13 +45,14 @@ class InventarioMeneGrande extends Page implements HasTable
 {
     use AuthorizesDepartmentNavigation;
     use InteractsWithTable;
+    use SelectsFarmadocBranch;
 
     /** Segundos entre dos «Actualizar» del mismo analista. */
     private const REFRESH_COOLDOWN_SECONDS = 15;
 
-    protected static ?string $navigationLabel = 'Inventario MENE GRANDE';
+    protected static ?string $navigationLabel = 'Inventario TDG';
 
-    protected static ?string $title = 'Inventario MENE GRANDE';
+    protected static ?string $title = 'Inventario TDG';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingStorefront;
 
@@ -62,17 +65,26 @@ class InventarioMeneGrande extends Page implements HasTable
     protected string $view = 'filament.operations.pages.inventario-mene-grande';
 
     /**
-     * @var array{branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}|null
+     * @var array{branch_id: int|null, branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}|null
      */
     private ?array $snapshot = null;
 
     /** Se evalúa una vez por petición: lo consultan varias columnas y la paginación. */
     private ?bool $canSeeCosts = null;
 
+    public function mount(): void
+    {
+        $this->resolveInitialFarmadocBranch();
+    }
+
     public function getSubheading(): string|Htmlable|null
     {
+        if ($this->currentBranch() === null) {
+            return 'Elija la sucursal de Farmadoc que quiere consultar. Existencias y precios en USD, solo lectura.';
+        }
+
         $snapshot = $this->snapshot();
-        $branch = $snapshot['branch_name'] ?? 'MENE GRANDE - MAPFRE TDG';
+        $branch = $snapshot['branch_name'] ?? $this->currentBranch()['name'];
 
         return $branch.'. Existencias y precios en Farmadoc (USD), solo lectura.'
             .($snapshot['fetched_at'] !== null ? ' Consultado '.$this->dateLabel($snapshot['fetched_at']).'.' : '');
@@ -131,8 +143,13 @@ class InventarioMeneGrande extends Page implements HasTable
             ->searchable()
             ->searchDebounce('400ms')
             ->searchPlaceholder('Buscar por producto, código, principio activo o ubicación')
-            ->emptyStateHeading(fn (): string => $this->getError() !== null ? 'No se pudo cargar el inventario' : 'Sin productos')
+            ->emptyStateHeading(fn (): string => match (true) {
+                $this->currentBranch() === null => 'Elija una sucursal',
+                $this->getError() !== null => 'No se pudo cargar el inventario',
+                default => 'Sin productos',
+            })
             ->emptyStateDescription(fn (): string => match (true) {
+                $this->currentBranch() === null => 'Arriba, en «Sucursal», elija cuál quiere consultar.',
                 $this->getError() !== null => $this->getError().' Pulse «Actualizar» para reintentar.',
                 filled($this->getTableSearch()) || $this->hasActiveFilters() => 'Ningún producto coincide con la búsqueda o los filtros. Pruebe con otro término o quite los filtros.',
                 default => 'Farmadoc no tiene productos registrados en esta sucursal.',
@@ -308,7 +325,9 @@ class InventarioMeneGrande extends Page implements HasTable
                 ->icon(Heroicon::OutlinedShoppingCart)
                 ->color('warning')
                 ->visible(fn (): bool => PedidoMeneGrande::canAccess())
-                ->url(fn (): string => PedidoMeneGrande::getUrl()),
+                ->url(fn (): string => ($this->currentBranch()['orders'] ?? false) === true
+                    ? PedidoMeneGrande::getUrl(['sucursal' => $this->currentBranchId()])
+                    : PedidoMeneGrande::getUrl()),
             Action::make('orders')
                 ->label('Pedidos')
                 ->icon(Heroicon::OutlinedClipboardDocumentList)
@@ -319,6 +338,7 @@ class InventarioMeneGrande extends Page implements HasTable
                 ->label('Actualizar')
                 ->icon(Heroicon::OutlinedArrowPath)
                 ->color('gray')
+                ->disabled(fn (): bool => $this->currentBranch() === null)
                 ->action(function (): void {
                     $this->refreshInventory();
                 }),
@@ -328,6 +348,14 @@ class InventarioMeneGrande extends Page implements HasTable
     public function refreshInventory(): void
     {
         abort_unless(static::canAccess(), 403);
+
+        $branchId = $this->currentBranchId();
+
+        if ($branchId === null) {
+            Notification::make()->title('Elija primero una sucursal')->warning()->send();
+
+            return;
+        }
 
         $limiterKey = 'farmadoc-mene-grande-refresh:'.Auth::id();
 
@@ -343,7 +371,7 @@ class InventarioMeneGrande extends Page implements HasTable
 
         RateLimiter::hit($limiterKey, self::REFRESH_COOLDOWN_SECONDS);
 
-        $this->snapshot = app(FarmadocMeneGrandeInventoryClient::class)->snapshot(refresh: true);
+        $this->snapshot = app(FarmadocMeneGrandeInventoryClient::class)->snapshot($branchId, refresh: true);
         $this->flushCachedTableRecords();
 
         if ($this->snapshot['error'] !== null) {
@@ -360,17 +388,35 @@ class InventarioMeneGrande extends Page implements HasTable
 
         Notification::make()
             ->title('Inventario actualizado')
-            ->body(count($this->snapshot['rows']).' productos de MENE GRANDE.')
+            ->body(count($this->snapshot['rows']).' productos de '.($this->snapshot['branch_name'] ?? $this->currentBranch()['name'] ?? 'la sucursal').'.')
             ->success()
             ->send();
     }
 
     /**
-     * @return array{branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}
+     * @return array{branch_id: int|null, branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}
      */
     private function snapshot(): array
     {
-        return $this->snapshot ??= app(FarmadocMeneGrandeInventoryClient::class)->snapshot();
+        $branchId = $this->currentBranchId();
+
+        if ($branchId === null) {
+            return ['branch_id' => null, 'branch_name' => null, 'generated_at' => null, 'fetched_at' => null, 'rows' => [], 'stale' => false, 'error' => null];
+        }
+
+        return $this->snapshot ??= app(FarmadocMeneGrandeInventoryClient::class)->snapshot($branchId);
+    }
+
+    protected function farmadocBranchPurpose(): string
+    {
+        return FarmadocVisibleBranches::PURPOSE_INVENTORY;
+    }
+
+    protected function farmadocBranchChanged(): void
+    {
+        $this->snapshot = null;
+        $this->resetPage();
+        $this->flushCachedTableRecords();
     }
 
     private function hasActiveFilters(): bool

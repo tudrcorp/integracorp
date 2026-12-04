@@ -5,13 +5,14 @@ declare(strict_types=1);
 use App\Models\FarmadocTransferOrder as Order;
 use App\Support\Farmadoc\FarmadocException;
 use App\Support\Farmadoc\FarmadocMeneGrandeCatalog as Catalog;
+use App\Support\Farmadoc\FarmadocVisibleBranches as Branches;
 
 /**
- * Pedidos MENE GRANDE (reposición por traslado desde Las Delicias). No arranca la aplicación ni toca la base.
+ * Pedido de Medicamentos (reposición por traslado desde Las Delicias a la sucursal elegida). No arranca la aplicación ni toca la base.
  */
 function meneGrandeCatalogRows(): array
 {
-    return Catalog::normalize(['origin' => ['name' => 'Farmadoc Las Delicias'], 'destination' => ['name' => 'MENE GRANDE - MAPFRE TDG'], 'data' => [
+    return Catalog::normalize(['origin' => ['name' => 'Farmadoc Las Delicias'], 'destination' => ['id' => 72, 'name' => 'MENE GRANDE - MAPFRE TDG'], 'data' => [
         ['product_id' => 1, 'name' => 'Acetaminofén 500 mg', 'code' => '759', 'category' => 'Medicamentos', 'origin_available' => 10, 'destination_quantity' => 2, 'cost_price' => 3],
         ['product_id' => 2, 'name' => 'Ibuprofeno 400 mg', 'code' => '760', 'category' => 'Medicamentos', 'origin_available' => 0, 'destination_quantity' => 0, 'active_ingredients' => ['Ibuprofeno']],
         ['product_id' => 3, 'name' => "Gasas\u{0007}", 'category' => 'Insumos', 'origin_available' => '4.5', 'destination_quantity' => -3],
@@ -26,6 +27,7 @@ it('normaliza el catálogo: sin precios, sin duplicados ni ids inválidos, exist
     $keys = array_unique(array_merge(...array_map(array_keys(...), $catalog['rows'])));
 
     expect($catalog['origin_name'])->toBe('Farmadoc Las Delicias')
+        ->and($catalog['destination_id'])->toBe(72)
         ->and($catalog['rows'])->toHaveCount(3)
         ->and(array_filter($keys, fn (string $key): bool => (bool) preg_match('/cost|price/', $key)))->toBe([])
         ->and($catalog['rows'][2]['name'])->toBe('Gasas')
@@ -118,4 +120,78 @@ it('las notas de entrega y de recibido: la vigente por tipo, búsqueda por núme
         ->and($order->isMissingDocuments())->toBeFalse()
         ->and($old->isMissingDocuments())->toBeTrue()
         ->and($inProgress->isMissingDocuments())->toBeFalse();
+});
+
+function farmadocVisibleBranches(): array
+{
+    return Branches::normalize(['origin' => ['id' => 69, 'name' => 'Farmadoc Las Delicias'], 'data' => [
+        ['id' => 72, 'name' => 'MENE GRANDE - MAPFRE TDG', 'city' => 'Mene Grande', 'inventory' => true, 'orders' => true],
+        ['id' => 69, 'name' => 'Farmadoc Las Delicias', 'inventory' => true, 'orders' => false],
+        ['id' => '70', 'name' => "San Bernardino\u{0007}", 'inventory' => true, 'orders' => 'true'],
+        ['id' => 72, 'name' => 'duplicada', 'inventory' => true, 'orders' => true],
+        ['id' => 0, 'name' => 'id inválido', 'inventory' => true, 'orders' => true],
+        ['id' => 'x', 'name' => 'id texto', 'inventory' => true, 'orders' => true],
+        ['id' => 71, 'name' => '   ', 'inventory' => true, 'orders' => true],
+        'basura',
+    ]]);
+}
+
+it('normaliza las sucursales visibles: sin duplicados ni ids o nombres inválidos, y permisos solo con true estricto', function (): void {
+    $result = farmadocVisibleBranches();
+    $branches = $result['branches'];
+
+    expect($result['origin_name'])->toBe('Farmadoc Las Delicias')
+        ->and(array_column($branches, 'id'))->toBe([72, 69, 70])
+        ->and($branches[0]['name'])->toBe('MENE GRANDE - MAPFRE TDG')
+        ->and($branches[2]['name'])->toBe('San Bernardino')
+        ->and($branches[2]['orders'])->toBeFalse()
+        ->and($branches[1]['orders'])->toBeFalse();
+});
+
+it('solo ofrece y acepta la sucursal si sirve para ese uso', function (): void {
+    $branches = farmadocVisibleBranches()['branches'];
+
+    expect(Branches::options($branches, Branches::PURPOSE_ORDERS))->toBe([72 => 'MENE GRANDE - MAPFRE TDG · Mene Grande'])
+        ->and(array_keys(Branches::options($branches, Branches::PURPOSE_INVENTORY)))->toBe([72, 69, 70])
+        ->and(Branches::find($branches, '72', Branches::PURPOSE_ORDERS)['id'])->toBe(72)
+        ->and(Branches::find($branches, 69, Branches::PURPOSE_ORDERS))->toBeNull()
+        ->and(Branches::find($branches, 69, Branches::PURPOSE_INVENTORY)['id'])->toBe(69)
+        ->and(Branches::find($branches, 999, Branches::PURPOSE_INVENTORY))->toBeNull()
+        ->and(Branches::find($branches, '72 OR 1=1', Branches::PURPOSE_ORDERS))->toBeNull()
+        ->and(Branches::find($branches, '', Branches::PURPOSE_ORDERS))->toBeNull()
+        ->and(Branches::find($branches, null, Branches::PURPOSE_ORDERS))->toBeNull()
+        ->and(Branches::find($branches, -72, Branches::PURPOSE_ORDERS))->toBeNull();
+});
+
+it('rechaza una lista de sucursales con forma inesperada', function (mixed $payload): void {
+    expect(fn () => Branches::normalize($payload))->toThrow(FarmadocException::class);
+})->with([
+    'texto' => ['x'],
+    'sin data' => [['origin' => []]],
+    'data no es lista' => [['data' => ['a' => []]]],
+]);
+
+it('la sucursal elegida viaja a Farmadoc, se valida antes de guardar y separa caché y carrito', function (): void {
+    $root = dirname(__DIR__, 2);
+    $orderPage = file_get_contents($root.'/app/Filament/Operations/Pages/PedidoMeneGrande.php');
+    $client = file_get_contents($root.'/app/Services/Farmadoc/FarmadocMeneGrandeOrdersClient.php');
+    $submitter = file_get_contents($root.'/app/Support/Farmadoc/FarmadocTransferOrderSubmitter.php');
+    $sync = file_get_contents($root.'/app/Support/Farmadoc/FarmadocTransferOrderSync.php');
+    $trait = file_get_contents($root.'/app/Filament/Concerns/SelectsFarmadocBranch.php');
+
+    expect($orderPage)->toContain('use SelectsFarmadocBranch;')
+        ->and($orderPage)->toContain('->find($this->branch, FarmadocVisibleBranches::PURPOSE_ORDERS, refresh: true)')
+        ->and($orderPage)->toContain("\$this->catalog()['destination_id'] !== \$branch['id']")
+        ->and($orderPage)->toContain("\$base.'.'.\$branchId")
+        ->and($client)->toContain("'branch_id' => \$order->destination_branch_id")
+        ->and($client)->toContain("['branch_id' => \$branchId]")
+        ->and($client)->toContain("\$normalized['destination_id'] !== \$branchId")
+        ->and($submitter)->toContain("'destination_branch_id' => \$branchId")
+        ->and($sync)->toContain('Farmadoc reporta otra sucursal destino')
+        ->and($trait)->toContain('FarmadocVisibleBranches::find(');
+});
+
+it('el pedido muestra su sucursal destino', function (): void {
+    expect((new Order)->forceFill(['destination_branch_name' => 'Farmadoc San Bernardino'])->destinationLabel())->toBe('Farmadoc San Bernardino')
+        ->and((new Order)->destinationLabel())->toBe('la sucursal destino');
 });

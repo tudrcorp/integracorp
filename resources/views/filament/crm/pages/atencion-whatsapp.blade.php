@@ -1518,7 +1518,7 @@
                                         @if ($lane_ === 'waiting')
                                             <span class="crm-row-quiet">Sin respuesta · <span x-text="ago({{ $row['last_reply_at'] ?? 'null' }})"></span></span>
                                         @elseif ($lane_ === 'others' && ($row['stale'] ?? false))
-                                            <span class="crm-tag is-stale" title="El cliente escribió hace más de {{ $abandonMinutes }} min y nadie le respondió">Sin respuesta +{{ $abandonMinutes }} min</span>
+                                            <span class="crm-tag is-stale" title="El cliente escribió hace más de {{ $relayMinutes }} min y nadie le respondió">Sin respuesta +{{ $relayMinutes }} min</span>
                                         @elseif ($lane_ === 'others')
                                             <span class="crm-tag is-live">Lo atiende {{ $row['taken_by'] !== null ? 'otro analista' : 'el equipo' }}</span>
                                         @elseif ($forViewer)
@@ -1765,7 +1765,7 @@
                         <div class="crm-relay" wire:key="relay-{{ $case['handoff_id'] }}">
                             <p class="crm-hint">
                                 @if ($case['stale'] ?? false)
-                                    <b>El cliente espera hace más de {{ $abandonMinutes }} min sin respuesta.</b> Puedes tomar el relevo: el bot sigue en pausa y al cliente le llega un aviso del cambio.
+                                    <b>El cliente espera hace más de {{ $relayMinutes }} min sin respuesta.</b> Puedes tomar el relevo: el bot sigue en pausa y al cliente le llega un aviso del cambio.
                                 @else
                                     Lo atiende {{ $case['taker'] ?: 'otro analista' }}. Como supervisor puedes pasarlo a otra persona.
                                 @endif

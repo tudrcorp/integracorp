@@ -67,6 +67,11 @@
         .dark .fi-mg-review-table tr.is-warn td { background: rgb(245 158 11 / .08); }
     </style>
 
+    @include('filament.operations.pages.partials.farmadoc-branch-picker', [
+        'label' => 'Sucursal destino',
+        'hint' => 'Cada sucursal guarda su propio pedido mientras lo arma.',
+    ])
+
     @if ($notice = $this->getCatalogNotice())
         <div class="fi-mg-alert" role="status">{{ $notice }}</div>
     @endif
@@ -81,7 +86,7 @@
         <aside class="fi-mg-cart" aria-label="Pedido en curso">
             <div class="fi-mg-cart-head">
                 <div>
-                    <div class="fi-mg-cart-title">Pedido para MENE GRANDE</div>
+                    <div class="fi-mg-cart-title">{{ $this->getBranchName() !== null ? 'Pedido para '.$this->getBranchName() : 'Pedido' }}</div>
                     <div class="fi-mg-cart-sub">Se guarda solo mientras lo arma</div>
                 </div>
                 @if ($lines !== [])
@@ -89,7 +94,11 @@
                 @endif
             </div>
 
-            @if ($lines === [])
+            @if ($this->currentBranch() === null)
+                <div class="fi-mg-cart-empty">
+                    Elija la <strong>sucursal destino</strong> para empezar el pedido.
+                </div>
+            @elseif ($lines === [])
                 <div class="fi-mg-cart-empty">
                     Busque un producto y pulse <strong>Agregar</strong>.<br>Puede ajustar la cantidad aquí o en la tabla.
                 </div>
@@ -109,7 +118,7 @@
                                     @else
                                         Disponible: {{ $this->formatQuantity($line['origin_available']) }}
                                     @endif
-                                    · MENE GRANDE: {{ $this->formatQuantity($line['destination_quantity']) }}
+                                    · En sucursal: {{ $this->formatQuantity($line['destination_quantity']) }}
                                 </div>
                             </div>
                             <div class="flex items-center gap-1">

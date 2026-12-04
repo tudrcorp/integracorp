@@ -125,7 +125,7 @@
         },
     }"
     x-on:{{ $soundEvent }}.window="$nextTick(() => blinkTitle())"
-    x-on:keydown.escape.window="if (visible()) { $event.preventDefault(); $wire.remind(); }"
+    x-on:keydown.escape.window="if (visible() && ! document.querySelector('.crm-wa-dialog')) { $event.preventDefault(); $wire.remind(); }"
     class="crm-ia-root"
 >
     <div wire:init="refresh" wire:poll.keep-alive.{{ $pollSeconds }}s="refresh" hidden></div>

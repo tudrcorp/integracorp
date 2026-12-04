@@ -115,7 +115,7 @@ final class CrmHandoffRelay
     }
 
     /**
-     * Un compañero puede tomar el relevo si el cliente espera más que el umbral de abandono
+     * Un compañero puede tomar el relevo si el cliente espera sin respuesta más que el umbral de relevo
      * o si quien lo atiende está ausente o desconectado.
      */
     public static function canRelieve(CrmHandoffEnvelope $envelope, ?Carbon $now = null): bool
@@ -136,14 +136,14 @@ final class CrmHandoffRelay
     }
 
     /**
-     * El cliente escribió hace más del umbral de abandono y nadie le respondió después.
+     * El cliente escribió hace más del umbral de relevo ({@see CrmInboxWatch::relayMinutes()}) y nadie le respondió después.
      */
     public static function isStale(CrmHandoffEnvelope $envelope, ?Carbon $now = null): bool
     {
         $now ??= Carbon::now();
         $since = $envelope->last_customer_at;
 
-        if ($since === null || $since->greaterThan($now->copy()->subMinutes(CrmInboxWatch::abandonMinutes()))) {
+        if ($since === null || $since->greaterThan($now->copy()->subMinutes(CrmInboxWatch::relayMinutes()))) {
             return false;
         }
 

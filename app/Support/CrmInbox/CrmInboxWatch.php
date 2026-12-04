@@ -243,6 +243,15 @@ final class CrmInboxWatch
     }
 
     /**
+     * Espera sin respuesta de nuestro equipo tras la que sale la modal roja y un compañero puede relevar.
+     * Nunca pasa del umbral de abandono.
+     */
+    public static function relayMinutes(): int
+    {
+        return min(self::abandonMinutes(), max(1, (int) config('crm-inbox.sla.relay_minutes', 5)));
+    }
+
+    /**
      * @return Builder<CrmHandoffEnvelope>
      */
     private static function open(): Builder

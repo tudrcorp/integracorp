@@ -113,7 +113,7 @@ final class FarmadocMeneGrandeInventory
      * Valida y limpia la respuesta del API.
      *
      * @param  mixed  $payload  JSON ya decodificado
-     * @return array{branch_name: string|null, generated_at: string|null, rows: list<array<string, mixed>>}
+     * @return array{branch_id: int|null, branch_name: string|null, generated_at: string|null, rows: list<array<string, mixed>>}
      *
      * @throws FarmadocException si la respuesta no tiene la forma esperada
      */
@@ -144,6 +144,7 @@ final class FarmadocMeneGrandeInventory
         $branch = is_array($payload['branch'] ?? null) ? $payload['branch'] : [];
 
         return [
+            'branch_id' => FarmadocVisibleBranches::positiveInt($branch['id'] ?? null),
             'branch_name' => self::text($branch['name'] ?? null, 255),
             'generated_at' => self::date($payload['generated_at'] ?? null),
             'rows' => $rows,

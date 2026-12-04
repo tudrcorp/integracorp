@@ -379,7 +379,7 @@ final class BusinessFilamentActionPermissionRegistry
                 'modules' => ['OPERACIONES'],
             ],
             self::VIEW_MENE_GRANDE_COSTS => [
-                'name' => 'Inventario MENE GRANDE: ver los costos (sin este permiso solo se ven existencias y precios de venta)',
+                'name' => 'Inventario TDG: ver los costos (sin este permiso solo se ven existencias y precios de venta)',
                 'group' => 'INVENTARIO DIAGNOMOVIL',
                 'modules' => ['OPERACIONES'],
             ],

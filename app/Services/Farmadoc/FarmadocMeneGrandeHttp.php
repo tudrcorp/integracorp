@@ -100,7 +100,9 @@ final class FarmadocMeneGrandeHttp
 
         return match ($status) {
             401 => 'Farmadoc rechazó la credencial de IntegraCorp. Avísale a soporte.',
-            403 => 'Farmadoc no autorizó esta conexión (permiso o IP). Avísale a soporte.',
+            403 => $remote !== null && str_contains(mb_strtolower($remote), 'sucursal')
+                ? $remote
+                : 'Farmadoc no autorizó esta conexión (permiso o IP). Avísale a soporte.',
             404, 409, 422 => $remote ?? $default,
             429 => 'Se hicieron demasiadas consultas seguidas. Espere un minuto y vuelva a intentarlo.',
             default => $default,

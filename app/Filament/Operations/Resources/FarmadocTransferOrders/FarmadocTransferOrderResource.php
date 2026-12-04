@@ -19,7 +19,8 @@ use Illuminate\Database\Eloquent\Model;
 use UnitEnum;
 
 /**
- * Pedidos de reposición para MENE GRANDE (Farmadoc los surte con un traslado desde Las Delicias).
+ * Pedido de Medicamentos: reposición para la sucursal de Farmadoc que elige el analista (Farmadoc lo
+ * surte con un traslado desde Las Delicias).
  * Acceso con el permiso de menú `pedidos-mene-grande` de Operaciones.
  */
 class FarmadocTransferOrderResource extends Resource
@@ -28,11 +29,11 @@ class FarmadocTransferOrderResource extends Resource
 
     protected static ?string $model = FarmadocTransferOrder::class;
 
-    protected static ?string $navigationLabel = 'Pedidos MENE GRANDE';
+    protected static ?string $navigationLabel = 'Pedido de Medicamentos';
 
-    protected static ?string $modelLabel = 'pedido MENE GRANDE';
+    protected static ?string $modelLabel = 'pedido de medicamentos';
 
-    protected static ?string $pluralModelLabel = 'pedidos MENE GRANDE';
+    protected static ?string $pluralModelLabel = 'pedidos de medicamentos';
 
     protected static ?string $slug = 'pedidos-mene-grande';
 
