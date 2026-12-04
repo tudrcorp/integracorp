@@ -249,6 +249,8 @@ class AppServiceProvider extends ServiceProvider
         \App\Models\Affiliation::observe(\App\Observers\AffiliationDropoutCollectionsObserver::class);
         \App\Models\Affiliation::observe(\App\Observers\MedicalQuestionnaireLegacyObserver::class);
         \App\Models\AffiliationCorporate::observe(\App\Observers\AffiliationDropoutCollectionsObserver::class);
+        \App\Models\Affiliation::observe(\App\Observers\AffiliationRenovationSyncObserver::class);
+        \App\Models\AffiliationCorporate::observe(\App\Observers\AffiliationRenovationSyncObserver::class);
         /** Auditoría de cambios (Administración): antes y después de cada campo de las entidades vigiladas. */
         foreach (array_keys(\App\Support\Audit\DataChangeAuditRegistry::entities()) as $auditedModel) {
             $auditedModel::observe(\App\Observers\DataChangeAuditObserver::class);

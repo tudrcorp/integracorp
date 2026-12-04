@@ -365,6 +365,7 @@ final class CorporatePortfolioMetrics
 
         foreach (['renovations', 'renovation_corporates'] as $table) {
             $total += (int) DB::table($table)
+                ->where('status', '!=', 'ANULADA')
                 ->whereDate('date_renewal', '<', $today)
                 ->whereBetween('date_renewal', [$from->toDateString(), $to->toDateString()])
                 ->distinct()

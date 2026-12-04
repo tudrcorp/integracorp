@@ -24,7 +24,7 @@ final class RenovationKpiCalculator
             now: $now,
             historyQuery: AffiliationRenovationHistory::query(),
             distinctColumn: 'affiliation_id',
-            queueQuery: Renovation::query(),
+            queueQuery: Renovation::query()->pending(),
             periodStatus: PrepareAffiliationRenovations::STATUS_RENOVATION_PERIOD,
         );
     }
@@ -38,7 +38,7 @@ final class RenovationKpiCalculator
             now: $now,
             historyQuery: AffiliationCorporateRenovationHistory::query(),
             distinctColumn: 'affiliation_corporate_id',
-            queueQuery: RenovationCorporate::query(),
+            queueQuery: RenovationCorporate::query()->pending(),
             periodStatus: PrepareAffiliationCorporateRenovations::STATUS_RENOVATION_PERIOD,
         );
     }

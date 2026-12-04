@@ -10,6 +10,7 @@ use App\Models\Renovation;
 use App\Support\AffiliationAffiliateFeeCalculator;
 use App\Support\Concerns\ReportsScheduledExecution;
 use App\Support\Renovations\RenewalFeeProjection;
+use App\Support\Renovations\StaleRenovations;
 use App\Support\ScheduledTaskRunReport;
 use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -91,7 +92,10 @@ class PrepareAffiliationRenovations implements ShouldQueue
                         }
                     });
 
+                $annulled = StaleRenovations::annul([StaleRenovations::INDIVIDUAL]);
+
                 ScheduledTaskRunReport::addMetric('Afiliaciones procesadas', $processed);
+                ScheduledTaskRunReport::addMetric('Propuestas anuladas (afiliación no activa o fecha cambiada)', $annulled[StaleRenovations::INDIVIDUAL]);
                 ScheduledTaskRunReport::addMetric('Renovaciones upsert', $upserted);
                 ScheduledTaskRunReport::addMetric('En período de renovación', $inRenewalPeriod);
                 ScheduledTaskRunReport::addMetric('Afiliados tarificados', $affiliatesPriced);
@@ -108,6 +112,7 @@ class PrepareAffiliationRenovations implements ShouldQueue
                     'missing_coverage_warnings' => $missingCoverageWarnings,
                     'missing_fee_warnings' => $missingFeeWarnings,
                     'run_date' => $today->toDateString(),
+                    'annulled' => $annulled[StaleRenovations::INDIVIDUAL],
                 ]);
             },
             'Prepara o actualiza propuestas de renovación en la tabla renovations para afiliaciones activas, sin modificar el expediente vigente.',
@@ -115,6 +120,7 @@ class PrepareAffiliationRenovations implements ShouldQueue
                 '*Afiliaciones procesadas* = expedientes ACTIVA evaluados.',
                 '*Renovaciones upsert* = filas creadas o actualizadas en renovations.',
                 '*En período de renovación* = afiliaciones a ≤ '.self::RENEWAL_PERIOD_DAYS.' días del vencimiento.',
+                '*Propuestas anuladas* = propuestas pendientes de afiliaciones que ya no están ACTIVA o cuya fecha de renovación cambió. No se borran.',
                 'Las advertencias de cobertura/tarifa no impiden guardar el conteo de días, pero requieren revisión manual.',
             ],
         );
@@ -250,6 +256,8 @@ class PrepareAffiliationRenovations implements ShouldQueue
             [
                 'remaining_days' => $daysUntilRenewal,
                 'status' => $status,
+                'annulled_at' => null,
+                'annulled_reason' => null,
                 'updated_by' => self::SYSTEM_ACTOR,
                 'code_affiliation' => (string) $affiliation->code,
                 'agent_id' => (string) ($affiliation->agent_id ?? ''),

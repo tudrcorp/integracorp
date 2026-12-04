@@ -142,7 +142,7 @@ final class RenovationsSection
         $totals = ['affiliations' => 0, 'affiliates' => 0, 'amount' => 0.0];
 
         foreach (self::SOURCES as [$table]) {
-            $query = DB::table($table);
+            $query = DB::table($table)->where("{$table}.status", '!=', 'ANULADA');
             $condition($query, $table);
             AdministrativeReportFilters::applyNetwork($query, $table, $this->report->network());
             $row = $query->selectRaw("COUNT(DISTINCT {$table}.code_affiliation) as affiliations, COUNT(*) as affiliates, COALESCE(SUM({$table}.subtotal_anual), 0) as amount")->first();
@@ -169,6 +169,7 @@ final class RenovationsSection
         foreach (self::SOURCES as [$table]) {
             $query = DB::table($table)
                 ->leftJoin('agencies', 'agencies.code', '=', "{$table}.code_agency")
+                ->where("{$table}.status", '!=', 'ANULADA')
                 ->where(fn (QueryBuilder $query) => $query
                     ->where("{$table}.status", 'PERIODO DE RENOVACION')
                     ->orWhereDate("{$table}.date_renewal", '<', $this->report->today()->toDateString()));
