@@ -19,6 +19,8 @@ use Illuminate\Support\Carbon;
  * - Muestra lo que espera a una persona: casos sin tomar del área (nuevos o que llegaron de otra área)
  *   y los que un compañero le pasó. Lo marcado para un compañero presente se respeta.
  * - Un caso sale de la modal en cuanto alguien lo toma, se cierra o se devuelve al bot.
+ * - Pasado {@see CrmInboxWatch::relayMinutes()} sin tomar, sube a la modal roja ({@see CrmWaitingAlerts})
+ *   y deja de mostrarse aquí.
  */
 final class CrmIncomingAlerts
 {
@@ -153,6 +155,7 @@ final class CrmIncomingAlerts
 
         $envelopes = CrmInboxQueue::queryFor($areas, in_array('business', $panels, true))
             ->whereNull('taken_at')
+            ->whereRaw('(COALESCE(last_customer_at, accepted_at) IS NULL OR COALESCE(last_customer_at, accepted_at) > ?)', [$now->copy()->subMinutes(CrmInboxWatch::relayMinutes())])
             ->orderByRaw('CASE WHEN assigned_to = ? THEN 0 ELSE 1 END', [$userId])
             ->orderByRaw('COALESCE(last_customer_at, accepted_at) IS NULL')
             ->orderByRaw('COALESCE(last_customer_at, accepted_at)')
@@ -237,6 +240,16 @@ final class CrmIncomingAlerts
      */
     public static function snooze(int $userId, array $handoffIds, int $seconds = self::SNOOZE_SECONDS): void
     {
+        self::snoozeWith('crm-alert-snooze', $userId, $handoffIds, $seconds);
+    }
+
+    /**
+     * Pospone casos bajo un prefijo propio: cada modal lleva su «recordar» aparte.
+     *
+     * @param  list<string>  $handoffIds
+     */
+    public static function snoozeWith(string $prefix, int $userId, array $handoffIds, int $seconds): void
+    {
         $handoffIds = array_values(array_filter($handoffIds, fn (mixed $id): bool => is_string($id) && preg_match('/^\d{1,18}$/', $id) === 1));
 
         if ($handoffIds === []) {
@@ -245,11 +258,11 @@ final class CrmIncomingAlerts
 
         $until = time() + $seconds;
 
-        CrmInboxCache::attempt(static function (Repository $store) use ($userId, $handoffIds, $until, $seconds): void {
+        CrmInboxCache::attempt(static function (Repository $store) use ($prefix, $userId, $handoffIds, $until, $seconds): void {
             $values = [];
 
             foreach ($handoffIds as $id) {
-                $values[self::snoozeKey($userId, $id)] = $until;
+                $values[self::snoozeKey($prefix, $userId, $id)] = $until;
             }
 
             $store->putMany($values, $seconds);
@@ -264,6 +277,15 @@ final class CrmIncomingAlerts
      */
     public static function snoozed(int $userId, array $handoffIds): array
     {
+        return self::snoozedWith('crm-alert-snooze', $userId, $handoffIds);
+    }
+
+    /**
+     * @param  list<string>  $handoffIds
+     * @return array<string, int>
+     */
+    public static function snoozedWith(string $prefix, int $userId, array $handoffIds): array
+    {
         if ($handoffIds === []) {
             return [];
         }
@@ -271,7 +293,7 @@ final class CrmIncomingAlerts
         $keys = [];
 
         foreach ($handoffIds as $id) {
-            $keys[self::snoozeKey($userId, (string) $id)] = (string) $id;
+            $keys[self::snoozeKey($prefix, $userId, (string) $id)] = (string) $id;
         }
 
         $values = CrmInboxCache::attempt(static fn (Repository $store): array => $store->many(array_keys($keys)), []);
@@ -292,9 +314,9 @@ final class CrmIncomingAlerts
         self::$panelsMemo = [];
     }
 
-    private static function snoozeKey(int $userId, string $handoffId): string
+    private static function snoozeKey(string $prefix, int $userId, string $handoffId): string
     {
-        return 'crm-alert-snooze:'.$userId.':'.$handoffId;
+        return $prefix.':'.$userId.':'.$handoffId;
     }
 
     /**
@@ -332,7 +354,7 @@ final class CrmIncomingAlerts
             ->all();
     }
 
-    private static function initials(string $name): string
+    public static function initials(string $name): string
     {
         $words = preg_split('/\s+/u', trim($name)) ?: [];
         $letters = '';

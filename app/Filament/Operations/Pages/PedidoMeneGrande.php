@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Filament\Operations\Pages;
 
+use App\Filament\Concerns\SelectsFarmadocBranch;
 use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
 use App\Models\FarmadocTransferOrder;
 use App\Models\User;
+use App\Services\Farmadoc\FarmadocBranchesClient;
 use App\Services\Farmadoc\FarmadocMeneGrandeOrdersClient;
 use App\Support\Farmadoc\FarmadocException;
 use App\Support\Farmadoc\FarmadocMeneGrandeCatalog;
 use App\Support\Farmadoc\FarmadocTransferOrderSubmitter;
+use App\Support\Farmadoc\FarmadocVisibleBranches;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
@@ -37,13 +40,15 @@ use Livewire\Attributes\Locked;
 use Throwable;
 
 /**
- * Nuevo pedido de reposición para MENE GRANDE: el analista elige productos del catálogo de Las
- * Delicias (con lo disponible allá y lo que hay en MENE GRANDE) y los envía en un solo paso.
- * Farmadoc lo surte con un traslado. El carrito se conserva en la sesión mientras arma el pedido.
+ * Nuevo Pedido de Medicamentos: el analista elige la sucursal destino (entre las que Farmadoc habilitó
+ * para IntegraCorp) y los productos del catálogo de Las Delicias (con lo disponible allá y lo que hay
+ * en la sucursal), y los envía en un solo paso. Farmadoc lo surte con un traslado. Cada sucursal tiene
+ * su propio carrito en la sesión: cambiar de sucursal no mezcla ni pierde lo que se estaba armando.
  */
 class PedidoMeneGrande extends Page implements HasTable
 {
     use InteractsWithTable;
+    use SelectsFarmadocBranch;
 
     private const CART_SESSION_KEY = 'farmadoc.mene-grande.cart';
 
@@ -51,7 +56,7 @@ class PedidoMeneGrande extends Page implements HasTable
 
     protected static bool $shouldRegisterNavigation = false;
 
-    protected static ?string $title = 'Nuevo pedido · MENE GRANDE';
+    protected static ?string $title = 'Nuevo Pedido de Medicamentos';
 
     protected static ?string $slug = 'pedido-mene-grande';
 
@@ -68,7 +73,7 @@ class PedidoMeneGrande extends Page implements HasTable
     public string $notes = '';
 
     /**
-     * @var array{origin_name: string|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}|null
+     * @var array{origin_name: string|null, destination_id: int|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}|null
      */
     private ?array $catalogSnapshot = null;
 
@@ -82,27 +87,44 @@ class PedidoMeneGrande extends Page implements HasTable
 
     public function mount(): void
     {
-        $saved = session(self::CART_SESSION_KEY);
-        $this->cart = is_array($saved) ? $this->sanitizedCart($saved) : [];
-        $this->notes = mb_substr((string) session(self::NOTES_SESSION_KEY, ''), 0, 1000);
+        $this->resolveInitialFarmadocBranch();
+        $this->loadCartFromSession();
     }
 
     public function getSubheading(): string|Htmlable|null
     {
-        $snapshot = $this->catalog();
+        $branch = $this->currentBranch();
 
-        return 'Desde '.($snapshot['origin_name'] ?? 'Las Delicias').' hacia '.($snapshot['destination_name'] ?? 'MENE GRANDE - MAPFRE TDG')
+        if ($branch === null) {
+            return 'Elija la sucursal a la que va el pedido. Farmadoc lo surte con un traslado desde Las Delicias.';
+        }
+
+        return 'Desde '.($this->catalog()['origin_name'] ?? 'Las Delicias').' hacia '.$branch['name']
             .'. Puede pedir productos sin existencia: Farmadoc lo verá al armar el traslado.';
     }
 
     public function updatedNotes(): void
     {
         $this->notes = mb_substr($this->notes, 0, 1000);
-        session([self::NOTES_SESSION_KEY => $this->notes]);
+
+        if (($key = $this->sessionKey(self::NOTES_SESSION_KEY)) !== null) {
+            session([$key => $this->notes]);
+        }
+    }
+
+    public function getBranchName(): ?string
+    {
+        return $this->currentBranch()['name'] ?? null;
     }
 
     public function addToCart(int $productId, int $quantity = 1): void
     {
+        if ($this->currentBranch() === null) {
+            Notification::make()->title('Elija primero la sucursal destino')->warning()->send();
+
+            return;
+        }
+
         if (! isset($this->index()[$productId])) {
             Notification::make()->title('Ese producto ya no está en el catálogo')->body('Actualice el catálogo e intente de nuevo.')->warning()->send();
 
@@ -216,6 +238,10 @@ class PedidoMeneGrande extends Page implements HasTable
 
     public function getCatalogNotice(): ?string
     {
+        if ($this->currentBranch() === null) {
+            return null;
+        }
+
         $snapshot = $this->catalog();
 
         if ($snapshot['error'] === null) {
@@ -262,10 +288,16 @@ class PedidoMeneGrande extends Page implements HasTable
             ->deferFilters(false)
             ->persistFiltersInSession()
             ->recordClasses(fn (array $record): ?string => isset($this->cart[$record['product_id']]) ? 'fi-mg-row-in-cart' : null)
-            ->emptyStateHeading(fn (): string => $this->catalog()['error'] !== null && $this->catalog()['rows'] === [] ? 'No se pudo cargar el catálogo' : 'Sin productos')
-            ->emptyStateDescription(fn (): string => $this->catalog()['error'] !== null && $this->catalog()['rows'] === []
-                ? $this->catalog()['error'].' Pulse «Actualizar catálogo».'
-                : 'Ningún producto coincide con la búsqueda o los filtros.')
+            ->emptyStateHeading(fn (): string => match (true) {
+                $this->currentBranch() === null => 'Elija la sucursal destino',
+                $this->catalog()['error'] !== null && $this->catalog()['rows'] === [] => 'No se pudo cargar el catálogo',
+                default => 'Sin productos',
+            })
+            ->emptyStateDescription(fn (): string => match (true) {
+                $this->currentBranch() === null => 'Arriba, en «Sucursal destino», elija a dónde va el pedido para ver el catálogo.',
+                $this->catalog()['error'] !== null && $this->catalog()['rows'] === [] => $this->catalog()['error'].' Pulse «Actualizar catálogo».',
+                default => 'Ningún producto coincide con la búsqueda o los filtros.',
+            })
             ->emptyStateIcon(Heroicon::OutlinedBeaker)
             ->filters([
                 Filter::make('with_stock')->label('Solo con existencia en Las Delicias')->toggle(),
@@ -298,7 +330,7 @@ class PedidoMeneGrande extends Page implements HasTable
                     ->alignEnd()
                     ->sortable(),
                 TextColumn::make('destination_quantity')
-                    ->label('En MENE GRANDE')
+                    ->label(fn (): string => 'En '.($this->getBranchName() ?? 'la sucursal'))
                     ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeCatalog::formatQuantity($state))
                     ->alignEnd()
                     ->sortable(),
@@ -325,7 +357,14 @@ class PedidoMeneGrande extends Page implements HasTable
                 ->label('Actualizar catálogo')
                 ->icon(Heroicon::OutlinedArrowPath)
                 ->color('gray')
+                ->disabled(fn (): bool => $this->currentBranch() === null)
                 ->action(function (): void {
+                    $branchId = $this->currentBranchId();
+
+                    if ($branchId === null) {
+                        return;
+                    }
+
                     $key = 'farmadoc-mg-catalog-refresh:'.Auth::id();
 
                     if (! Cache::add($key, true, 15)) {
@@ -334,7 +373,7 @@ class PedidoMeneGrande extends Page implements HasTable
                         return;
                     }
 
-                    $this->catalogSnapshot = app(FarmadocMeneGrandeOrdersClient::class)->catalog(refresh: true);
+                    $this->catalogSnapshot = app(FarmadocMeneGrandeOrdersClient::class)->catalog($branchId, refresh: true);
                     $this->catalogIndex = null;
                     $this->flushCachedTableRecords();
 
@@ -351,9 +390,9 @@ class PedidoMeneGrande extends Page implements HasTable
             ->label(fn (): string => 'Revisar y enviar ('.count($this->cart).')')
             ->icon(Heroicon::OutlinedPaperAirplane)
             ->color('warning')
-            ->disabled(fn (): bool => $this->cart === [])
+            ->disabled(fn (): bool => $this->cart === [] || $this->currentBranch() === null)
             ->modalHeading('Enviar pedido a Farmadoc')
-            ->modalDescription('Destino: MENE GRANDE - MAPFRE TDG. Farmadoc lo surte con un traslado desde Las Delicias.')
+            ->modalDescription(fn (): string => 'Destino: '.($this->getBranchName() ?? '—').'. Farmadoc lo surte con un traslado desde Las Delicias.')
             ->modalIcon(Heroicon::OutlinedPaperAirplane)
             ->modalWidth(Width::ThreeExtraLarge)
             ->modalContent(fn () => view('filament.operations.pages.partials.mene-grande-order-review', [
@@ -385,6 +424,29 @@ class PedidoMeneGrande extends Page implements HasTable
             return;
         }
 
+        // La sucursal se vuelve a confirmar con Farmadoc justo antes de guardar: si el administrador la
+        // quitó de la clave, no se crea un pedido que Farmadoc va a rechazar.
+        $branch = app(FarmadocBranchesClient::class)->find($this->branch, FarmadocVisibleBranches::PURPOSE_ORDERS, refresh: true);
+
+        if ($branch === null) {
+            $this->farmadocCurrentBranch = null;
+
+            Notification::make()
+                ->title('La sucursal ya no está disponible')
+                ->body('Farmadoc ya no permite pedidos de IntegraCorp para esa sucursal. Elija otra o avísele al administrador de Farmadoc. Su pedido sigue en el carrito.')
+                ->danger()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        if ($this->catalog()['destination_id'] !== $branch['id']) {
+            Notification::make()->title('El catálogo no corresponde a la sucursal')->body('Pulse «Actualizar catálogo» y revise el pedido.')->warning()->send();
+
+            return;
+        }
+
         $lock = Cache::lock('farmadoc-mg-order-submit:'.$user->getKey(), 60);
 
         if (! $lock->get()) {
@@ -394,7 +456,7 @@ class PedidoMeneGrande extends Page implements HasTable
         }
 
         try {
-            $order = FarmadocTransferOrderSubmitter::create($this->cart, $this->index(), $notes, $user);
+            $order = FarmadocTransferOrderSubmitter::create($this->cart, $this->index(), $notes, $user, $branch);
         } catch (FarmadocException $exception) {
             Notification::make()->title('No se pudo crear el pedido')->body($exception->getMessage())->danger()->persistent()->send();
             $lock->release();
@@ -406,7 +468,10 @@ class PedidoMeneGrande extends Page implements HasTable
         $this->cart = [];
         $this->notes = '';
         $this->persistCart();
-        session()->forget(self::NOTES_SESSION_KEY);
+
+        if (($notesKey = $this->sessionKey(self::NOTES_SESSION_KEY)) !== null) {
+            session()->forget($notesKey);
+        }
 
         try {
             $error = FarmadocTransferOrderSubmitter::send($order, app(FarmadocMeneGrandeOrdersClient::class));
@@ -458,16 +523,60 @@ class PedidoMeneGrande extends Page implements HasTable
     private function persistCart(): void
     {
         $this->cart = $this->sanitizedCart($this->cart);
-        session([self::CART_SESSION_KEY => $this->cart]);
+
+        if (($key = $this->sessionKey(self::CART_SESSION_KEY)) !== null) {
+            session([$key => $this->cart]);
+        }
+
+        $this->flushCachedTableRecords();
+    }
+
+    protected function farmadocBranchPurpose(): string
+    {
+        return FarmadocVisibleBranches::PURPOSE_ORDERS;
+    }
+
+    protected function farmadocBranchChanged(): void
+    {
+        $this->catalogSnapshot = null;
+        $this->catalogIndex = null;
+        $this->loadCartFromSession();
+        $this->resetPage();
         $this->flushCachedTableRecords();
     }
 
     /**
-     * @return array{origin_name: string|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}
+     * Carrito y nota de la sucursal elegida (cada sucursal guarda los suyos).
+     */
+    private function loadCartFromSession(): void
+    {
+        $cartKey = $this->sessionKey(self::CART_SESSION_KEY);
+        $notesKey = $this->sessionKey(self::NOTES_SESSION_KEY);
+        $saved = $cartKey !== null ? session($cartKey) : null;
+
+        $this->cart = is_array($saved) ? $this->sanitizedCart($saved) : [];
+        $this->notes = $notesKey !== null ? mb_substr((string) session($notesKey, ''), 0, 1000) : '';
+    }
+
+    private function sessionKey(string $base): ?string
+    {
+        $branchId = $this->currentBranchId();
+
+        return $branchId !== null ? $base.'.'.$branchId : null;
+    }
+
+    /**
+     * @return array{origin_name: string|null, destination_id: int|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}
      */
     private function catalog(): array
     {
-        return $this->catalogSnapshot ??= app(FarmadocMeneGrandeOrdersClient::class)->catalog();
+        $branchId = $this->currentBranchId();
+
+        if ($branchId === null) {
+            return ['origin_name' => null, 'destination_id' => null, 'destination_name' => null, 'rows' => [], 'fetched_at' => null, 'stale' => false, 'error' => null];
+        }
+
+        return $this->catalogSnapshot ??= app(FarmadocMeneGrandeOrdersClient::class)->catalog($branchId);
     }
 
     /**

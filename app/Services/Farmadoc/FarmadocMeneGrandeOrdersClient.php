@@ -11,8 +11,9 @@ use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
- * Pedidos de reposición para MENE GRANDE en el API de Farmadoc: catálogo, crear, consultar, aprobar
- * el traslado y reportar diferencias. Permiso «pedidos-mene-grande» en el cliente API de Farmadoc.
+ * Pedido de Medicamentos en el API de Farmadoc: catálogo por sucursal destino, crear, consultar, aprobar
+ * el traslado y reportar diferencias. Permiso «pedidos-mene-grande» en el cliente API de Farmadoc, que
+ * además solo deja usar las sucursales visibles para la clave.
  *
  * Los errores llegan como {@see FarmadocException} con el código HTTP de Farmadoc (0 si no hubo
  * respuesta): 422 significa que Farmadoc no acepta esos datos y reintentar no sirve.
@@ -37,12 +38,17 @@ final class FarmadocMeneGrandeOrdersClient
     }
 
     /**
-     * @return array{origin_name: string|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}
+     * Catálogo de Las Delicias con las existencias de la sucursal destino. Caché propia por sucursal.
+     *
+     * @return array{origin_name: string|null, destination_id: int|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}
      */
-    public function catalog(bool $refresh = false): array
+    public function catalog(int $branchId, bool $refresh = false): array
     {
+        $cacheKey = self::CATALOG_CACHE_KEY.'.'.$branchId;
+        $staleKey = self::CATALOG_STALE_KEY.'.'.$branchId;
+
         if (! $refresh) {
-            $cached = $this->cachedCatalog(self::CATALOG_CACHE_KEY);
+            $cached = $this->cachedCatalog($cacheKey, $branchId);
 
             if ($cached !== null) {
                 return $cached;
@@ -50,23 +56,29 @@ final class FarmadocMeneGrandeOrdersClient
         }
 
         try {
-            return Cache::lock('farmadoc.mene-grande.catalog.fetch', 40)->block(35, function () use ($refresh): array {
-                $cached = $this->cachedCatalog(self::CATALOG_CACHE_KEY);
+            return Cache::lock('farmadoc.mene-grande.catalog.fetch.'.$branchId, 40)->block(35, function () use ($refresh, $branchId, $cacheKey, $staleKey): array {
+                $cached = $this->cachedCatalog($cacheKey, $branchId);
 
                 if ($cached !== null && ! $refresh) {
                     return $cached;
                 }
 
-                $response = $this->http->send('get', FarmadocMeneGrandeCatalog::PATH);
+                $response = $this->http->send('get', FarmadocMeneGrandeCatalog::PATH, ['branch_id' => $branchId]);
 
                 if ($response['status'] !== 200) {
                     throw new FarmadocException(FarmadocMeneGrandeHttp::failureMessage($response['status'], $response['json'], 'Farmadoc no pudo entregar el catálogo.'), $response['status']);
                 }
 
-                $snapshot = [...FarmadocMeneGrandeCatalog::normalize($response['json']), 'fetched_at' => now()->toIso8601String(), 'stale' => false, 'error' => null];
+                $normalized = FarmadocMeneGrandeCatalog::normalize($response['json']);
 
-                Cache::put(self::CATALOG_CACHE_KEY, $snapshot, now()->addSeconds(self::CATALOG_CACHE_SECONDS));
-                Cache::put(self::CATALOG_STALE_KEY, $snapshot, now()->addHours(self::CATALOG_STALE_HOURS));
+                if ($normalized['destination_id'] !== $branchId) {
+                    throw new FarmadocException('Farmadoc respondió con el catálogo de otra sucursal. Intente de nuevo.');
+                }
+
+                $snapshot = [...$normalized, 'fetched_at' => now()->toIso8601String(), 'stale' => false, 'error' => null];
+
+                Cache::put($cacheKey, $snapshot, now()->addSeconds(self::CATALOG_CACHE_SECONDS));
+                Cache::put($staleKey, $snapshot, now()->addHours(self::CATALOG_STALE_HOURS));
 
                 return $snapshot;
             });
@@ -76,14 +88,18 @@ final class FarmadocMeneGrandeOrdersClient
             }
 
             $message = $exception instanceof FarmadocException ? $exception->getMessage() : 'Farmadoc está tardando en responder. Intente de nuevo en unos segundos.';
-            $stale = $this->cachedCatalog(self::CATALOG_STALE_KEY);
+
+            // Sin acceso a la sucursal no se sigue mostrando el catálogo viejo.
+            $stale = $exception->getCode() === 403 ? null : $this->cachedCatalog($staleKey, $branchId);
 
             if ($stale === null) {
-                return ['origin_name' => null, 'destination_name' => null, 'rows' => [], 'fetched_at' => null, 'stale' => false, 'error' => $message];
+                Cache::forget($staleKey);
+
+                return ['origin_name' => null, 'destination_id' => $branchId, 'destination_name' => null, 'rows' => [], 'fetched_at' => null, 'stale' => false, 'error' => $message];
             }
 
             $snapshot = [...$stale, 'stale' => true, 'error' => $message];
-            Cache::put(self::CATALOG_CACHE_KEY, $snapshot, now()->addSeconds(60));
+            Cache::put($cacheKey, $snapshot, now()->addSeconds(60));
 
             return $snapshot;
         }
@@ -113,6 +129,7 @@ final class FarmadocMeneGrandeOrdersClient
             'partner_company' => $partner,
             'client_id' => $clientId,
             'order_number' => $order->order_number,
+            'branch_id' => $order->destination_branch_id,
             'requested_by' => mb_substr((string) $order->created_by_name, 0, 200),
             'notes' => $order->notes !== null ? mb_substr($order->notes, 0, 1000) : null,
             'items' => $items,
@@ -181,9 +198,9 @@ final class FarmadocMeneGrandeOrdersClient
     }
 
     /**
-     * @return array{origin_name: string|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}|null
+     * @return array{origin_name: string|null, destination_id: int|null, destination_name: string|null, rows: list<array<string, mixed>>, fetched_at: string|null, stale: bool, error: string|null}|null
      */
-    private function cachedCatalog(string $key): ?array
+    private function cachedCatalog(string $key, int $branchId): ?array
     {
         try {
             $value = Cache::get($key);
@@ -193,12 +210,13 @@ final class FarmadocMeneGrandeOrdersClient
             return null;
         }
 
-        if (! is_array($value) || ! is_array($value['rows'] ?? null)) {
+        if (! is_array($value) || ! is_array($value['rows'] ?? null) || ($value['destination_id'] ?? null) !== $branchId) {
             return null;
         }
 
         return [
             'origin_name' => is_string($value['origin_name'] ?? null) ? $value['origin_name'] : null,
+            'destination_id' => $branchId,
             'destination_name' => is_string($value['destination_name'] ?? null) ? $value['destination_name'] : null,
             'rows' => $value['rows'],
             'fetched_at' => is_string($value['fetched_at'] ?? null) ? $value['fetched_at'] : null,

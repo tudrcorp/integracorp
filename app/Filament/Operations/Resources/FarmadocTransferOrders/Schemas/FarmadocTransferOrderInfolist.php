@@ -11,6 +11,7 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
+use Filament\Support\Enums\FontWeight;
 use Filament\Support\Icons\Heroicon;
 
 final class FarmadocTransferOrderInfolist
@@ -39,9 +40,11 @@ final class FarmadocTransferOrderInfolist
                                     ->label('Orden de servicio')
                                     ->placeholder('—')
                                     ->fontFamily(FontFamily::Mono),
-                                TextEntry::make('destination')
-                                    ->label('Destino')
-                                    ->state('MENE GRANDE - MAPFRE TDG'),
+                                TextEntry::make('destination_branch_name')
+                                    ->label('Sucursal destino')
+                                    ->state(fn (FarmadocTransferOrder $record): string => $record->destinationLabel())
+                                    ->icon(Heroicon::OutlinedBuildingStorefront)
+                                    ->weight(FontWeight::SemiBold),
                                 TextEntry::make('created_by_name')
                                     ->label('Pedido por')
                                     ->helperText(fn (FarmadocTransferOrder $record): ?string => $record->created_at?->format('d/m/Y h:i a')),

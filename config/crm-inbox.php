@@ -139,8 +139,13 @@ return [
     'sla' => [
         'warn_minutes' => (int) env('CRM_INBOX_SLA_WARN_MINUTES', 5),
         'late_minutes' => (int) env('CRM_INBOX_SLA_LATE_MINUTES', 15),
-        /** Minutos sin respuesta del analista que lo atiende: se avisa al supervisor y un compañero puede relevarlo. */
+        /** Minutos sin respuesta del analista que lo atiende: se avisa al supervisor y cuenta como abandono en las estadísticas. */
         'abandon_minutes' => (int) env('CRM_INBOX_SLA_ABANDON_MINUTES', 30),
+        /**
+         * Minutos que un cliente puede esperar sin respuesta de nuestro equipo: pasado esto sale la modal
+         * roja a todo el área y cualquier compañero puede atender el caso (tomarlo o relevar a quien lo tiene).
+         */
+        'relay_minutes' => (int) env('CRM_INBOX_SLA_RELAY_MINUTES', 5),
     ],
 
     /** Casos en atención que un analista puede llevar a la vez. 0 lo desactiva. */

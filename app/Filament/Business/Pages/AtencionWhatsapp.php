@@ -1386,6 +1386,7 @@ class AtencionWhatsapp extends Page
             'outcomes' => CrmCaseOutcome::options(),
             'followUpPresets' => CrmHandoffFollowUp::PRESETS,
             'abandonMinutes' => CrmInboxWatch::abandonMinutes(),
+            'relayMinutes' => CrmInboxWatch::relayMinutes(),
             'supervisionUrl' => $this->isSupervisor() ? $this->supervisionUrl() : null,
             'tagCatalog' => CrmInboxTags::catalog(),
             'tagMax' => CrmInboxTags::MAX_PER_CASE,

@@ -112,9 +112,9 @@ class ViewFarmadocTransferOrder extends ViewRecord
                 $unavailable = count(array_filter($lines, fn (array $line): bool => $line['status'] === 'no-disponible'));
                 $partial = count(array_filter($lines, fn (array $line): bool => $line['status'] === 'parcial'));
 
-                return 'Confirma que lo recibido en MENE GRANDE es exactamente lo que trae el traslado '.$this->order()->transfer_code.'. '
+                return 'Confirma que lo recibido en '.$this->order()->destinationLabel().' es exactamente lo que trae el traslado '.$this->order()->transfer_code.'. '
                     .($unavailable + $partial > 0 ? 'Ojo: '.($partial > 0 ? $partial.' línea(s) llegan parciales' : '').($partial > 0 && $unavailable > 0 ? ' y ' : '').($unavailable > 0 ? $unavailable.' no están disponibles' : '').'. ' : '')
-                    .'Al aprobar, Farmadoc mueve el inventario a MENE GRANDE. No se puede deshacer.';
+                    .'Al aprobar, Farmadoc mueve el inventario a '.$this->order()->destinationLabel().'. No se puede deshacer.';
             })
             ->modalSubmitActionLabel('Sí, aprobar')
             ->action(function (): void {
@@ -160,7 +160,7 @@ class ViewFarmadocTransferOrder extends ViewRecord
 
                 Notification::make()
                     ->title('Traslado aprobado')
-                    ->body('Farmadoc ya movió el inventario a MENE GRANDE y emitió la nota de recibido'.(($receipt = $this->order()->activeDocument(FarmadocTransferOrder::DOCUMENT_RECEIPT)) !== null ? ' '.$receipt['number'] : '').'. Puede imprimirla desde «Nota de recibido».')
+                    ->body('Farmadoc ya movió el inventario a '.$this->order()->destinationLabel().' y emitió la nota de recibido'.(($receipt = $this->order()->activeDocument(FarmadocTransferOrder::DOCUMENT_RECEIPT)) !== null ? ' '.$receipt['number'] : '').'. Puede imprimirla desde «Nota de recibido».')
                     ->success()
                     ->send();
             });

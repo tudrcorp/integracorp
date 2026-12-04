@@ -9,8 +9,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Pedido de reposición para la sucursal MENE GRANDE de Farmadoc. Farmadoc lo surte con un traslado
- * desde Las Delicias; el analista lo valida aquí y, al aprobarlo, Farmadoc mueve el inventario.
+ * Pedido de Medicamentos para una sucursal de Farmadoc (la elige el analista entre las visibles para la
+ * clave de IntegraCorp). Farmadoc lo surte con un traslado desde Las Delicias; el analista lo valida
+ * aquí y, al aprobarlo, Farmadoc mueve el inventario.
  *
  * @property array<int, array<string, mixed>> $items
  * @property array<int, array<string, mixed>>|null $transfer_lines
@@ -50,6 +51,8 @@ class FarmadocTransferOrder extends Model
         'units_count',
         'items_without_stock',
         'notes',
+        'destination_branch_id',
+        'destination_branch_name',
         'farmadoc_order_id',
         'service_order_number',
         'transfer_code',
@@ -83,6 +86,7 @@ class FarmadocTransferOrder extends Model
             'items_count' => 'integer',
             'units_count' => 'decimal:3',
             'items_without_stock' => 'integer',
+            'destination_branch_id' => 'integer',
             'farmadoc_order_id' => 'integer',
             'transfer_lines' => 'array',
             'documents' => 'array',
@@ -96,6 +100,16 @@ class FarmadocTransferOrder extends Model
             'status_checked_at' => 'datetime',
             'created_by_user_id' => 'integer',
         ];
+    }
+
+    /**
+     * Nombre de la sucursal a la que va el pedido.
+     */
+    public function destinationLabel(): string
+    {
+        $name = trim((string) $this->destination_branch_name);
+
+        return $name !== '' ? $name : 'la sucursal destino';
     }
 
     /**
@@ -179,7 +193,7 @@ class FarmadocTransferOrder extends Model
                 : 'Traslado '.$this->transfer_code.' creado. Se podrá validar cuando salga de Las Delicias (En proceso).',
             self::STATUS_IN_PROGRESS => 'El traslado va en camino. Compare lo recibido con lo pedido y apruébelo, o reporte una diferencia.',
             self::STATUS_DIFFERENCE => 'Reportó una diferencia. Farmadoc debe corregir el traslado; cuando lo haga, vuelva a validarlo.',
-            self::STATUS_COMPLETED => 'Traslado aprobado: lo recibido ya está en el inventario de MENE GRANDE.',
+            self::STATUS_COMPLETED => 'Traslado aprobado: lo recibido ya está en el inventario de la sucursal.',
             self::STATUS_CANCELLED => 'Farmadoc canceló el traslado. Puede crear uno nuevo para este pedido.',
             self::STATUS_REJECTED => 'Farmadoc no aceptó el pedido. Revise el detalle y haga uno nuevo.',
             default => '—',

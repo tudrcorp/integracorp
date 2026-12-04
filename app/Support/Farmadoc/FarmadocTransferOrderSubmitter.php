@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Guarda y envía a Farmadoc un pedido de reposición para MENE GRANDE.
+ * Guarda y envía a Farmadoc un Pedido de Medicamentos para la sucursal que eligió el analista.
  *
  * 1. Se guarda aquí en «Enviando» con su número (MG-…), que es también la llave de idempotencia.
  * 2. Se envía. Si Farmadoc confirma → «Pendiente». Si no hubo respuesta → sigue «Enviando» y el
@@ -26,12 +26,20 @@ final class FarmadocTransferOrderSubmitter
 {
     /**
      * @param  array<int, int>  $cart  product_id → cantidad
-     * @param  array<int, array<string, mixed>>  $catalog  catálogo indexado por product_id
+     * @param  array<int, array<string, mixed>>  $catalog  catálogo de esa sucursal, indexado por product_id
+     * @param  array{id: int, name: string}  $branch  sucursal destino ya validada con Farmadoc
      *
      * @throws FarmadocException si el pedido no es válido
      */
-    public static function create(array $cart, array $catalog, ?string $notes, User $user): FarmadocTransferOrder
+    public static function create(array $cart, array $catalog, ?string $notes, User $user, array $branch): FarmadocTransferOrder
     {
+        $branchId = FarmadocVisibleBranches::positiveInt($branch['id'] ?? null);
+        $branchName = trim((string) ($branch['name'] ?? ''));
+
+        if ($branchId === null || $branchName === '') {
+            throw new FarmadocException('Elija la sucursal destino del pedido.');
+        }
+
         if ($cart === []) {
             throw new FarmadocException('Agregue al menos un producto al pedido.');
         }
@@ -82,6 +90,8 @@ final class FarmadocTransferOrderSubmitter
             'units_count' => $units,
             'items_without_stock' => $withoutStock,
             'notes' => $notes === '' ? null : mb_substr($notes, 0, 1000),
+            'destination_branch_id' => $branchId,
+            'destination_branch_name' => mb_substr($branchName, 0, 255),
             'created_by_user_id' => $user->getKey(),
             'created_by_name' => mb_substr((string) ($user->name ?: $user->email), 0, 255),
         ]));

@@ -24,6 +24,7 @@ use App\Support\CrmInbox\CrmInboxPresence;
 use App\Support\CrmInbox\CrmInboxPulse;
 use App\Support\CrmInbox\CrmInboxQueue;
 use App\Support\CrmInbox\CrmInboxWatch;
+use App\Support\CrmInbox\CrmWaitingAlerts;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Database\Schema\Blueprint;
@@ -54,6 +55,7 @@ beforeEach(function (): void {
         'crm-inbox.sla.warn_minutes' => 5,
         'crm-inbox.sla.late_minutes' => 15,
         'crm-inbox.sla.abandon_minutes' => 30,
+        'crm-inbox.sla.relay_minutes' => 5,
         'crm-inbox.max_active_per_analyst' => 2,
         'queue.default' => 'sync',
     ]);
@@ -299,12 +301,12 @@ it('respeta el tope de casos y «Tomar el siguiente» da primero lo marcado para
         ->and(CrmHandoffEnvelope::query()->where('handoff_id', '800010')->value('taken_at'))->toBeNull();
 });
 
-it('un compañero solo releva un caso abandonado; el supervisor lo pasa a quien quiera', function (): void {
+it('un compañero solo releva un caso con más de 5 min sin respuesta; el supervisor lo pasa a quien quiera', function (): void {
     Carbon::setTestNow('2026-10-14 12:00:00');
     Bus::fake([NotifyCrmHandoffJob::class]);
     Http::fake(['http://n8n.test/*' => Http::response(['ok' => true, 'message_id' => 'wamid.X'], 200)]);
     CrmInboxPresence::set(10, CrmInboxPresence::AVAILABLE);
-    volumeEnvelope('800020', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(10)]);
+    volumeEnvelope('800020', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(4)]);
     $envelope = CrmHandoffEnvelope::query()->where('handoff_id', '800020')->firstOrFail();
     $relay = app(CrmHandoffRelay::class);
 
@@ -320,6 +322,47 @@ it('un compañero solo releva un caso abandonado; el supervisor lo pasa a quien 
         ->and($envelope->refresh()->taken_by)->toBe(11);
 
     Bus::assertDispatched(NotifyCrmHandoffJob::class, fn (NotifyCrmHandoffJob $job): bool => $job->notice === 'relay' && $job->onlyUserId === 11);
+});
+
+it('el umbral de relevo es 5 min, nunca pasa del de abandono y el abandono sigue en 30 para las estadísticas', function (): void {
+    expect(CrmInboxWatch::relayMinutes())->toBe(5)
+        ->and(CrmInboxWatch::abandonMinutes())->toBe(30);
+
+    config(['crm-inbox.sla.relay_minutes' => 90]);
+    expect(CrmInboxWatch::relayMinutes())->toBe(30);
+
+    config(['crm-inbox.sla.relay_minutes' => 0]);
+    expect(CrmInboxWatch::relayMinutes())->toBe(1);
+});
+
+it('la modal roja muestra a quien espera más de 5 min sin respuesta, sin tomar o en atención, y lo saca al responder', function (): void {
+    Carbon::setTestNow('2026-10-14 12:00:00');
+    volumeEnvelope('800040', ['accepted_at' => now()->subMinutes(6)]);
+    volumeEnvelope('800041', ['accepted_at' => now()->subMinutes(2)]);
+    volumeEnvelope('800042', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(7)]);
+    volumeEnvelope('800043', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(7)]);
+    volumeMessage('800043', 'Ya te ayudo', 'out', 'message', 'sent', now()->subMinutes(6));
+    volumeEnvelope('800044', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(8)]);
+    volumeMessage('800044', 'No salió', 'out', 'message', 'failed', now()->subMinutes(6));
+    volumeEnvelope('800045', ['accepted_at' => now()->subMinutes(20), 'closed_at' => now()]);
+    volumeEnvelope('800046', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(3)]);
+    volumeEnvelope('800047', ['accepted_at' => now()->subMinutes(9), 'area' => 'emergencias']);
+    volumeEnvelope('800048', ['taken_at' => now()->subHour(), 'taken_by' => 10, 'last_customer_at' => now()->subMinutes(9)]);
+    volumeMessage('800048', 'Nota interna', 'out', 'note', 'sent', now()->subMinutes(2));
+
+    $ids = fn (): array => CrmWaitingAlerts::query(['comercial'], false, now())->pluck('handoff_id')->map(fn (mixed $id): string => (string) $id)->all();
+
+    expect($ids())->toBe(['800048', '800044', '800042', '800040']);
+
+    $envelope = CrmHandoffEnvelope::query()->where('handoff_id', '800042')->firstOrFail();
+    expect(CrmWaitingAlerts::stillWaiting($envelope))->toBeTrue();
+
+    volumeMessage('800042', 'Disculpa la demora', 'out', 'message', 'sent', now());
+    expect(CrmWaitingAlerts::stillWaiting($envelope))->toBeFalse()
+        ->and($ids())->toBe(['800048', '800044', '800040']);
+
+    Carbon::setTestNow('2026-10-14 12:04:00');
+    expect($ids())->toContain('800041')->toContain('800046');
 });
 
 it('un compañero puede relevar a quien está ausente aunque el cliente no espere tanto', function (): void {

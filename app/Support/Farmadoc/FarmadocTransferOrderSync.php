@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
- * Trae de Farmadoc el estado de un pedido de MENE GRANDE (traslado, líneas, diferencia, aprobación)
+ * Trae de Farmadoc el estado de un Pedido de Medicamentos (sucursal destino, traslado, líneas, diferencia, aprobación)
  * y lo guarda. Solo acepta valores conocidos: un estado o campo inesperado nunca se guarda tal cual.
  */
 final class FarmadocTransferOrderSync
@@ -34,6 +34,12 @@ final class FarmadocTransferOrderSync
     {
         if (($data['order_number'] ?? null) !== $order->order_number) {
             throw new FarmadocException('Farmadoc respondió con los datos de otro pedido. Intente de nuevo.');
+        }
+
+        $remoteBranchId = FarmadocVisibleBranches::positiveInt($data['destination_branch_id'] ?? null);
+
+        if ($remoteBranchId !== null && $order->destination_branch_id !== null && $remoteBranchId !== (int) $order->destination_branch_id) {
+            throw new FarmadocException('Farmadoc reporta otra sucursal destino para este pedido. Avísale a soporte.');
         }
 
         $status = is_string($data['status'] ?? null) && in_array($data['status'], FarmadocTransferOrder::remoteStatuses(), true)
@@ -63,6 +69,12 @@ final class FarmadocTransferOrderSync
             'status_checked_at' => now(),
             'status_check_error' => null,
         ];
+
+        // Pedidos anteriores a la elección de sucursal: Farmadoc confirma a dónde iban.
+        if ($remoteBranchId !== null && $order->destination_branch_id === null) {
+            $attributes['destination_branch_id'] = $remoteBranchId;
+            $attributes['destination_branch_name'] = self::text($data['destination'] ?? null, 255) ?? $order->destination_branch_name;
+        }
 
         if (array_key_exists('documents', $data)) {
             $attributes['documents'] = self::documents($data['documents']);

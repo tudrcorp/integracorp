@@ -8,8 +8,8 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Str;
 
 /**
- * Catálogo para pedir reposición a MENE GRANDE: productos activos de Las Delicias, con lo disponible
- * en Las Delicias y lo que hay en MENE GRANDE. Sin costos ni precios. Todo lo que llega del API pasa
+ * Catálogo del Pedido de Medicamentos: productos activos de Las Delicias, con lo disponible en Las
+ * Delicias y lo que hay en la sucursal destino. Sin costos ni precios. Todo lo que llega del API pasa
  * por {@see normalize()} (claves conocidas, tipos y largos acotados).
  */
 final class FarmadocMeneGrandeCatalog
@@ -29,7 +29,7 @@ final class FarmadocMeneGrandeCatalog
     private const SORTABLE = ['name', 'code', 'category', 'origin_available', 'destination_quantity'];
 
     /**
-     * @return array{origin_name: string|null, destination_name: string|null, rows: list<array<string, mixed>>}
+     * @return array{origin_name: string|null, destination_id: int|null, destination_name: string|null, rows: list<array<string, mixed>>}
      *
      * @throws FarmadocException
      */
@@ -55,6 +55,7 @@ final class FarmadocMeneGrandeCatalog
 
         return [
             'origin_name' => self::text(is_array($payload['origin'] ?? null) ? ($payload['origin']['name'] ?? null) : null, 255),
+            'destination_id' => FarmadocVisibleBranches::positiveInt(is_array($payload['destination'] ?? null) ? ($payload['destination']['id'] ?? null) : null),
             'destination_name' => self::text(is_array($payload['destination'] ?? null) ? ($payload['destination']['name'] ?? null) : null, 255),
             'rows' => array_values($rows),
         ];

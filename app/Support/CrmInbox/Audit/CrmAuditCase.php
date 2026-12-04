@@ -244,6 +244,7 @@ final class CrmAuditCase
             CrmAuditTrail::MESSAGE_CHANGED => self::changeText($data),
             CrmAuditTrail::MESSAGE_FAILED => 'WhatsApp no confirmó la entrega ('.($data['attempts'] ?? 0).' intento(s)).',
             CrmAuditTrail::MESSAGE_DELETED => 'Se borró de la bandeja. Texto original: «'.mb_strimwidth((string) ($data['body'] ?? ''), 0, 300, '…').'»',
+            CrmAuditTrail::ALERT_DISMISSED => 'No verá más este caso en la modal roja. Razón: «'.mb_strimwidth((string) ($data['reason'] ?? ''), 0, 300, '…').'»',
             'caso_borrado' => 'El caso se borró de la bandeja. La bitácora conserva su historia.',
             default => '',
         });

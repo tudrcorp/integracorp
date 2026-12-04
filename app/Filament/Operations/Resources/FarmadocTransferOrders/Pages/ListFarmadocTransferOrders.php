@@ -20,7 +20,7 @@ class ListFarmadocTransferOrders extends ListRecords
 {
     protected static string $resource = FarmadocTransferOrderResource::class;
 
-    protected static ?string $title = 'Pedidos MENE GRANDE';
+    protected static ?string $title = 'Pedido de Medicamentos';
 
     public function mount(): void
     {
@@ -62,7 +62,7 @@ class ListFarmadocTransferOrders extends ListRecords
     {
         return [
             Action::make('inventory')
-                ->label('Inventario MENE GRANDE')
+                ->label('Inventario TDG')
                 ->icon(Heroicon::OutlinedBuildingStorefront)
                 ->color('gray')
                 ->visible(fn (): bool => InventarioMeneGrande::canAccess())

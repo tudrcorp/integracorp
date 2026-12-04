@@ -56,6 +56,9 @@ final class CrmAuditTrail
 
     public const MESSAGE_DELETED = 'mensaje_borrado';
 
+    /** Un analista dejó de ver el caso en la modal roja «cliente sin respuesta» (con razón). */
+    public const ALERT_DISMISSED = 'aviso_descartado';
+
     public const SOURCE_LIVE = 'en_vivo';
 
     public const SOURCE_REBUILT = 'reconstruido';
@@ -80,6 +83,7 @@ final class CrmAuditTrail
         self::MESSAGE_CHANGED => 'Mensaje modificado',
         self::MESSAGE_FAILED => 'Mensaje no entregado',
         self::MESSAGE_DELETED => 'Mensaje borrado',
+        self::ALERT_DISMISSED => 'Descartó el aviso de espera',
     ];
 
     private static ?bool $ready = null;
