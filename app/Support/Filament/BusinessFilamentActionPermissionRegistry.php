@@ -154,6 +154,8 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const MANAGE_MEDICATION_FAILURES = 'gestionar-fallas-medicamentos';
 
+    public const VIEW_MENE_GRANDE_COSTS = 'ver-costos-mene-grande';
+
     public const REPORT_MEDICATION_INVOICES = 'reporte-facturas-medicamentos';
 
     public const REPORT_SERVICE_ORDERS_BY_STATUS = 'reporte-ordenes-servicio-por-estatus';
@@ -373,6 +375,11 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::MANAGE_MEDICATION_FAILURES => [
                 'name' => 'Fallas de medicamentos: marcar como adquirido o descartado',
+                'group' => 'INVENTARIO DIAGNOMOVIL',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::VIEW_MENE_GRANDE_COSTS => [
+                'name' => 'Inventario MENE GRANDE: ver los costos (sin este permiso solo se ven existencias y precios de venta)',
                 'group' => 'INVENTARIO DIAGNOMOVIL',
                 'modules' => ['OPERACIONES'],
             ],
