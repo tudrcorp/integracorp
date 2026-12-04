@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Jobs\NotifyCrmHandoffJob;
 use App\Jobs\StoreCrmHandoffEnvelopeJob;
 use App\Models\CrmHandoffEnvelope;
@@ -50,21 +52,37 @@ final class CrmHandoffRelay
             return ['ok' => false, 'reason' => 'cap'];
         }
 
-        $updated = CrmHandoffEnvelope::query()
-            ->whereKey($envelope->id)
-            ->whereNotNull('taken_at')
-            ->whereNull('released_at')
-            ->whereNull('closed_at')
-            ->when($fromId === null, fn ($query) => $query->whereNull('taken_by'), fn ($query) => $query->where('taken_by', $fromId))
-            ->update([
-                'taken_by' => $toUserId,
-                'stale_alerted_at' => null,
-                'sla_alerted_at' => null,
-                'follow_up_at' => null,
-                'follow_up_note' => null,
-                'follow_up_by' => null,
-                'follow_up_notified_at' => null,
-            ]);
+        $relayedAt = now();
+        $updated = DB::transaction(static function () use ($envelope, $fromId, $toUserId, $actorId, $supervisor, $name, $relayedAt): int {
+            $updated = CrmHandoffEnvelope::query()
+                ->whereKey($envelope->id)
+                ->whereNotNull('taken_at')
+                ->whereNull('released_at')
+                ->whereNull('closed_at')
+                ->when($fromId === null, fn ($query) => $query->whereNull('taken_by'), fn ($query) => $query->where('taken_by', $fromId))
+                ->update([
+                    'taken_by' => $toUserId,
+                    'stale_alerted_at' => null,
+                    'sla_alerted_at' => null,
+                    'follow_up_at' => null,
+                    'follow_up_note' => null,
+                    'follow_up_by' => null,
+                    'follow_up_notified_at' => null,
+                ]);
+
+            if ($updated > 0) {
+                CrmAuditTrail::record($envelope, CrmAuditTrail::RELAYED, $actorId, [
+                    'from_id' => $fromId,
+                    'from_name' => CrmAuditTrail::name($fromId),
+                    'to_id' => $toUserId,
+                    'to_name' => $name,
+                    'by_supervisor' => $supervisor,
+                    'reason' => $supervisor ? 'Traspaso del supervisor' : 'Relevo de un compañero (cliente sin respuesta o analista ausente)',
+                ], $relayedAt);
+            }
+
+            return $updated;
+        });
 
         if ($updated === 0) {
             return ['ok' => false, 'reason' => 'changed'];
@@ -84,6 +102,7 @@ final class CrmHandoffRelay
             'kind' => 'note',
             'status' => 'stored',
             'user_id' => $actorId,
+            'meta' => ['relay_from' => $fromId, 'relay_to' => $toUserId],
         ]);
 
         $this->greet($envelope, $toUserId, $name);

@@ -9,6 +9,11 @@ use Filament\Navigation\NavigationGroup;
 final class BusinessPanelNavigationGroups
 {
     /**
+     * Atención WhatsApp (ARM/CRM): bandeja, supervisión, biblioteca y auditoría.
+     */
+    public const ARM_CRM = SharedNavigationGroups::ARM_CRM;
+
+    /**
      * @return list<string>
      */
     public static function labels(): array
@@ -42,6 +47,7 @@ final class BusinessPanelNavigationGroups
                 ->label('AFILIACIONES')
                 ->icon('heroicon-o-identification')
                 ->collapsed(),
+            SharedNavigationGroups::armCrm(),
             NavigationGroup::make()
                 ->label('CONFIGURACIÓN')
                 ->icon('heroicon-o-cog-8-tooth')

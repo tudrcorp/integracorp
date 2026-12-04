@@ -49,6 +49,7 @@ final class OperationsPanelNavigationGroups
                 ->label('COORDINACIÓN DE SERVICIOS')
                 ->icon('heroicon-o-square-3-stack-3d')
                 ->collapsed(),
+            SharedNavigationGroups::armCrm(),
             NavigationGroup::make()
                 ->label('CONFIGURACION')
                 ->icon('heroicon-o-cog-8-tooth')

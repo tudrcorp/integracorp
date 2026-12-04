@@ -9,7 +9,7 @@ it('recurso generador de planes expone menu accesible para usuarios autenticados
 
     expect($resource)
         ->toContain('Generador de Planes')
-        ->toContain('$navigationGroup = null')
+        ->toContain('$navigationGroup = \'SOLICITUDES\'')
         ->toContain('$navigationSort = 4')
         ->not->toContain('userCanAccessPlanGenerators')
         ->not->toContain('SUPERADMIN');

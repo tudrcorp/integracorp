@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Enums\CrmCaseOutcome;
 use App\Models\CrmHandoffEnvelope;
 use Illuminate\Support\Facades\Cache;
@@ -76,18 +78,31 @@ final class CrmHandoffFinish
                 return ['ok' => false, 'reason' => $confirmed];
             }
 
-            $finished = CrmHandoffEnvelope::query()
-                ->whereKey($envelope->id)
-                ->whereNull('finished_at')
-                ->whereNull('closed_at')
-                ->whereNull('released_at')
-                ->update([
-                    'finished_at' => now(),
-                    'finished_by' => $userId,
-                    'closed_at' => now(),
-                    'closed_by' => $userId,
-                    ...CrmHandoffOutcome::columns($outcome, $note, $userId),
-                ]);
+            $now = now();
+            $finished = DB::transaction(static function () use ($envelope, $userId, $outcome, $note, $now): int {
+                $finished = CrmHandoffEnvelope::query()
+                    ->whereKey($envelope->id)
+                    ->whereNull('finished_at')
+                    ->whereNull('closed_at')
+                    ->whereNull('released_at')
+                    ->update([
+                        'finished_at' => $now,
+                        'finished_by' => $userId,
+                        'closed_at' => $now,
+                        'closed_by' => $userId,
+                        ...CrmHandoffOutcome::columns($outcome, $note, $userId),
+                    ]);
+
+                if ($finished > 0) {
+                    CrmAuditTrail::record($envelope, CrmAuditTrail::FINISHED, $userId, [
+                        'outcome' => $outcome->value,
+                        'outcome_note' => $note,
+                        'holder_id' => $envelope->taken_by !== null ? (int) $envelope->taken_by : null,
+                    ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::FINISHED));
+                }
+
+                return $finished;
+            });
 
             if ($finished > 0) {
                 CrmInboxPulse::bump();

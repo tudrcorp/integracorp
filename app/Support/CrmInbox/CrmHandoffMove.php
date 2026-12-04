@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Jobs\NotifyCrmHandoffJob;
 use App\Jobs\StoreCrmHandoffEnvelopeJob;
 use App\Models\CrmHandoffEnvelope;
@@ -32,19 +34,32 @@ final class CrmHandoffMove
             return ['ok' => false, 'reason' => 'invalid'];
         }
 
-        $updated = CrmHandoffEnvelope::query()
-            ->whereKey($envelope->id)
-            ->whereNull('taken_at')
-            ->whereNull('released_at')
-            ->whereNull('closed_at')
-            ->update([
-                'area' => $area,
-                'moved_by' => $actorId,
-                'moved_at' => now(),
-                'assigned_to' => null,
-                'assigned_by' => null,
-                'assigned_at' => null,
-            ]);
+        $now = now();
+        $updated = DB::transaction(static function () use ($envelope, $area, $actorId, $label, $now): int {
+            $updated = CrmHandoffEnvelope::query()
+                ->whereKey($envelope->id)
+                ->whereNull('taken_at')
+                ->whereNull('released_at')
+                ->whereNull('closed_at')
+                ->update([
+                    'area' => $area,
+                    'moved_by' => $actorId,
+                    'moved_at' => $now,
+                    'assigned_to' => null,
+                    'assigned_by' => null,
+                    'assigned_at' => null,
+                ]);
+
+            if ($updated > 0) {
+                CrmAuditTrail::record($envelope, CrmAuditTrail::MOVED, $actorId, [
+                    'from_area' => $envelope->area,
+                    'to_area' => $area,
+                    'to_label' => $label,
+                ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::MOVED, $now));
+            }
+
+            return $updated;
+        });
 
         if ($updated > 0) {
             CrmInboxPulse::bump();

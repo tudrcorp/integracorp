@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
+use Illuminate\Support\Facades\DB;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Models\CrmHandoffEnvelope;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -64,13 +66,25 @@ final class CrmHandoffTakeover
             return ['ok' => false, 'reason' => 'rejected'];
         }
 
-        $claimed = CrmHandoffEnvelope::query()
-            ->whereKey($envelope->id)
-            ->whereNull('taken_at')
-            ->update([
-                'taken_at' => now(),
-                'taken_by' => $userId,
-            ]);
+        $now = now();
+        $claimed = DB::transaction(static function () use ($envelope, $userId, $now): int {
+            $claimed = CrmHandoffEnvelope::query()
+                ->whereKey($envelope->id)
+                ->whereNull('taken_at')
+                ->update([
+                    'taken_at' => $now,
+                    'taken_by' => $userId,
+                ]);
+
+            if ($claimed > 0) {
+                CrmAuditTrail::record($envelope, CrmAuditTrail::TAKEN, $userId, [
+                    'area' => $envelope->area,
+                    'assigned_to' => $envelope->assigned_to !== null ? (int) $envelope->assigned_to : null,
+                ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::TAKEN));
+            }
+
+            return $claimed;
+        });
 
         if ($claimed > 0) {
             CrmInboxPulse::bump();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\CrmInbox\Audit\CrmAuditObserver;
 use App\Support\CrmInbox\CrmInboxPulse;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,6 +32,9 @@ class CrmHandoffMessage extends Model
     {
         static::saved(fn () => CrmInboxPulse::bump());
         static::deleted(fn () => CrmInboxPulse::bump());
+        static::created(fn (CrmHandoffMessage $message) => CrmAuditObserver::messageCreated($message));
+        static::updated(fn (CrmHandoffMessage $message) => CrmAuditObserver::messageUpdated($message));
+        static::deleted(fn (CrmHandoffMessage $message) => CrmAuditObserver::messageDeleted($message));
     }
 
     protected function casts(): array

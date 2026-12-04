@@ -376,6 +376,22 @@ Schedule::command('crm-inbox:watch')
     ->runInBackground();
 
 /**
+ * Atención WhatsApp · Auditoría: cada cinco minutos completa la bitácora con lo que falte y sella lo
+ * pendiente; cada noche verifica la cadena de huellas completa (queda en la auditoría de seguridad).
+ */
+Schedule::command('crm-inbox:audit')
+    ->everyFiveMinutes()
+    ->name('crm-inbox-audit')
+    ->withoutOverlapping(10)
+    ->runInBackground();
+
+Schedule::command('crm-inbox:audit --verificar')
+    ->dailyAt('4:20')
+    ->name('crm-inbox-audit-verify')
+    ->withoutOverlapping(60)
+    ->runInBackground();
+
+/**
  * Tasa oficial BCV por fecha (libro de compras y conversiones): el BCV publica por la tarde la tasa
  * del día hábil siguiente. Dos pasadas por si la primera llega antes de la publicación.
  */

@@ -17,11 +17,11 @@ class NuevosNegociosCluster extends Cluster
 
     protected static ?string $navigationLabel = 'Nuevos Negocios';
 
-    protected static string|UnitEnum|null $navigationGroup = null;
+    protected static string|UnitEnum|null $navigationGroup = 'ESTRUCTURA COMERCIAL';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBriefcase;
 
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 9;
 
     protected static ?SubNavigationPosition $subNavigationPosition = SubNavigationPosition::Top;
 }
