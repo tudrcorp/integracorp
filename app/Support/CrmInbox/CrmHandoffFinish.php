@@ -20,7 +20,8 @@ use Throwable;
  * 1. Mensaje de cierre al cliente (sale por n8n y queda en el hilo; un reintento no lo repite).
  * 2. n8n confirma `handoff/finish`: el bot vuelve a responder, pero el próximo mensaje del cliente
  *    abre una conversación nueva y se cancelan sus seguimientos automáticos.
- * 3. El caso sale de la bandeja con su resultado, quién lo finalizó y cuándo (estadísticas).
+ * 3. El caso sale de la bandeja con quién lo finalizó y cuándo (estadísticas). El resultado es
+ *    opcional: el analista finaliza en un clic; sin resultado, n8n lo registra vacío.
  *
  * Si algo falla, el caso sigue en atención y el analista puede reintentar. A diferencia de
  * {@see CrmHandoffRelease}, el bot no retoma la misma conversación.
@@ -30,7 +31,7 @@ final class CrmHandoffFinish
     /**
      * @return array{ok: true, already: bool}|array{ok: false, reason: 'not_taken'|'ended'|'busy'|'farewell'|'unconfigured'|'unreachable'|'rejected'}
      */
-    public function finish(CrmHandoffEnvelope $envelope, int $userId, CrmCaseOutcome $outcome, ?string $note = null): array
+    public function finish(CrmHandoffEnvelope $envelope, int $userId, ?CrmCaseOutcome $outcome = null, ?string $note = null): array
     {
         $envelope->refresh();
 
@@ -95,7 +96,7 @@ final class CrmHandoffFinish
 
                 if ($finished > 0) {
                     CrmAuditTrail::record($envelope, CrmAuditTrail::FINISHED, $userId, [
-                        'outcome' => $outcome->value,
+                        'outcome' => $outcome?->value,
                         'outcome_note' => $note,
                         'holder_id' => $envelope->taken_by !== null ? (int) $envelope->taken_by : null,
                     ], $now, CrmAuditTrail::envelopeKey((int) $envelope->id, CrmAuditTrail::FINISHED));
@@ -117,7 +118,7 @@ final class CrmHandoffFinish
     /**
      * @return 'unreachable'|'rejected'|null null si n8n confirmó
      */
-    private function confirmWithBot(CrmHandoffEnvelope $envelope, string $url, string $key, CrmCaseOutcome $outcome): ?string
+    private function confirmWithBot(CrmHandoffEnvelope $envelope, string $url, string $key, ?CrmCaseOutcome $outcome): ?string
     {
         try {
             $response = Http::timeout(6)
@@ -127,7 +128,7 @@ final class CrmHandoffFinish
                 ->post($url, [
                     'phone' => $envelope->phone,
                     'handoff_id' => (string) $envelope->handoff_id,
-                    'outcome' => $outcome->value,
+                    'outcome' => $outcome?->value ?? '',
                 ]);
         } catch (Throwable $exception) {
             Log::warning('CRM handoff: n8n no confirmó el cierre de la conversación', [

@@ -10,7 +10,8 @@
         titleTimer: null,
         baseTitle: document.title,
         dismissing: false,
-        reason: '',
+        choice: '',
+        other: '',
         init() {
             const unlock = () => this.ensureAudio();
             document.addEventListener('pointerdown', unlock, { once: true, capture: true });
@@ -51,18 +52,38 @@
             const id = new URLSearchParams(window.location.search).get('caso') || '';
             return /^\d{1,18}$/.test(id) ? id : '';
         },
+        pinnedCase() {
+            if (! this.dismissing) return '';
+            const id = this.$root.querySelector('[data-crm-wa-case]')?.dataset.crmWaCase || '';
+            return /^\d{1,18}$/.test(id) ? id : '';
+        },
+        canDismiss() {
+            if (this.choice === '') return false;
+            return this.choice !== '{{ $reasonOther }}' || this.other.trim().length >= {{ $reasonMin }};
+        },
+        sendDismiss(id) {
+            if (this.canDismiss()) this.$wire.dismiss(id, this.choice, this.other);
+        },
+        pick(value) {
+            this.choice = value;
+            if (value === '{{ $reasonOther }}') this.$nextTick(() => this.$root.querySelector('[data-crm-wa-reason]')?.focus());
+        },
         startDismiss() {
             this.dismissing = true;
-            this.$nextTick(() => this.$root.querySelector('[data-crm-wa-reason]')?.focus());
+            this.choice = '';
+            this.other = '';
+            this.$nextTick(() => this.$root.querySelector('[data-crm-wa-choice]')?.focus());
         },
         cancelDismiss() {
             this.dismissing = false;
-            this.reason = '';
+            this.choice = '';
+            this.other = '';
             this.$nextTick(() => this.$root.querySelector('[data-crm-wa-primary]')?.focus({ preventScroll: true }));
         },
         arrive() {
             this.dismissing = false;
-            this.reason = '';
+            this.choice = '';
+            this.other = '';
             this.held = this.typing();
             this.heldSince = Date.now();
             this.alarm();
@@ -140,10 +161,10 @@
     }"
     x-on:{{ $soundEvent }}.window="$nextTick(() => blinkTitle())"
     x-on:keydown.escape.window="if (visible()) { $event.preventDefault(); $event.stopImmediatePropagation(); dismissing ? cancelDismiss() : $wire.remind(); }"
-    x-on:crm-waiting-alert-closed.window="dismissing = false; reason = ''; stopBlink()"
+    x-on:crm-waiting-alert-closed.window="dismissing = false; choice = ''; other = ''; stopBlink()"
     class="crm-wa-root"
 >
-    <div wire:init="refresh(currentCase())" wire:poll.keep-alive.{{ $pollSeconds }}s="refresh(currentCase())" hidden></div>
+    <div wire:init="refresh(currentCase(), pinnedCase())" wire:poll.keep-alive.{{ $pollSeconds }}s="refresh(currentCase(), pinnedCase())" hidden></div>
 
     @if ($current)
         @php
@@ -157,6 +178,7 @@
         @endphp
         <div
             wire:key="crm-wa-{{ $current['id'] }}"
+            data-crm-wa-case="{{ $current['id'] }}"
             class="crm-wa-backdrop"
             x-cloak
             x-init="arrive()"
@@ -304,7 +326,7 @@
                             wire:loading.attr="disabled"
                             wire:target="{{ $busy }}"
                         >
-                            <span class="crm-wa-btn-inner">Recordar en 2 min <kbd>Esc</kbd></span>
+                            <span class="crm-wa-btn-inner">Recordar en 1 hora <kbd>Esc</kbd></span>
                         </button>
                     </div>
 
@@ -320,35 +342,43 @@
                         class="crm-wa-dismiss"
                         x-show="dismissing"
                         x-cloak
-                        x-on:submit.prevent="if (reason.trim().length >= {{ $reasonMin }}) $wire.dismiss('{{ $current['id'] }}', reason)"
+                        x-on:submit.prevent="sendDismiss('{{ $current['id'] }}')"
                     >
-                        <label for="crm-wa-reason" class="crm-wa-dismiss-title">¿Por qué no vas a atender a {{ $current['name'] }}?</label>
-                        <p class="crm-wa-dismiss-help">Dejarás de ver este caso en el aviso. Sigue en la cola para tus compañeros y tu razón queda registrada en el expediente del caso.</p>
+                        <span class="crm-wa-dismiss-title" id="crm-wa-reason-title">¿Por qué no vas a atender a {{ $current['name'] }}?</span>
+                        <p class="crm-wa-dismiss-help">Dejarás de ver este caso en el aviso. Sigue en la cola para tus compañeros y tu razón queda en el expediente.</p>
+                        <div class="crm-wa-reasons" role="radiogroup" aria-labelledby="crm-wa-reason-title">
+                            @foreach ($reasons as $value => $label)
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="crm-wa-reason"
+                                    @if ($loop->first) data-crm-wa-choice @endif
+                                    x-bind:aria-checked="choice === @js($value)"
+                                    x-on:click="pick(@js($value))"
+                                >{{ $label }}</button>
+                            @endforeach
+                        </div>
                         <textarea
                             id="crm-wa-reason"
                             data-crm-wa-reason
                             class="crm-wa-textarea"
-                            rows="3"
-                            maxlength="{{ $reasonMax }}"
-                            required
-                            x-model="reason"
-                            x-on:keydown.enter="if (($event.ctrlKey || $event.metaKey) && reason.trim().length >= {{ $reasonMin }}) { $event.preventDefault(); $wire.dismiss('{{ $current['id'] }}', reason); }"
-                            placeholder="Ej.: No es de mi área, lo debe atender Operaciones."
-                            aria-describedby="crm-wa-reason-count"
+                            rows="2"
+                            maxlength="{{ $otherMax }}"
+                            x-show="choice === '{{ $reasonOther }}'"
+                            x-model="other"
+                            x-on:keydown.enter="if (! $event.shiftKey) { $event.preventDefault(); sendDismiss('{{ $current['id'] }}'); }"
+                            placeholder="Cuéntalo en una línea"
+                            aria-label="Otra razón"
                         ></textarea>
-                        <div class="crm-wa-dismiss-meta">
-                            @error('dismissReason')
-                                <span class="crm-wa-error" role="alert">{{ $message }}</span>
-                            @else
-                                <span id="crm-wa-reason-count" x-text="reason.trim().length < {{ $reasonMin }} ? 'Mínimo {{ $reasonMin }} caracteres (' + reason.trim().length + ')' : reason.length + ' / {{ $reasonMax }}'"></span>
-                            @enderror
-                        </div>
+                        @error('dismissReason')
+                            <div class="crm-wa-dismiss-meta"><span class="crm-wa-error" role="alert">{{ $message }}</span></div>
+                        @enderror
                         <div class="crm-wa-row">
                             <button type="button" class="crm-wa-btn is-secondary" x-on:click="cancelDismiss()" wire:loading.attr="disabled" wire:target="dismiss">
                                 Cancelar <kbd>Esc</kbd>
                             </button>
-                            <button type="submit" class="crm-wa-btn is-danger" x-bind:disabled="reason.trim().length < {{ $reasonMin }}" wire:loading.attr="disabled" wire:target="dismiss">
-                                <span wire:loading.remove wire:target="dismiss">Confirmar</span>
+                            <button type="submit" class="crm-wa-btn is-danger" x-bind:disabled="! canDismiss()" wire:loading.attr="disabled" wire:target="dismiss">
+                                <span wire:loading.remove wire:target="dismiss">Ocultar este caso</span>
                                 <span wire:loading wire:target="dismiss" class="crm-wa-btn-inner"><span class="crm-wa-spinner" aria-hidden="true"></span> Guardando…</span>
                             </button>
                         </div>
@@ -512,6 +542,13 @@
         .crm-wa-dismiss { display: flex; flex-direction: column; gap: 8px; padding: 16px 20px 18px; border-top: 1px solid #fecaca; }
         .crm-wa-dismiss-title { font-size: 15px; font-weight: 700; }
         .crm-wa-dismiss-help { margin: 0; font-size: 12.5px; color: #64748b; }
+        .crm-wa-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+        .crm-wa-reason { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 999px; background: #ffffff; color: inherit; font: 600 13px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+        .crm-wa-reason:hover { border-color: #f87171; }
+        .crm-wa-reason[aria-checked=true] { border-color: #b91c1c; background: #b91c1c; color: #ffffff; }
+        .crm-wa-reason:focus-visible { outline: 3px solid #fca5a5; outline-offset: 2px; }
+        .dark .crm-wa-reason { background: rgba(15, 23, 42, 0.6); border-color: rgba(148, 163, 184, 0.4); }
+        .dark .crm-wa-reason[aria-checked=true] { background: #b91c1c; border-color: #b91c1c; color: #ffffff; }
         .crm-wa-textarea { width: 100%; box-sizing: border-box; min-height: 84px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 12px; background: #ffffff; color: inherit; font: inherit; resize: vertical; }
         .crm-wa-textarea:focus { outline: 3px solid #fca5a5; outline-offset: 0; border-color: #f87171; }
         .crm-wa-dismiss-meta { min-height: 18px; font-size: 12px; color: #64748b; }

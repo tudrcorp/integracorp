@@ -21,32 +21,49 @@ use Throwable;
  * Modal roja «un cliente espera sin respuesta»: clientes que llevan más de
  * {@see CrmInboxWatch::relayMinutes()} minutos sin que nadie de nuestro equipo les conteste.
  *
- * - La ve todo el que atiende el área del caso ({@see CrmIncomingAlerts::panelsFor()}), en cualquier
- *   página de los paneles internos, si está Disponible u Ocupado.
- * - Entran dos tipos de caso:
- *   - sin tomar, esperando más del umbral (salen de la modal de «llegó una conversación» y suben aquí);
- *   - en atención, donde el cliente escribió y ni quien lo atiende ni nadie le respondió después.
- * - Un compañero lo atiende en un clic: toma el caso libre o releva a quien lo tiene
- *   ({@see CrmHandoffRelay}). A quien lo tiene se le pide responder.
+ * Se muestra en cualquier página de los paneles internos a quien está Disponible u Ocupado, y solo
+ * con los casos que le corresponden ({@see self::concerns()}):
+ * - los suyos en atención, donde el cliente espera su respuesta;
+ * - los sin tomar de su área, salvo los asignados a otro compañero;
+ * - los que atiende otro analista solo a los supervisores ({@see CrmInboxSupervisor}), que pueden relevarlo.
+ *
  * - Un caso sale en cuanto alguien le responde, se cierra o se devuelve al bot.
  * - Al atender o abrir un caso la modal se cierra: ese caso no vuelve en dos minutos ni mientras el
  *   analista lo tenga abierto en el chat, y la modal calla un minuto para que pueda responder.
- * - «No volver a mostrar este mensaje»: el analista deja de ver ese caso (mientras siga abierto) con
- *   una razón obligatoria que queda en {@see CrmWaitingAlertDismissal} y en el expediente del caso.
+ * - «Recordar en 1 hora»: pospone una hora los casos que esperan ahora; uno nuevo sí avisa.
+ * - «No volver a mostrar este mensaje»: razón rápida en un clic ({@see self::REASONS}), queda en
+ *   {@see CrmWaitingAlertDismissal} y en el expediente; la modal se cierra entera y calla un minuto.
  *   No aplica a sus propios casos: esos los responde o los devuelve.
  */
 final class CrmWaitingAlerts
 {
     public const SNOOZE_SECONDS = 120;
 
+    /** «Recordar en 1 hora». */
+    public const REMIND_SECONDS = 3600;
+
     public const MAX_ITEMS = 6;
 
     /** Segundos de silencio de la modal después de atender o abrir un caso. */
     public const QUIET_SECONDS = 60;
 
-    public const REASON_MIN = 10;
+    /** Largo mínimo del texto cuando la razón es «Otro». */
+    public const REASON_MIN = 3;
 
     public const REASON_MAX = 500;
+
+    /** Largo máximo de lo escrito en «Otro» (se guarda como «Otro: …», dentro de REASON_MAX). */
+    public const OTHER_MAX = 480;
+
+    /** Razones rápidas para «No volver a mostrar este mensaje». «otro» pide escribir una línea. */
+    public const REASONS = [
+        'no_es_mi_area' => 'No es de mi área',
+        'lo_atiende_otro' => 'Lo atiende otro compañero',
+        'otra_tarea' => 'Estoy en otra tarea',
+        'otro' => 'Otro',
+    ];
+
+    public const REASON_OTHER = 'otro';
 
     /** Sin tomar, esperando más del umbral. */
     public const KIND_UNTAKEN = 'untaken';
@@ -62,15 +79,20 @@ final class CrmWaitingAlerts
      * menos; los suyos primero. No se muestran: lo pospuesto (hasta que vence), el caso que el usuario
      * tiene abierto en el chat (`$viewing`) y los que descartó (salvo que hoy sean suyos).
      *
-     * @return array{items: list<array<string, mixed>>, total: int, wake_at: ?int}
+     * `$pinned`: caso que el analista tiene en pantalla mientras elige la razón; queda primero para
+     * que la modal no cambie de caso en sus manos.
+     *
+     * @return array{items: list<array<string, mixed>>, total: int, ids: list<string>, wake_at: ?int}
      */
-    public static function pendingFor(User $user, ?Carbon $now = null, ?string $viewing = null): array
+    public static function pendingFor(User $user, ?Carbon $now = null, ?string $viewing = null, ?string $pinned = null): array
     {
         $panels = CrmIncomingAlerts::panelsFor($user);
 
         if ($panels === []) {
-            return ['items' => [], 'total' => 0, 'wake_at' => null];
+            return ['items' => [], 'total' => 0, 'ids' => [], 'wake_at' => null];
         }
+
+        $supervised = self::supervisedPanels($user, $panels);
 
         $now ??= Carbon::now();
         $userId = (int) $user->getKey();
@@ -85,10 +107,12 @@ final class CrmWaitingAlerts
         $snoozed = CrmIncomingAlerts::snoozedWith(self::snoozePrefix(), $userId, $ids);
         $dismissed = self::dismissedIds($userId, $ids);
         $waiting = $envelopes
+            ->filter(fn (CrmHandoffEnvelope $envelope): bool => self::concerns($envelope, $userId, $supervised))
             ->reject(fn (CrmHandoffEnvelope $envelope): bool => isset($snoozed[(string) $envelope->handoff_id])
                 || ($viewing !== null && (string) $envelope->handoff_id === $viewing)
                 || (isset($dismissed[(string) $envelope->handoff_id]) && ! ($envelope->taken_at !== null && (int) $envelope->taken_by === $userId)))
             ->sortBy(fn (CrmHandoffEnvelope $envelope): array => [
+                $pinned !== null && (string) $envelope->handoff_id === $pinned ? 0 : 1,
                 $envelope->taken_at !== null && (int) $envelope->taken_by === $userId ? 0 : 1,
                 self::since($envelope)?->getTimestamp() ?? PHP_INT_MAX,
             ])
@@ -99,8 +123,76 @@ final class CrmWaitingAlerts
         return [
             'items' => $shown->map(fn (CrmHandoffEnvelope $envelope): array => self::item($envelope, $userId, $owners, $now, $panels))->all(),
             'total' => $waiting->count(),
+            'ids' => $waiting->map(fn (CrmHandoffEnvelope $envelope): string => (string) $envelope->handoff_id)->values()->all(),
             'wake_at' => $snoozed !== [] ? min($snoozed) : null,
         ];
+    }
+
+    /**
+     * ¿Este caso le corresponde al usuario en la modal?
+     * - suyo en atención: sí;
+     * - en atención de otro: solo si supervisa el panel del caso (puede relevarlo);
+     * - sin tomar: sí, salvo que esté asignado a otro compañero (entonces solo si supervisa).
+     *
+     * @param  list<string>  $supervisedPanels
+     */
+    public static function concerns(CrmHandoffEnvelope $envelope, int $userId, array $supervisedPanels): bool
+    {
+        if ($envelope->taken_at !== null) {
+            return (int) $envelope->taken_by === $userId || self::supervises($envelope, $supervisedPanels);
+        }
+
+        if ($envelope->assigned_to === null || (int) $envelope->assigned_to === $userId) {
+            return true;
+        }
+
+        return self::supervises($envelope, $supervisedPanels);
+    }
+
+    /**
+     * Lo mismo que {@see self::concerns()}, para revalidar justo antes de actuar.
+     */
+    public static function concernsUser(User $user, CrmHandoffEnvelope $envelope): bool
+    {
+        return self::concerns($envelope, (int) $user->getKey(), self::supervisedPanels($user, CrmIncomingAlerts::panelsFor($user)));
+    }
+
+    /**
+     * Paneles (de los que atiende el usuario) en los que es supervisor de la bandeja.
+     *
+     * @param  list<string>  $panels
+     * @return list<string>
+     */
+    public static function supervisedPanels(User $user, array $panels): array
+    {
+        return array_values(array_filter($panels, fn (string $panel): bool => CrmInboxSupervisor::can($user, $panel)));
+    }
+
+    /**
+     * @param  list<string>  $supervisedPanels
+     */
+    private static function supervises(CrmHandoffEnvelope $envelope, array $supervisedPanels): bool
+    {
+        return $supervisedPanels !== [] && array_intersect(CrmInboxAreas::panelsFor($envelope->area), $supervisedPanels) !== [];
+    }
+
+    /**
+     * Texto de la razón a guardar, o null si no es válida. Las rápidas guardan su etiqueta; «Otro», lo escrito.
+     */
+    public static function reasonText(string $choice, string $text = ''): ?string
+    {
+        if (! isset(self::REASONS[$choice])) {
+            return null;
+        }
+
+        if ($choice !== self::REASON_OTHER) {
+            return self::REASONS[$choice];
+        }
+
+        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
+        $length = mb_strlen($text);
+
+        return $length >= self::REASON_MIN && $length <= self::OTHER_MAX ? 'Otro: '.$text : null;
     }
 
     /**

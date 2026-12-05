@@ -889,6 +889,7 @@
             late: 0,
             me: null,
             taking: false,
+            finishing: false,
             confirm: { open: false, title: '', body: '', label: '', danger: true, run: null, outcome: false, picked: '', note: '', reason: false, reasonText: '' },
             filing: { loading: false, failed: false, files: [], suggestions: [], results: [], term: '', searching: false, choice: '', choiceLabel: '', seq: 0 },
             timer: null,
@@ -1074,6 +1075,36 @@
                 else if (action === 'force_close') this.$wire.forceClose((this.confirm.reasonText || '').trim());
                 else if (typeof run === 'function') run();
             },
+            /**
+             * Finalizar en un clic. Solo si el cliente envió archivos se abre el diálogo, para elegir a qué
+             * caso de telemedicina van. Si no se puede revisar, el servidor vuelve a validar los archivos.
+             */
+            async finishNow() {
+                if (this.finishing || this.confirm.open) return;
+                this.finishing = true;
+                try {
+                    let files = [];
+                    try {
+                        const context = await this.$wire.filingContext();
+                        files = Array.isArray(context?.files) ? context.files : [];
+                    } catch (error) {
+                        files = [];
+                    }
+                    if (files.length > 0) {
+                        this.ask({
+                            title: 'El cliente envió archivos',
+                            body: 'Indica a qué caso de telemedicina van y se finaliza la conversación. El cliente recibirá el mensaje de cierre.',
+                            label: 'Finalizar conversación',
+                            action: 'finish',
+                            danger: false,
+                        });
+                        return;
+                    }
+                    await this.$wire.finish('', '', '');
+                } finally {
+                    this.finishing = false;
+                }
+            },
             async take() {
                 if (this.taking || !this.$root.querySelector('[data-take]')) return;
                 this.taking = true;
@@ -1113,6 +1144,7 @@
         }"
         x-on:keydown.window="keys($event)"
         x-on:crm-ask="ask($event.detail)"
+        x-on:crm-finish="finishNow()"
         x-init="
             $nextTick(() => follow(true));
             if (window.Livewire && !window.__crmInboxHook) {
@@ -1735,17 +1767,10 @@
                                     <button
                                         type="button"
                                         role="menuitem"
-                                        x-on:click="open = false; $dispatch('crm-ask', {
-                                            title: '¿Finalizas la conversación?',
-                                            body: 'El cliente recibirá: «Gracias por escribirnos. Damos por finalizada esta conversación; si necesitas algo más, escríbenos cuando quieras.» Si vuelve a escribir, SolIA empieza una conversación nueva.',
-                                            label: 'Finalizar conversación',
-                                            action: 'finish',
-                                            danger: false,
-                                            outcome: true,
-                                        })"
+                                        x-on:click="open = false; $dispatch('crm-finish')"
                                     >
                                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
-                                        <span class="crm-menu-text"><span>Finalizar conversación…</span><small>Cierra la atención · tecla F</small></span>
+                                        <span class="crm-menu-text"><span>Finalizar conversación</span><small>Envía el cierre al cliente · tecla F</small></span>
                                     </button>
                                     <button
                                         type="button"
@@ -2371,16 +2396,13 @@
                                     data-finish
                                     wire:loading.attr="disabled"
                                     wire:target="finish,release"
-                                    title="Finalizar conversación (F)"
-                                    x-on:click="$dispatch('crm-ask', {
-                                        title: '¿Finalizas la conversación?',
-                                        body: 'El cliente recibirá: «Gracias por escribirnos. Damos por finalizada esta conversación; si necesitas algo más, escríbenos cuando quieras.» Si vuelve a escribir, SolIA empieza una conversación nueva.',
-                                        label: 'Finalizar conversación',
-                                        action: 'finish',
-                                        danger: false,
-                                        outcome: true,
-                                    })"
-                                >Finalizar conversación</button>
+                                    title="Finalizar conversación (F): el cliente recibe el mensaje de cierre"
+                                    x-bind:disabled="finishing"
+                                    x-on:click="$dispatch('crm-finish')"
+                                >
+                                    <span x-show="!finishing">Finalizar conversación</span>
+                                    <span x-cloak x-show="finishing">Finalizando…</span>
+                                </button>
                                 <button
                                     type="button"
                                     class="crm-link is-danger"

@@ -1088,8 +1088,9 @@ class AtencionWhatsapp extends Page
     }
 
     /**
-     * Finaliza la conversación atendida: mensaje de cierre al cliente, el bot confirma que la próxima
-     * vez empieza una conversación nueva, y el caso sale de la bandeja con su resultado.
+     * Finaliza la conversación atendida en un clic: mensaje de cierre al cliente, el bot confirma que la
+     * próxima vez empieza una conversación nueva, y el caso sale de la bandeja. Sin resultado obligatorio;
+     * solo si el cliente envió archivos se pide a qué caso de telemedicina van.
      */
     public function finish(string $outcome = '', string $note = '', string $filing = ''): void
     {
@@ -1110,7 +1111,7 @@ class AtencionWhatsapp extends Page
             return;
         }
 
-        $parsed = $this->outcomeOrNotify($outcome, $note);
+        $parsed = trim($outcome) === '' ? ['outcome' => null, 'note' => null] : $this->outcomeOrNotify($outcome, $note);
 
         if ($parsed === null) {
             return;
