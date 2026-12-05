@@ -31,40 +31,10 @@ final class CrmHandoffRelease
             return ['ok' => false, 'reason' => 'not_taken'];
         }
 
-        $url = $this->url();
-        $key = (string) config('crm-inbox.takeover_key', '');
+        $failure = $this->askBotToResume($envelope);
 
-        if ($url === '' || $key === '') {
-            return ['ok' => false, 'reason' => 'unconfigured'];
-        }
-
-        try {
-            $response = Http::timeout(4)
-                ->connectTimeout(3)
-                ->acceptJson()
-                ->withHeaders([
-                    'X-Handoff-Key' => $key,
-                    'Accept' => 'application/json',
-                ])
-                ->post($url, [
-                    'phone' => $envelope->phone,
-                ]);
-        } catch (Throwable $exception) {
-            Log::warning('CRM handoff: n8n no confirmó la devolución', [
-                'handoff_id' => $envelope->handoff_id,
-                'error' => $exception->getMessage(),
-            ]);
-
-            return ['ok' => false, 'reason' => 'unreachable'];
-        }
-
-        if (! $response->successful() || $response->json('ok') !== true) {
-            Log::warning('CRM handoff: n8n rechazó la devolución', [
-                'handoff_id' => $envelope->handoff_id,
-                'status' => $response->status(),
-            ]);
-
-            return ['ok' => false, 'reason' => 'rejected'];
+        if ($failure !== null) {
+            return ['ok' => false, 'reason' => $failure];
         }
 
         $now = now();
@@ -93,6 +63,52 @@ final class CrmHandoffRelease
         }
 
         return ['ok' => true, 'already' => $released === 0];
+    }
+
+    /**
+     * Pide a n8n que el bot vuelva a responder a este número. No escribe al cliente.
+     *
+     * @return 'unconfigured'|'unreachable'|'rejected'|null null si n8n confirmó
+     */
+    public function askBotToResume(CrmHandoffEnvelope $envelope): ?string
+    {
+        $url = $this->url();
+        $key = (string) config('crm-inbox.takeover_key', '');
+
+        if ($url === '' || $key === '') {
+            return 'unconfigured';
+        }
+
+        try {
+            $response = Http::timeout(4)
+                ->connectTimeout(3)
+                ->acceptJson()
+                ->withHeaders([
+                    'X-Handoff-Key' => $key,
+                    'Accept' => 'application/json',
+                ])
+                ->post($url, [
+                    'phone' => $envelope->phone,
+                ]);
+        } catch (Throwable $exception) {
+            Log::warning('CRM handoff: n8n no confirmó la devolución', [
+                'handoff_id' => $envelope->handoff_id,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return 'unreachable';
+        }
+
+        if (! $response->successful() || $response->json('ok') !== true) {
+            Log::warning('CRM handoff: n8n rechazó la devolución', [
+                'handoff_id' => $envelope->handoff_id,
+                'status' => $response->status(),
+            ]);
+
+            return 'rejected';
+        }
+
+        return null;
     }
 
     private function url(): string

@@ -14,6 +14,7 @@ use App\Support\CrmInbox\CrmAnalystName;
 use App\Support\CrmInbox\CrmHandoffAssign;
 use App\Support\CrmInbox\CrmHandoffAttachmentFiling;
 use App\Support\CrmInbox\CrmHandoffClose;
+use App\Support\CrmInbox\CrmHandoffForceClose;
 use App\Support\CrmInbox\CrmHandoffFollowUp;
 use App\Support\CrmInbox\CrmHandoffMedia;
 use App\Support\CrmInbox\CrmHandoffMove;
@@ -968,6 +969,59 @@ class AtencionWhatsapp extends Page
             ->send();
     }
 
+    /**
+     * Cierre forzado (solo SUPERADMIN): saca de la bandeja una conversación aunque esté tomada,
+     * sin escribirle al cliente. Para cuando WhatsApp se desvincula y nada más funciona.
+     */
+    public function forceClose(string $reason = ''): void
+    {
+        $user = Auth::user();
+
+        if (! CrmHandoffForceClose::allowed($user instanceof User ? $user : null)) {
+            Notification::make()
+                ->title('No tienes permiso para el cierre forzado')
+                ->body('Solo un SUPERADMIN puede cerrar una conversación sin pasar por WhatsApp.')
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $envelope = $this->selectedEnvelope();
+
+        if ($envelope === null) {
+            Notification::make()
+                ->title('La conversación ya no está en la bandeja')
+                ->body('Alguien la cerró o la movió antes.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        $result = app(CrmHandoffForceClose::class)->close($envelope, $user, $reason);
+
+        if ($result['ok'] !== true) {
+            Notification::make()
+                ->title('Escribe la razón del cierre forzado')
+                ->body('Entre '.CrmHandoffForceClose::REASON_MIN.' y '.CrmHandoffForceClose::REASON_MAX.' caracteres. Queda en la bitácora de auditoría.')
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $this->focusNext();
+
+        Notification::make()
+            ->title($result['already'] ? 'La conversación ya estaba cerrada' : 'Conversación cerrada a la fuerza')
+            ->body($result['bot']
+                ? 'Ya no aparece en la bandeja. El cliente no recibió ningún mensaje y se le pidió al bot que vuelva a responder a este número.'
+                : 'Ya no aparece en la bandeja. El cliente no recibió ningún mensaje.')
+            ->success()
+            ->send();
+    }
+
     public function release(string $outcome = '', string $note = '', string $filing = ''): void
     {
         $envelope = $this->selectedEnvelope();
@@ -1381,6 +1435,9 @@ class AtencionWhatsapp extends Page
             'presence' => CrmInboxPresence::chosen($userId),
             'presenceOptions' => CrmInboxPresence::STATUSES,
             'supervisor' => $this->isSupervisor(),
+            'forceCloser' => CrmHandoffForceClose::allowed(Auth::user() instanceof User ? Auth::user() : null),
+            'forceReasonMin' => CrmHandoffForceClose::REASON_MIN,
+            'forceReasonMax' => CrmHandoffForceClose::REASON_MAX,
             'capacity' => $capacity,
             'activeCount' => $userId !== null && $capacity > 0 ? CrmHandoffTakeover::activeCount($userId) : 0,
             'outcomes' => CrmCaseOutcome::options(),

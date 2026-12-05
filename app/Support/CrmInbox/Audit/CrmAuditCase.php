@@ -121,7 +121,7 @@ final class CrmAuditCase
 
             if (in_array($event->event, [CrmAuditTrail::RELEASED, CrmAuditTrail::FINISHED, CrmAuditTrail::CLOSED], true) && $open !== null) {
                 $open['to'] = $at;
-                $open['end'] = CrmAuditTrail::LABELS[$event->event];
+                $open['end'] = ($data['forced'] ?? false) === true ? 'Cierre forzado (SUPERADMIN)' : CrmAuditTrail::LABELS[$event->event];
                 $segments[] = $open;
                 $open = null;
             }
@@ -209,7 +209,9 @@ final class CrmAuditCase
                 'id' => (int) $event->id,
                 'seq' => $event->seal_seq,
                 'event' => (string) $event->event,
-                'label' => CrmAuditTrail::LABELS[$event->event] ?? ($event->event === 'caso_borrado' ? 'Caso borrado de la bandeja' : $event->event),
+                'label' => $event->event === CrmAuditTrail::CLOSED && ($data['forced'] ?? false) === true
+                    ? 'Cierre forzado'
+                    : (CrmAuditTrail::LABELS[$event->event] ?? ($event->event === 'caso_borrado' ? 'Caso borrado de la bandeja' : $event->event)),
                 'actor' => $event->actor_name ?? ($event->actor_id !== null ? 'Usuario #'.$event->actor_id : 'Sistema'),
                 'time' => self::when($at, true),
                 'at' => $at,
@@ -240,7 +242,10 @@ final class CrmAuditCase
             CrmAuditTrail::RELAYED => 'De '.($data['from_name'] ?? 'nadie').' a '.($data['to_name'] ?? '—').'. '.($data['reason'] ?? ''),
             CrmAuditTrail::FOLLOW_UP_SET => 'Para '.(isset($data['at']) ? self::when(Carbon::parse((string) $data['at'])->getTimestamp()) : '—').(! empty($data['note']) ? ' · «'.$data['note'].'»' : ''),
             CrmAuditTrail::FOLLOW_UP_CLEARED => 'Quitado'.(isset($data['was_at']) ? ' (era para '.self::when(Carbon::parse((string) $data['was_at'])->getTimestamp()).')' : ''),
-            CrmAuditTrail::RELEASED, CrmAuditTrail::FINISHED, CrmAuditTrail::CLOSED => $outcomeText.$note,
+            CrmAuditTrail::CLOSED => ($data['forced'] ?? false) === true
+                ? 'Cierre forzado por SUPERADMIN, sin escribirle al cliente'.(($data['was_taken'] ?? false) === true ? ' (estaba en atención)' : '').'. Razón: «'.mb_strimwidth((string) ($data['reason'] ?? ''), 0, 300, '…').'»'
+                : $outcomeText.$note,
+            CrmAuditTrail::RELEASED, CrmAuditTrail::FINISHED => $outcomeText.$note,
             CrmAuditTrail::MESSAGE_CHANGED => self::changeText($data),
             CrmAuditTrail::MESSAGE_FAILED => 'WhatsApp no confirmó la entrega ('.($data['attempts'] ?? 0).' intento(s)).',
             CrmAuditTrail::MESSAGE_DELETED => 'Se borró de la bandeja. Texto original: «'.mb_strimwidth((string) ($data['body'] ?? ''), 0, 300, '…').'»',

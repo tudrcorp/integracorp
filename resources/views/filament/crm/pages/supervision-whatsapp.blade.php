@@ -22,6 +22,13 @@
         .crm-sup-btn:hover { background: var(--s-soft); }
         .crm-sup-btn[disabled] { opacity: .6; cursor: progress; }
         .crm-sup-meta { color: var(--s-muted); font-size: 12px; }
+        .crm-sup-btn.is-danger { border-color: var(--s-bad); background: var(--s-bad); color: #fff; }
+        .crm-sup-btn.is-danger:hover { filter: brightness(1.08); background: var(--s-bad); }
+        .dark .crm-sup-btn.is-danger { color: rgb(15 23 42); }
+        .crm-sup-force-list { max-height: 26rem; overflow-y: auto; }
+        .crm-sup-force-list input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; }
+        .crm-sup-force-reason { display: grid; gap: 4px; }
+        .crm-sup-force-reason textarea { border: 1px solid var(--s-line); background: var(--s-panel); color: inherit; border-radius: 10px; padding: 7px 9px; font: inherit; font-size: 13px; resize: vertical; }
 
         .crm-sup-health { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 10px; }
         .crm-sup-hcard { border: 1px solid var(--s-line); background: var(--s-panel); border-radius: 14px; padding: 11px 13px; display: grid; gap: 4px; min-width: 0; }
@@ -648,6 +655,89 @@
                     @endif
                 </section>
             </div>
+
+        @endif
+
+        {{-- ============ CIERRE FORZADO (solo SUPERADMIN, aunque la salud no tenga datos) ============ --}}
+        @if ($tab === 'salud' && $canSeeHealth)
+            <section class="crm-sup-card crm-sup-force" wire:key="force-{{ md5(implode(',', array_column($openCases['rows'], 'id'))) }}" x-data="{ ids: @js(array_column($openCases['rows'], 'id')) }">
+                <h3>Cierre forzado de conversaciones</h3>
+                <p class="hint">
+                    Para cuando WhatsApp se desvincula y las conversaciones no se pueden devolver al bot ni finalizar.
+                    Salen de la bandeja aunque estén en atención, <b>sin escribirle al cliente</b>. El historial se conserva y la razón queda en Auditoría WhatsApp.
+                    Si estaban en atención, se le pide al bot que vuelva a responder a esos números.
+                </p>
+                @if ($openCases['rows'] === [])
+                    <p class="crm-sup-empty">No hay conversaciones abiertas en esta bandeja.</p>
+                @else
+                    <div class="crm-sup-actions">
+                        <button type="button" class="crm-sup-btn" x-on:click="$wire.forceIds = ids.slice(0, {{ $forceBatchMax }})">Marcar {{ min(count($openCases['rows']), $forceBatchMax) === count($openCases['rows']) ? 'todas' : 'las primeras '.$forceBatchMax }}</button>
+                        <button type="button" class="crm-sup-btn" x-on:click="$wire.forceIds = []">Desmarcar</button>
+                        <span class="crm-sup-meta">
+                            <span x-text="$wire.forceIds.length"></span> marcada(s) de {{ $openCases['total'] }} abiertas
+                            @if ($openCases['total'] > count($openCases['rows'])) · se muestran las {{ count($openCases['rows']) }} más antiguas @endif
+                        </span>
+                    </div>
+                    <div class="crm-sup-table-wrap crm-sup-force-list">
+                        <table class="crm-sup-table">
+                            <thead>
+                                <tr>
+                                    <th><span class="sr-only">Marcar</span></th>
+                                    <th>Cliente</th>
+                                    <th>Área</th>
+                                    <th>Estado</th>
+                                    <th class="num">Llegó</th>
+                                    <th class="num">Último mensaje</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($openCases['rows'] as $row)
+                                    <tr wire:key="force-{{ $row['id'] }}">
+                                        <td><input type="checkbox" wire:model="forceIds" value="{{ $row['id'] }}" aria-label="Marcar la conversación de {{ $row['name'] !== '' ? $row['name'] : '+'.$row['phone'] }}"></td>
+                                        <td>
+                                            <b>{{ $row['name'] !== '' ? $row['name'] : 'Sin nombre' }}</b>
+                                            @if ($row['lid'])
+                                                <span class="crm-sup-pill is-bad" title="Identificador {{ $row['phone'] }}: WhatsApp no entrega mensajes a este cliente desde la bandeja">ID privado de WhatsApp</span>
+                                            @else
+                                                <small class="crm-sup-meta">+{{ $row['phone'] }}</small>
+                                            @endif
+                                        </td>
+                                        <td>{{ $row['area'] }}</td>
+                                        <td>
+                                            @if ($row['taker'] !== null)
+                                                <span class="crm-sup-pill is-warn">En atención · {{ $row['taker'] }}</span>
+                                            @else
+                                                <span class="crm-sup-pill is-info">Sin tomar</span>
+                                            @endif
+                                        </td>
+                                        <td class="num">{{ $ago($row['since']) }}</td>
+                                        <td class="num">{{ $ago($row['last']) }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                    <label class="crm-sup-force-reason">
+                        <b>Razón (obligatoria)</b>
+                        <textarea rows="2" maxlength="{{ $forceReasonMax }}" wire:model="forceReason" x-ref="reason" placeholder="Ej.: WhatsApp quedó desvinculado el 05/12 a las 10:40; estas conversaciones no se pueden cerrar normal."></textarea>
+                        <small class="crm-sup-meta">Entre {{ $forceReasonMin }} y {{ $forceReasonMax }} caracteres. Máximo {{ $forceBatchMax }} conversaciones por vez.</small>
+                    </label>
+                    <div class="crm-sup-actions">
+                        <button
+                            type="button"
+                            class="crm-sup-btn is-danger"
+                            wire:click="forceCloseSelected"
+                            wire:confirm="¿Cerrar a la fuerza las conversaciones marcadas? Los clientes no recibirán ningún mensaje."
+                            wire:loading.attr="disabled"
+                            wire:target="forceCloseSelected"
+                            x-bind:disabled="$wire.forceIds.length === 0"
+                        >
+                            <span wire:loading.remove wire:target="forceCloseSelected">Cerrar a la fuerza las marcadas</span>
+                            <span wire:loading wire:target="forceCloseSelected">Cerrando…</span>
+                        </button>
+                    </div>
+                @endif
+            </section>
         @endif
     </div>
 </x-filament-panels::page>
