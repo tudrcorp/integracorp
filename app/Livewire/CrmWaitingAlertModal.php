@@ -33,7 +33,9 @@ use Throwable;
  * - propio: abre el chat para responder.
  *
  * Al atender o abrir un caso la modal se cierra antes de ir al chat (sigue viva entre páginas: si no
- * se vacía, reaparece encima del chat). «No volver a mostrar este mensaje» pide una razón obligatoria.
+ * se vacía, reaparece encima del chat). «Recordar en 1 hora» pospone los casos que esperan ahora.
+ * «No volver a mostrar este mensaje» pide una razón rápida y cierra la modal entera.
+ * Solo muestra los casos que le corresponden al usuario ({@see CrmWaitingAlerts::concerns()}).
  *
  * La espera cruza el umbral con el paso del tiempo, sin que cambie nada en la base: por eso cada
  * sondeo consulta (dos consultas acotadas a casos abiertos del área).
@@ -52,6 +54,14 @@ class CrmWaitingAlertModal extends Component
 
     #[Locked]
     public int $total = 0;
+
+    /**
+     * Todos los casos que esperan para el usuario (no solo los que se pintan): «Recordar» los pospone todos.
+     *
+     * @var list<string>
+     */
+    #[Locked]
+    public array $waitingIds = [];
 
     #[Locked]
     public string $hostPanel = '';
@@ -76,9 +86,13 @@ class CrmWaitingAlertModal extends Component
         $this->hostPanel = (string) Filament::getCurrentPanel()?->getId();
     }
 
-    public function refresh(mixed $viewing = null): void
+    /**
+     * Sondeo del navegador. `$pinned`: el caso en pantalla mientras el analista elige la razón para
+     * ocultarlo; se mantiene primero para que la modal no cambie de caso ni borre lo que eligió.
+     */
+    public function refresh(mixed $viewing = null, mixed $pinned = null): void
     {
-        $this->viewing = is_string($viewing) && preg_match('/^\d{1,18}$/', $viewing) === 1 ? $viewing : '';
+        $this->viewing = self::validId($viewing);
         $user = $this->user();
 
         if ($user === null) {
@@ -88,7 +102,7 @@ class CrmWaitingAlertModal extends Component
         }
 
         $before = $this->signature();
-        $this->load($user, announce: true);
+        $this->load($user, announce: true, pinned: self::validId($pinned));
 
         if ($before === $this->signature()) {
             $this->skipRender();
@@ -111,6 +125,12 @@ class CrmWaitingAlertModal extends Component
 
         if ($envelope->released_at !== null || $envelope->closed_at !== null) {
             $this->gone('Esta conversación ya se cerró o volvió al bot.');
+
+            return;
+        }
+
+        if (! CrmWaitingAlerts::concernsUser($user, $envelope)) {
+            $this->gone('Este caso lo atiende o lo tiene asignado otro compañero.', 'info');
 
             return;
         }
@@ -170,9 +190,10 @@ class CrmWaitingAlertModal extends Component
     }
 
     /**
-     * «No volver a mostrar este mensaje»: el analista deja de ver este caso en la modal, con su razón.
+     * «No volver a mostrar este mensaje»: el analista deja de ver este caso con una razón rápida
+     * («Otro» pide una línea). La modal se cierra entera y calla un minuto, aunque esperen más casos.
      */
-    public function dismiss(string $handoffId, mixed $reason = null): void
+    public function dismiss(string $handoffId, mixed $choice = null, mixed $text = null): void
     {
         $this->resetErrorBag('dismissReason');
         $user = $this->user();
@@ -184,19 +205,18 @@ class CrmWaitingAlertModal extends Component
             return;
         }
 
-        $text = is_string($reason) ? trim($reason) : '';
-        $length = mb_strlen($text);
+        $reason = CrmWaitingAlerts::reasonText(is_string($choice) ? $choice : '', is_string($text) ? $text : '');
 
-        if ($length < CrmWaitingAlerts::REASON_MIN || $length > CrmWaitingAlerts::REASON_MAX) {
-            $this->addError('dismissReason', $length < CrmWaitingAlerts::REASON_MIN
-                ? 'Escribe la razón (al menos '.CrmWaitingAlerts::REASON_MIN.' caracteres).'
-                : 'La razón puede tener hasta '.CrmWaitingAlerts::REASON_MAX.' caracteres.');
+        if ($reason === null) {
+            $this->addError('dismissReason', ($choice ?? '') === CrmWaitingAlerts::REASON_OTHER
+                ? 'Escribe en una línea por qué no lo atiendes.'
+                : 'Elige una razón.');
 
             return;
         }
 
         try {
-            $result = CrmWaitingAlerts::dismiss($user, $envelope, $text);
+            $result = CrmWaitingAlerts::dismiss($user, $envelope, $reason);
         } catch (Throwable $exception) {
             report($exception);
             $this->addError('dismissReason', 'No se pudo guardar. Intenta de nuevo en un momento.');
@@ -208,23 +228,27 @@ class CrmWaitingAlertModal extends Component
             match ($result['reason']) {
                 'mine' => $this->gone('Este caso ya es tuyo: respóndelo o devuélvelo a la cola.'),
                 'gone' => $this->gone('Esta conversación ya se cerró o volvió al bot.', 'info'),
-                default => $this->addError('dismissReason', 'Escribe la razón (al menos '.CrmWaitingAlerts::REASON_MIN.' caracteres).'),
+                default => $this->addError('dismissReason', 'Elige una razón.'),
             };
 
             return;
         }
 
+        $left = count(array_diff($this->waitingIds, [(string) $envelope->handoff_id]));
+        $this->silence((int) $user->getKey());
+
         Notification::make()
             ->title('No volverás a ver este caso en el aviso')
-            ->body('Sigue en la cola para tus compañeros. Tu razón quedó registrada.')
+            ->body($left > 0
+                ? 'Tu razón quedó registrada. '.($left === 1 ? 'Queda 1 cliente esperando' : 'Quedan '.$left.' clientes esperando').': el aviso vuelve en un minuto.'
+                : 'Tu razón quedó registrada. Sigue en la cola para tus compañeros.')
             ->success()
             ->send();
-
-        $this->load($user, announce: false);
     }
 
     /**
-     * «Recordar en 2 min»: cierra la modal; vuelve si en dos minutos siguen sin respuesta.
+     * «Recordar en 1 hora»: cierra la modal y pospone una hora todos los casos que esperan ahora.
+     * Si llega otro cliente esperando, sí avisa.
      */
     public function remind(): void
     {
@@ -234,8 +258,17 @@ class CrmWaitingAlertModal extends Component
             return;
         }
 
-        CrmWaitingAlerts::snooze((int) $user->getKey(), array_column($this->items, 'id'));
-        $this->load($user, announce: false);
+        CrmWaitingAlerts::snooze((int) $user->getKey(), $this->waitingIds !== [] ? $this->waitingIds : array_column($this->items, 'id'), CrmWaitingAlerts::REMIND_SECONDS);
+        $this->items = [];
+        $this->total = 0;
+        $this->waitingIds = [];
+        $this->dispatch('crm-waiting-alert-closed');
+
+        Notification::make()
+            ->title('Te lo recordamos en 1 hora')
+            ->body('Si llega otro cliente esperando, te avisamos.')
+            ->info()
+            ->send();
     }
 
     public function render(): View
@@ -248,7 +281,9 @@ class CrmWaitingAlertModal extends Component
             'soundEvent' => self::SOUND_EVENT,
             'relayMinutes' => CrmInboxWatch::relayMinutes(),
             'reasonMin' => CrmWaitingAlerts::REASON_MIN,
-            'reasonMax' => CrmWaitingAlerts::REASON_MAX,
+            'otherMax' => CrmWaitingAlerts::OTHER_MAX,
+            'reasons' => CrmWaitingAlerts::REASONS,
+            'reasonOther' => CrmWaitingAlerts::REASON_OTHER,
         ]);
     }
 
@@ -324,27 +359,23 @@ class CrmWaitingAlertModal extends Component
         }
     }
 
-    private function load(User $user, bool $announce): void
+    private function load(User $user, bool $announce, string $pinned = ''): void
     {
         $userId = (int) $user->getKey();
 
-        if (! in_array(CrmInboxPresence::chosen($userId), [CrmInboxPresence::AVAILABLE, CrmInboxPresence::BUSY], true)) {
+        if (! in_array(CrmInboxPresence::chosen($userId), [CrmInboxPresence::AVAILABLE, CrmInboxPresence::BUSY], true)
+            || CrmWaitingAlerts::isQuiet($userId)) {
             $this->items = [];
             $this->total = 0;
+            $this->waitingIds = [];
 
             return;
         }
 
-        if (CrmWaitingAlerts::isQuiet($userId)) {
-            $this->items = [];
-            $this->total = 0;
-
-            return;
-        }
-
-        $pending = CrmWaitingAlerts::pendingFor($user, null, $this->viewing !== '' ? $this->viewing : null);
+        $pending = CrmWaitingAlerts::pendingFor($user, null, $this->viewing !== '' ? $this->viewing : null, $pinned !== '' ? $pinned : null);
         $this->items = $pending['items'];
         $this->total = $pending['total'];
+        $this->waitingIds = $pending['ids'];
 
         $fresh = array_values(array_diff(array_column($this->items, 'id'), $this->announced));
 
@@ -400,6 +431,7 @@ class CrmWaitingAlertModal extends Component
 
         $this->items = [];
         $this->total = 0;
+        $this->waitingIds = [];
         $this->viewing = (string) $envelope->handoff_id;
         $this->dispatch('crm-waiting-alert-closed');
         $this->openInbox($envelope);
@@ -420,6 +452,23 @@ class CrmWaitingAlertModal extends Component
         }
 
         return CrmHandoffEnvelope::query()->where('handoff_id', $handoffId)->first();
+    }
+
+    /**
+     * Cierra la modal y la calla un minuto en todas las pestañas del usuario.
+     */
+    private function silence(int $userId): void
+    {
+        CrmWaitingAlerts::quiet($userId);
+        $this->items = [];
+        $this->total = 0;
+        $this->waitingIds = [];
+        $this->dispatch('crm-waiting-alert-closed');
+    }
+
+    private static function validId(mixed $value): string
+    {
+        return is_string($value) && preg_match('/^\d{1,18}$/', $value) === 1 ? $value : '';
     }
 
     private function signature(): string
