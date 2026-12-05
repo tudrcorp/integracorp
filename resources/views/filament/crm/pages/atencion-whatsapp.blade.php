@@ -833,7 +833,11 @@
         .crm-outcome-list { display: flex; flex-wrap: wrap; gap: 6px; }
         .crm-outcome-list button { border: 1px solid var(--crm-line-strong); background: var(--crm-panel); color: var(--crm-text); border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
         .crm-outcome-list button[aria-pressed=true] { background: var(--crm-action); border-color: var(--crm-action); color: var(--crm-action-text); }
-        .crm-outcome input { border: 1px solid var(--crm-line-strong); background: var(--crm-panel); color: inherit; border-radius: 8px; padding: 7px 8px; font: inherit; font-size: 13px; }
+        .crm-outcome input, .crm-outcome textarea { border: 1px solid var(--crm-line-strong); background: var(--crm-panel); color: inherit; border-radius: 8px; padding: 7px 8px; font: inherit; font-size: 13px; }
+        .crm-outcome textarea { resize: vertical; min-height: 4.5rem; }
+        .crm-lid-alert { display: flex; gap: 10px; align-items: flex-start; margin: 8px 14px 0; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; background: #fff4e5; color: #7a3e00; border: 1px solid #f5c27a; }
+        .crm-lid-alert svg { flex: none; margin-top: 1px; }
+        .dark .crm-lid-alert { background: rgb(66 40 8); color: #fcd9a4; border-color: rgb(146 84 14); }
         .crm-360 { margin: 0; display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 6px 10px; font-size: 12px; }
         .crm-360 dt { color: var(--crm-muted); }
         .crm-360 dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
@@ -885,7 +889,7 @@
             late: 0,
             me: null,
             taking: false,
-            confirm: { open: false, title: '', body: '', label: '', danger: true, run: null, outcome: false, picked: '', note: '' },
+            confirm: { open: false, title: '', body: '', label: '', danger: true, run: null, outcome: false, picked: '', note: '', reason: false, reasonText: '' },
             filing: { loading: false, failed: false, files: [], suggestions: [], results: [], term: '', searching: false, choice: '', choiceLabel: '', seq: 0 },
             timer: null,
             ticks: 0,
@@ -1012,7 +1016,7 @@
                 try { localStorage.setItem('crm-inbox-side', this.sideOpen ? 'open' : 'closed') } catch (error) {}
             },
             ask(options) {
-                this.confirm = { open: true, danger: true, action: '', outcome: false, picked: '', note: '', ...options };
+                this.confirm = { open: true, danger: true, action: '', outcome: false, picked: '', note: '', reason: false, reasonText: '', ...options };
                 this.filing = { loading: false, failed: false, files: [], suggestions: [], results: [], term: '', searching: false, choice: '', choiceLabel: '', seq: this.filing.seq + 1 };
                 if (['finish', 'release', 'close'].includes(this.confirm.action)) this.loadFiling();
             },
@@ -1049,6 +1053,7 @@
                 this.filing.choiceLabel = option ? option.label + (option.detail ? ' · ' + option.detail : '') : 'No corresponden a ningún caso';
             },
             canAccept() {
+                if (this.confirm.reason) { const length = (this.confirm.reasonText || '').trim().length; return length >= {{ $forceReasonMin }} && length <= {{ $forceReasonMax }}; }
                 if (this.filing.loading || this.filing.failed) return false;
                 if (this.filing.files.length > 0 && this.filing.choice === '') return false;
                 if (!this.confirm.outcome) return true;
@@ -1066,6 +1071,7 @@
                 if (action === 'finish') this.$wire.finish(picked, note, filing);
                 else if (action === 'release') this.$wire.release(picked, note, filing);
                 else if (action === 'close') this.$wire.close(picked, note, filing);
+                else if (action === 'force_close') this.$wire.forceClose((this.confirm.reasonText || '').trim());
                 else if (typeof run === 'function') run();
             },
             async take() {
@@ -1460,7 +1466,7 @@
                                     type="button"
                                     wire:key="handoff-{{ $row['handoff_id'] }}"
                                     data-handoff="{{ $row['handoff_id'] }}"
-                                    data-find="{{ $row['name'] }} {{ $row['phone_label'] }} {{ $row['last_line'] }} {{ implode(' ', array_column($row['tags'] ?? [], 'name')) }}"
+                                    data-find="{{ $row['name'] }} {{ $row['phone_label'] }} {{ ($row['lid'] ?? false) ? $row['phone'] : '' }} {{ $row['last_line'] }} {{ implode(' ', array_column($row['tags'] ?? [], 'name')) }}"
                                     data-tags=",{{ implode(',', array_column($row['tags'] ?? [], 'id')) }},"
                                     data-assigned="{{ $row['assigned_to'] ?? '' }}"
                                     data-taker="{{ $row['taken_by'] ?? '' }}"
@@ -1563,7 +1569,7 @@
             </section>
 
             <section class="crm-pane crm-talk" aria-label="Conversación">
-                <div class="crm-progress" wire:loading.delay wire:target="select,take,close,release,moveTo,assignTo,loadMore,previewQuote,sendQuote"></div>
+                <div class="crm-progress" wire:loading.delay wire:target="select,take,close,forceClose,release,moveTo,assignTo,loadMore,previewQuote,sendQuote"></div>
 
                 @if ($case === null)
                     <p class="crm-empty">Elige a alguien de la cola. Arriba está quien lleva más tiempo esperando.</p>
@@ -1757,9 +1763,42 @@
                                         <span class="crm-menu-text"><span>Devolver al bot…</span><small>SolIA retoma la conversación</small></span>
                                     </button>
                                 @endif
+                                @if ($forceCloser)
+                                    <hr>
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        class="is-danger"
+                                        x-on:click="open = false; $dispatch('crm-ask', {
+                                            title: '¿Cierre forzado de esta conversación?',
+                                            body: 'Sale de la bandeja aunque esté en atención, sin escribirle al cliente ni esperar a WhatsApp. Úsalo solo si WhatsApp falla y no se puede devolver ni finalizar. El historial se conserva y la razón queda en la auditoría.',
+                                            label: 'Cerrar a la fuerza',
+                                            action: 'force_close',
+                                            reason: true,
+                                        })"
+                                    >
+                                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 5v4M8 11.5v.01M2 13.5L8 2.5l6 11H2z"/></svg>
+                                        <span class="crm-menu-text"><span>Cierre forzado…</span><small>SUPERADMIN · sin pasar por WhatsApp</small></span>
+                                    </button>
+                                @endif
                             </div>
                         </div>
                     </div>
+
+                    @if ($case['lid_blocked'] ?? false)
+                        <div class="crm-lid-alert" role="alert" wire:key="lid-{{ $case['handoff_id'] }}">
+                            <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 5v4M8 11.5v.01M2 13.5L8 2.5l6 11H2z"/></svg>
+                            <div>
+                                <b>No se le puede responder desde la bandeja.</b>
+                                Este cliente escribió con un identificador privado de WhatsApp, no con su número de teléfono, y WhatsApp no entrega mensajes a ese identificador: lo que escribas aparecerá como «No se envió».
+                                @if ($forceCloser)
+                                    Contáctalo por otra vía si hace falta y cierra la conversación con <b>Cierre forzado</b> (menú «⋯»).
+                                @else
+                                    Contáctalo por otra vía si hace falta y pide a un SUPERADMIN que cierre la conversación.
+                                @endif
+                            </div>
+                        </div>
+                    @endif
 
                     @if ($case['taken'] && ! $mine && (($case['stale'] ?? false) || $supervisor))
                         <div class="crm-relay" wire:key="relay-{{ $case['handoff_id'] }}">
@@ -2384,7 +2423,8 @@
                         <div class="crm-id-text">
                             <b class="crm-id-name">{{ $case['name'] }}</b>
                             <span class="crm-id-phone" x-data="{ copied: false }">
-                                <span class="crm-num">{{ $case['phone_label'] }}</span>
+                                <span class="crm-num" @if ($case['lid'] ?? false) title="Identificador {{ $case['phone'] }}: no es un número de teléfono" @endif>{{ $case['phone_label'] }}</span>
+                                @unless ($case['lid'] ?? false)
                                 <button
                                     type="button"
                                     class="crm-copy"
@@ -2395,6 +2435,7 @@
                                     <svg x-show="!copied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M3 10V4a1 1 0 011-1h6"/></svg>
                                     <svg x-cloak x-show="copied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
                                 </button>
+                                @endunless
                             </span>
                             <span class="crm-id-meta">
                                 {{ $client['since'] ? 'Cliente desde '.$client['since'] : 'Llegó por WhatsApp' }}@if ($conversations > 1) · {{ $conversations }}.ª conversación @endif
@@ -2614,6 +2655,11 @@
                 </div>
                 <h3 id="crm-confirm-title" x-text="confirm.title"></h3>
                 <p id="crm-confirm-body" x-text="confirm.body"></p>
+                <div class="crm-outcome" x-show="confirm.reason">
+                    <label for="crm-force-reason"><b>Razón (obligatoria)</b></label>
+                    <textarea id="crm-force-reason" rows="3" maxlength="{{ $forceReasonMax }}" x-model="confirm.reasonText" placeholder="Ej.: WhatsApp quedó desvinculado y la conversación no se puede devolver ni finalizar." aria-describedby="crm-force-reason-count"></textarea>
+                    <small id="crm-force-reason-count" class="crm-hint" x-text="(confirm.reasonText || '').trim().length < {{ $forceReasonMin }} ? 'Mínimo {{ $forceReasonMin }} caracteres (' + (confirm.reasonText || '').trim().length + ')' : (confirm.reasonText || '').trim().length + ' / {{ $forceReasonMax }}'"></small>
+                </div>
                 <div class="crm-outcome" x-show="confirm.outcome">
                     <b>¿Cómo terminó?</b>
                     <div class="crm-outcome-list" role="radiogroup" aria-label="Cómo terminó el caso">

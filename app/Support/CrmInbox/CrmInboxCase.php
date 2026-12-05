@@ -25,6 +25,7 @@ final class CrmInboxCase
      *     name: string,
      *     phone: string,
      *     phone_label: string,
+     *     lid: bool,
      *     area: ?string,
      *     area_label: string,
      *     last_line: string,
@@ -49,7 +50,8 @@ final class CrmInboxCase
             'handoff_id' => (string) $envelope->handoff_id,
             'name' => self::name($payload),
             'phone' => (string) $envelope->phone,
-            'phone_label' => self::phoneLabel((string) $envelope->phone),
+            'phone_label' => CrmWhatsappLid::is((string) $envelope->phone, $payload) ? CrmWhatsappLid::label() : self::phoneLabel((string) $envelope->phone),
+            'lid' => CrmWhatsappLid::is((string) $envelope->phone, $payload),
             'area' => $envelope->area,
             'area_label' => CrmInboxAreas::label($envelope->area),
             'last_line' => self::excerpt(self::visibleLine($envelope, $payload)),
@@ -88,7 +90,8 @@ final class CrmInboxCase
      *     assignee: ?string,
      *     taker: ?string,
      *     timeline: list<array{time: string, label: string}>,
-     *     accepted_time: ?string
+     *     accepted_time: ?string,
+     *     lid_blocked: bool
      * }
      */
     public static function detail(CrmHandoffEnvelope $envelope, CarbonInterface $now, ?string $assignee = null, ?string $taker = null): array
@@ -107,6 +110,7 @@ final class CrmInboxCase
             'taker' => $row['taken'] ? $taker : null,
             'timeline' => self::timeline($envelope, $row['area_label'], $row['assignee'], $taker, $now),
             'accepted_time' => $envelope->accepted_at?->copy()->timezone('America/Caracas')->format('H:i'),
+            'lid_blocked' => $row['lid'] && CrmWhatsappLid::blocks((string) $envelope->handoff_id, (string) $envelope->phone, $payload),
         ];
     }
 
