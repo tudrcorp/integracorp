@@ -16,6 +16,7 @@ use App\Support\Filament\Operations\OperationsSupplierScope;
 use App\Support\Operations\OperationsDashboardMetrics;
 use App\Support\Operations\Reports\CaseMedicationReportBuilder;
 use App\Support\Operations\Reports\MedicationInvoiceReportBuilder;
+use App\Support\Operations\Reports\MedicationDeliveryReportBuilder;
 use App\Support\Operations\Reports\AccountsPayableStatusReportBuilder;
 use App\Support\Operations\Reports\CashPaymentReportBuilder;
 use App\Support\Operations\Reports\OperationInventoryReportAccess;
@@ -215,6 +216,28 @@ class GeneradorDeReportes extends Page
                                     ->placeholder('Todas')
                                     ->options(CaseMedicationReportBuilder::coverageOptions())
                                     ->live(),
+                            ]),
+                        Section::make('Filtros de entrega de medicamentos (opcional)')
+                            ->description('Déjelos vacíos para incluir todo. Sin elegir estatus entran todas las órdenes menos las canceladas.')
+                            ->visible(fn (Get $get): bool => self::selectedType($get)?->isMedicationDeliveries() ?? false)
+                            ->compact()
+                            ->schema([
+                                Grid::make(['default' => 1, 'md' => 2])
+                                    ->schema([
+                                        Select::make('order_statuses')
+                                            ->label('Estatus de la orden')
+                                            ->multiple()
+                                            ->placeholder('Todos menos canceladas')
+                                            ->options(MedicationDeliveryReportBuilder::statusOptions())
+                                            ->live(),
+                                        Select::make('coverages')
+                                            ->label('Cobertura')
+                                            ->multiple()
+                                            ->placeholder('Cubiertos y no cubiertos')
+                                            ->helperText('Una orden entra si tiene al menos un medicamento con esa cobertura.')
+                                            ->options(MedicationDeliveryReportBuilder::coverageOptions())
+                                            ->live(),
+                                    ]),
                             ]),
                         Section::make('Filtros de órdenes de servicio')
                             ->description('Elija los estatus que quiere ver (al menos uno). Documento del aliado y proveedor son opcionales.')

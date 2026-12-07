@@ -8,6 +8,7 @@ use App\Models\OperationCoordinationService;
 use App\Models\OperationServiceOrder;
 use App\Models\OperationServiceOrderItem;
 use App\Models\TelemedicineCase;
+use App\Models\TelemedicinePatientMedications;
 use App\Support\Operations\OperationServiceOrderDocuments;
 use App\Support\Operations\Reports\MedicationDeliveryReportBuilder;
 use App\Support\Operations\Reports\OperationReportBuilder;
@@ -86,7 +87,18 @@ it('calcula la entrega por el comprobante, deja las pendientes y excluye las can
         'created_by' => 'MDR',
     ]);
 
-    $order = function (string $number, string $status, string $createdAt, array $documents = []) use ($coordination): OperationServiceOrder {
+    $medication = fn (string $name, bool $covered): TelemedicinePatientMedications => TelemedicinePatientMedications::query()->create([
+        'telemedicine_patient_id' => $case->telemedicine_patient_id,
+        'telemedicine_case_id' => $case->id,
+        'operation_coordination_service_id' => $coordination->id,
+        'medicine' => $name,
+        'indications' => 'PRUEBA MDR',
+        'quantity' => 2,
+        'status' => 'PENDIENTE',
+        'is_covered' => $covered,
+    ]);
+
+    $order = function (string $number, string $status, string $createdAt, array $documents = [], ?TelemedicinePatientMedications $linked = null) use ($coordination): OperationServiceOrder {
         $order = OperationServiceOrder::query()->create([
             'operation_coordination_service_id' => $coordination->id,
             'order_number' => $number,
@@ -100,6 +112,7 @@ it('calcula la entrega por el comprobante, deja las pendientes y excluye las can
 
         OperationServiceOrderItem::query()->create([
             'operation_service_order_id' => $order->id,
+            'telemedicine_patient_medication_id' => $linked?->id,
             'item_name' => 'MDR ACETAMINOFEN 500MG',
             'category' => 'MEDICAMENTOS',
             'quantity' => 2,
@@ -116,8 +129,8 @@ it('calcula la entrega por el comprobante, deja las pendientes y excluye las can
         'file_path' => 'mdr/comprobante.jpg',
         'document_types' => [OperationServiceOrderDocuments::MEDICATION_DELIVERY_RECEIPT],
         'uploaded_at' => '2031-03-01 13:20:00',
-    ]]);
-    $order('ORD-MDR-PENDIENTE', 'EN GESTION', '2031-03-08 12:00:00');
+    ]], $medication('MDR CUBIERTO', true));
+    $order('ORD-MDR-PENDIENTE', 'EN GESTION', '2031-03-08 12:00:00', [], $medication('MDR NO CUBIERTO', false));
     $order('ORD-MDR-CADUCADA', 'CADUCADA', '2031-03-02 09:00:00');
     $order('ORD-MDR-CANCELADA', 'CANCELADA', '2031-03-03 09:00:00');
 
@@ -139,15 +152,31 @@ it('calcula la entrega por el comprobante, deja las pendientes y excluye las can
             $rows['ORD-MDR-ENTREGADA'][3],
             '01/03/2031 08:00',
             'MDR ACETAMINOFEN 500MG ×2',
+            'Cubierto',
             '01/03/2031 13:20',
             '5 h 20 min',
             5.33,
         ])
-        ->and($rows['ORD-MDR-PENDIENTE'][6])->toBe(MedicationDeliveryReportBuilder::PENDING_LABEL)
-        ->and($rows['ORD-MDR-PENDIENTE'][7])->toBe('Lleva 2 d')
-        ->and($rows['ORD-MDR-PENDIENTE'][8])->toBeNull()
-        ->and($rows['ORD-MDR-CADUCADA'][6])->toBe(MedicationDeliveryReportBuilder::EXPIRED_LABEL)
-        ->and($data->totals[6])->toBe('1 entregada')
-        ->and($data->totals[7])->toBe('Promedio 5 h 20 min')
+        ->and($rows['ORD-MDR-PENDIENTE'][6])->toBe('No cubierto')
+        ->and($rows['ORD-MDR-PENDIENTE'][7])->toBe(MedicationDeliveryReportBuilder::PENDING_LABEL)
+        ->and($rows['ORD-MDR-PENDIENTE'][8])->toBe('Lleva 2 d')
+        ->and($rows['ORD-MDR-PENDIENTE'][9])->toBeNull()
+        ->and($rows['ORD-MDR-CADUCADA'][6])->toBe(MedicationDeliveryReportBuilder::COVERAGE_UNKNOWN)
+        ->and($rows['ORD-MDR-CADUCADA'][7])->toBe(MedicationDeliveryReportBuilder::EXPIRED_LABEL)
+        ->and($data->totals[7])->toBe('1 entregada')
+        ->and($data->totals[8])->toBe('Promedio 5 h 20 min')
         ->and(implode(' | ', $data->criteria))->toContain('Entregadas: 1 · Sin entregar: 1 · Caducadas: 1');
+
+    $numbers = fn (array $extra): array => collect(iterator_to_array(OperationReportBuilder::build(
+        OperationReportType::MedicationDeliveries,
+        OperationReportFilters::fromArray(['period' => OperationReportFilters::PERIOD_CUSTOM, 'from' => '2031-03-01', 'to' => '2031-03-10', ...$extra]),
+    )->rows, false))->pluck(1)->sort()->values()->all();
+
+    expect($numbers(['order_statuses' => ['FINALIZADO']]))->toBe(['ORD-MDR-ENTREGADA'])
+        ->and($numbers(['order_statuses' => ['CANCELADA']]))->toBe(['ORD-MDR-CANCELADA'])
+        ->and($numbers(['order_statuses' => ['EN GESTION', 'CADUCADA']]))->toBe(['ORD-MDR-CADUCADA', 'ORD-MDR-PENDIENTE'])
+        ->and($numbers(['coverages' => ['Cubierto']]))->toBe(['ORD-MDR-ENTREGADA'])
+        ->and($numbers(['coverages' => ['No cubierto']]))->toBe(['ORD-MDR-PENDIENTE'])
+        ->and($numbers(['coverages' => ['Cubierto', 'No cubierto']]))->toBe(['ORD-MDR-CADUCADA', 'ORD-MDR-ENTREGADA', 'ORD-MDR-PENDIENTE'])
+        ->and($numbers(['order_statuses' => ['FINALIZADO'], 'coverages' => ['No cubierto']]))->toBe([]);
 });
