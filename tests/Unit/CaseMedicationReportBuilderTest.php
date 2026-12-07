@@ -179,7 +179,15 @@ it('lista cubiertos y no cubiertos con costos y sin indicaciones', function (): 
         ->and($uncoveredRow[13])->toBe('No cubierto')
         ->and($uncoveredRow[16])->toBe(15.0)
         ->and($uncoveredRow[17])->toBe(18.0)
-        ->and($uncoveredRow[19])->toBe(15.0);
+        ->and($uncoveredRow[18])->toStartWith('OS-CMR-')
+        ->and($uncoveredRow[19])->toMatch('/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/')
+        ->and($uncoveredRow[20])->toBe(15.0);
+
+    $coveredRow = collect($rows)->first(fn (array $row): bool => $row[4] === 'CMR CUBIERTO 500MG');
+
+    expect($coveredRow[18])->toBeNull()
+        ->and($coveredRow[19])->toBeNull()
+        ->and($coveredRow[20])->toBeNull();
 
     $coveredOnly = CaseMedicationReportBuilder::build(
         OperationReportType::CaseMedications,

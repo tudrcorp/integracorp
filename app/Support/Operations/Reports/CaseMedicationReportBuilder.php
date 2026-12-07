@@ -30,7 +30,7 @@ final class CaseMedicationReportBuilder
      *
      * @var list<int>
      */
-    private const PDF_COLUMNS = [0, 1, 2, 3, 4, 8, 13, 15, 16, 19];
+    private const PDF_COLUMNS = [0, 1, 2, 3, 4, 8, 13, 15, 16, 18, 19, 20];
 
     private const CHUNK = 250;
 
@@ -156,6 +156,7 @@ final class CaseMedicationReportBuilder
             $summary['quote_cost_usd'],
             $summary['quote_sale_usd'],
             '',
+            '',
             $summary['order_cost_usd'],
         ];
 
@@ -181,11 +182,12 @@ final class CaseMedicationReportBuilder
                 'Costo cotización (US$)',
                 'Precio venta cotización (US$)',
                 'N.º orden de servicio',
+                'Emisión orden de servicio',
                 'Costo orden de servicio (US$)',
             ],
             rows: $rows,
             totals: $totals,
-            numericColumns: [8, 16, 17, 19],
+            numericColumns: [8, 16, 17, 20],
             criteria: [...self::criteria($filters), ...self::summaryLines($summary)],
             pdfColumns: self::PDF_COLUMNS,
             totalRows: $summary['count'],
@@ -304,6 +306,7 @@ final class CaseMedicationReportBuilder
                 $quote['cost'] ?? null,
                 $quote['sale'] ?? null,
                 $order['order_number'] ?? null,
+                $order['issued_at'] ?? null,
                 $order['amount'] ?? null,
             ];
         }
@@ -370,7 +373,7 @@ final class CaseMedicationReportBuilder
 
     /**
      * @param  list<int>  $medicationIds
-     * @return array<int, array{amount: float|null, order_number: string|null}>
+     * @return array<int, array{amount: float|null, order_number: string|null, issued_at: string|null}>
      */
     private static function orderCostMap(array $medicationIds): array
     {
@@ -380,7 +383,7 @@ final class CaseMedicationReportBuilder
 
         $items = OperationServiceOrderItem::query()
             ->whereIn('telemedicine_patient_medication_id', $medicationIds)
-            ->with('operationServiceOrder:id,order_number,total_amount_usd')
+            ->with('operationServiceOrder:id,order_number,total_amount_usd,created_at')
             ->orderByDesc('id')
             ->get(['id', 'telemedicine_patient_medication_id', 'amount', 'operation_service_order_id']);
 
@@ -398,6 +401,7 @@ final class CaseMedicationReportBuilder
             $map[$medicationId] = [
                 'amount' => $amount,
                 'order_number' => $item->operationServiceOrder?->order_number,
+                'issued_at' => $item->operationServiceOrder?->created_at?->timezone((string) config('app.timezone'))->format('d/m/Y H:i'),
             ];
         }
 

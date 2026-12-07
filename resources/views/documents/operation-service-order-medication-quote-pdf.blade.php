@@ -95,8 +95,20 @@
         </tbody>
     </table>
 
+    @php
+        $quoteUsd = (float) ($quoteMeta['total_amount_usd'] ?? 0);
+        $quoteRate = is_numeric($quoteMeta['bcv_rate'] ?? null) ? (float) $quoteMeta['bcv_rate'] : 0.0;
+        $quoteVes = is_numeric($quoteMeta['total_amount_ves'] ?? null) ? (float) $quoteMeta['total_amount_ves'] : 0.0;
+        if ($quoteVes <= 0 && $quoteRate > 0) {
+            $quoteVes = round($quoteUsd * $quoteRate, 2);
+        }
+    @endphp
     <div class="summary">
-        <div class="summary-row"><strong>Total USD:</strong> US$ {{ number_format((float) ($quoteMeta['total_amount_usd'] ?? 0), 2, ',', '.') }}</div>
+        <div class="summary-row"><strong>Total USD:</strong> US$ {{ number_format($quoteUsd, 2, ',', '.') }}</div>
+        @if($quoteRate > 0 && $quoteVes > 0)
+            <div class="summary-row"><strong>Tasa BCV del día de la cotización:</strong> Bs. {{ number_format($quoteRate, 4, ',', '.') }} por US$ 1</div>
+            <div class="summary-row"><strong>Total VES:</strong> Bs. {{ number_format($quoteVes, 2, ',', '.') }}</div>
+        @endif
     </div>
 
     @include('documents.partials.operations-seal')

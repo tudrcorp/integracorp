@@ -105,8 +105,20 @@
         </table>
     </div>
 
+    @php
+        $quoteUsd = (float) ($quoteData['price_usd'] ?? 0);
+        $quoteRate = is_numeric($quoteData['bcv_rate'] ?? null) ? (float) $quoteData['bcv_rate'] : 0.0;
+        $quoteVes = is_numeric($quoteData['price_ves'] ?? null) ? (float) $quoteData['price_ves'] : 0.0;
+        if ($quoteVes <= 0 && $quoteRate > 0) {
+            $quoteVes = round($quoteUsd * $quoteRate, 2);
+        }
+    @endphp
     <div class="summary">
-        <div><strong>Precio cotizado (USD):</strong> US$ {{ number_format((float) ($quoteData['price_usd'] ?? 0), 2, ',', '.') }}</div>
+        <div><strong>Precio cotizado (USD):</strong> US$ {{ number_format($quoteUsd, 2, ',', '.') }}</div>
+        @if($quoteRate > 0 && $quoteVes > 0)
+            <div><strong>Tasa BCV del día de la cotización:</strong> Bs. {{ number_format($quoteRate, 4, ',', '.') }} por US$ 1</div>
+            <div><strong>Precio cotizado (VES):</strong> Bs. {{ number_format($quoteVes, 2, ',', '.') }}</div>
+        @endif
     </div>
 
     @include('documents.partials.operations-seal')
