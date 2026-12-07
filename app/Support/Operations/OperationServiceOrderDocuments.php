@@ -17,6 +17,8 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\HtmlString;
@@ -231,7 +233,7 @@ final class OperationServiceOrderDocuments
         try {
             return DB::transaction(function () use ($order, $documents): array {
                 $locked = self::lock($order);
-                $locked->update(['uploaded_documents' => self::merge($locked, $documents)]);
+                $locked->update(['uploaded_documents' => self::merge($locked, $documents, Auth::user())]);
 
                 return [
                     'order' => $locked->fresh() ?? $locked,
@@ -279,7 +281,7 @@ final class OperationServiceOrderDocuments
                     );
                 }
 
-                $mergedDocuments = self::merge($locked, $documents);
+                $mergedDocuments = self::merge($locked, $documents, $user);
                 self::assertMedicationDeliveryReceipt($locked, $mergedDocuments);
 
                 $previousStatus = (string) $locked->status;
@@ -408,14 +410,67 @@ final class OperationServiceOrderDocuments
     }
 
     /**
+     * Agrega los documentos nuevos a los de la orden, marcando quién los cargó.
+     *
      * @param  list<array<string, mixed>>  $documents
      * @return list<array<string, mixed>>
      */
-    private static function merge(OperationServiceOrder $order, array $documents): array
+    private static function merge(OperationServiceOrder $order, array $documents, ?Authenticatable $user = null): array
     {
         $existing = is_array($order->uploaded_documents) ? $order->uploaded_documents : [];
+        $userName = filled($user?->name ?? null) ? mb_substr((string) $user->name, 0, 255) : null;
+
+        $documents = array_map(static fn (array $document): array => [
+            ...$document,
+            'uploaded_by_id' => $document['uploaded_by_id'] ?? $user?->getAuthIdentifier(),
+            'uploaded_by_name' => $document['uploaded_by_name'] ?? $userName,
+        ], $documents);
 
         return array_values(array_merge($existing, $documents));
+    }
+
+    /**
+     * Último comprobante de entrega de medicamentos de la orden: cuándo y quién lo cargó.
+     * `uploaded_by` es null en los documentos cargados antes de que se guardara ese dato.
+     *
+     * @param  mixed  $documents  `uploaded_documents` de la orden
+     * @return array{uploaded_at: string|null, uploaded_by: string|null}|null
+     */
+    public static function latestMedicationDeliveryReceipt(mixed $documents): ?array
+    {
+        if (! is_array($documents)) {
+            return null;
+        }
+
+        $latest = null;
+
+        foreach ($documents as $document) {
+            if (! is_array($document)) {
+                continue;
+            }
+
+            $types = array_map(
+                static fn (mixed $type): string => mb_strtoupper(trim((string) $type)),
+                (array) ($document['document_types'] ?? []),
+            );
+
+            if (! in_array(self::MEDICATION_DELIVERY_RECEIPT, $types, true)) {
+                continue;
+            }
+
+            $uploadedAt = is_string($document['uploaded_at'] ?? null) && $document['uploaded_at'] !== '' ? $document['uploaded_at'] : null;
+
+            if ($latest !== null && $uploadedAt !== null && $latest['uploaded_at'] !== null && strcmp($uploadedAt, $latest['uploaded_at']) < 0) {
+                continue;
+            }
+
+            $latest = [
+                'uploaded_at' => $uploadedAt,
+                'uploaded_by' => filled($document['uploaded_by_name'] ?? null) ? (string) $document['uploaded_by_name'] : null,
+            ];
+        }
+
+        return $latest;
     }
 
     /**
