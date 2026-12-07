@@ -6,8 +6,9 @@ namespace App\Support\Farmadoc;
 
 /**
  * Sucursales de Farmadoc que la clave de IntegraCorp puede ver (las marca el administrador de Farmadoc
- * en la clave del API). Cada una dice si se puede consultar su inventario (Inventario TDG) y si se le
- * puede hacer un Pedido de Medicamentos. Todo lo que llega pasa por {@see normalize()}.
+ * en la clave del API). Cada una dice si se puede consultar su inventario (Inventario TDG), si se le
+ * puede hacer un Pedido de Medicamentos y si puede ser origen o destino de un traslado entre sucursales.
+ * Todo lo que llega pasa por {@see normalize()}.
  */
 final class FarmadocVisibleBranches
 {
@@ -17,10 +18,13 @@ final class FarmadocVisibleBranches
 
     public const PURPOSE_ORDERS = 'orders';
 
+    /** Origen o destino de un traslado entre sucursales TDG. */
+    public const PURPOSE_TRANSFERS = 'transfers';
+
     private const MAX_BRANCHES = 200;
 
     /**
-     * @return array{origin_name: string|null, branches: list<array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool}>}
+     * @return array{origin_name: string|null, branches: list<array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool, transfers: bool}>}
      *
      * @throws FarmadocException
      */
@@ -52,6 +56,7 @@ final class FarmadocVisibleBranches
                 'state' => self::text($raw['state'] ?? null, 100),
                 'inventory' => ($raw['inventory'] ?? false) === true,
                 'orders' => ($raw['orders'] ?? false) === true,
+                'transfers' => ($raw['transfers'] ?? false) === true,
             ];
         }
 
@@ -65,18 +70,22 @@ final class FarmadocVisibleBranches
      * Sucursales para un uso (inventario o pedidos).
      *
      * @param  list<array<string, mixed>>  $branches
-     * @return list<array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool}>
+     * @return list<array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool, transfers: bool}>
      */
     public static function for(array $branches, string $purpose): array
     {
-        $key = $purpose === self::PURPOSE_ORDERS ? 'orders' : 'inventory';
+        $key = match ($purpose) {
+            self::PURPOSE_ORDERS => 'orders',
+            self::PURPOSE_TRANSFERS => 'transfers',
+            default => 'inventory',
+        };
 
         return array_values(array_filter($branches, fn (array $branch): bool => ($branch[$key] ?? false) === true));
     }
 
     /**
      * @param  list<array<string, mixed>>  $branches
-     * @return array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool}|null
+     * @return array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool, transfers: bool}|null
      */
     public static function find(array $branches, mixed $id, string $purpose): ?array
     {

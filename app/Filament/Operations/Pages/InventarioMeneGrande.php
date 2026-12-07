@@ -6,16 +6,28 @@ namespace App\Filament\Operations\Pages;
 
 use App\Filament\Concerns\AuthorizesDepartmentNavigation;
 use App\Filament\Concerns\SelectsFarmadocBranch;
+use App\Filament\Operations\Resources\FarmadocBranchTransfers\FarmadocBranchTransferResource;
 use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
+use App\Models\FarmadocBranchTransfer;
+use App\Models\User;
+use App\Services\Farmadoc\FarmadocBranchTransfersClient;
 use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
+use App\Support\Farmadoc\FarmadocBranchTransferProducts;
+use App\Support\Farmadoc\FarmadocBranchTransferSubmitter;
+use App\Support\Farmadoc\FarmadocException;
 use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
 use App\Support\Farmadoc\FarmadocVisibleBranches;
 use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Icons\Heroicon;
@@ -40,6 +52,9 @@ use UnitEnum;
  * en solo lectura: existencias y precio de venta que se cobra. Los datos vienen del API de Farmadoc ({@see FarmadocMeneGrandeInventoryClient});
  * acceso con el permiso de menú `inventario-mene-grande` de Operaciones. Los costos se muestran (y se
  * pueden ordenar) solo con el permiso aparte `ver-costos-mene-grande`.
+ *
+ * «Trasladar» (permiso de menú `traslados-inventario-tdg`) solicita a Farmadoc mover productos de la
+ * sucursal que se está viendo a otra sucursal TDG; Farmadoc lo aprueba ({@see FarmadocBranchTransferSubmitter}).
  */
 class InventarioMeneGrande extends Page implements HasTable
 {
@@ -71,6 +86,9 @@ class InventarioMeneGrande extends Page implements HasTable
 
     /** Se evalúa una vez por petición: lo consultan varias columnas y la paginación. */
     private ?bool $canSeeCosts = null;
+
+    /** @var array<int, array<string, mixed>>|null productos con disponible en la sucursal actual (por petición) */
+    private ?array $transferableRows = null;
 
     public function mount(): void
     {
@@ -320,6 +338,7 @@ class InventarioMeneGrande extends Page implements HasTable
     protected function getHeaderActions(): array
     {
         return [
+            $this->transferAction(),
             Action::make('newOrder')
                 ->label('Nuevo pedido')
                 ->icon(Heroicon::OutlinedShoppingCart)
@@ -334,6 +353,12 @@ class InventarioMeneGrande extends Page implements HasTable
                 ->color('gray')
                 ->visible(fn (): bool => FarmadocTransferOrderResource::canAccess())
                 ->url(fn (): string => FarmadocTransferOrderResource::getUrl()),
+            Action::make('transfers')
+                ->label('Traslados')
+                ->icon(Heroicon::OutlinedTruck)
+                ->color('gray')
+                ->visible(fn (): bool => FarmadocBranchTransferResource::canAccess())
+                ->url(fn (): string => FarmadocBranchTransferResource::getUrl()),
             Action::make('refreshInventory')
                 ->label('Actualizar')
                 ->icon(Heroicon::OutlinedArrowPath)
@@ -343,6 +368,215 @@ class InventarioMeneGrande extends Page implements HasTable
                     $this->refreshInventory();
                 }),
         ];
+    }
+
+    /**
+     * Solicitar a Farmadoc un traslado desde la sucursal que se está viendo hacia otra sucursal TDG.
+     */
+    private function transferAction(): Action
+    {
+        return Action::make('transferStock')
+            ->label('Trasladar')
+            ->icon(Heroicon::OutlinedTruck)
+            ->color('primary')
+            ->visible(fn (): bool => FarmadocBranchTransferResource::canAccess())
+            ->disabled(fn (): bool => $this->transferProblem() !== null)
+            ->tooltip(fn (): ?string => $this->transferProblem())
+            ->modalHeading(fn (): string => 'Trasladar desde '.($this->currentBranch()['name'] ?? 'esta sucursal'))
+            ->modalDescription('Elija el destino y los productos. Solo puede trasladar hasta lo disponible. Farmadoc debe aprobarlo: el inventario se mueve cuando el gerente o administrador lo completa allá.')
+            ->modalIcon(Heroicon::OutlinedTruck)
+            ->modalWidth('3xl')
+            ->modalSubmitActionLabel('Solicitar traslado')
+            ->schema([
+                Select::make('destination')
+                    ->label('Sucursal destino')
+                    ->options(fn (): array => $this->transferDestinationOptions())
+                    ->native(false)
+                    ->required()
+                    ->helperText('Solo sucursales TDG habilitadas por Farmadoc para traslados.'),
+                Repeater::make('lines')
+                    ->label('Productos')
+                    ->schema([
+                        Select::make('product_id')
+                            ->label('Producto')
+                            ->searchable()
+                            ->getSearchResultsUsing(fn (string $search): array => FarmadocBranchTransferProducts::search($this->snapshot()['rows'], $search))
+                            ->getOptionLabelUsing(fn (mixed $value): ?string => ($row = $this->transferableRow($value)) !== null ? FarmadocBranchTransferProducts::label($row) : null)
+                            ->options(fn (): array => FarmadocBranchTransferProducts::search($this->snapshot()['rows'], ''))
+                            ->live()
+                            ->distinct()
+                            ->disableOptionsWhenSelectedInSiblingRepeaterItems()
+                            ->required()
+                            ->columnSpan(['default' => 1, 'md' => 3]),
+                        TextInput::make('quantity')
+                            ->label('Cantidad')
+                            ->integer()
+                            ->minValue(1)
+                            ->maxValue(fn (Get $get): int => FarmadocBranchTransferProducts::maxQuantity($this->transferableRow($get('product_id'))) ?? FarmadocBranchTransferSubmitter::MAX_QUANTITY)
+                            ->helperText(fn (Get $get): ?string => ($row = $this->transferableRow($get('product_id'))) !== null
+                                ? 'Disponible: '.FarmadocMeneGrandeInventory::quantity((float) ($row['available_quantity'] ?? 0))
+                                : null)
+                            ->required()
+                            ->columnSpan(1),
+                    ])
+                    ->columns(['default' => 1, 'md' => 4])
+                    ->defaultItems(1)
+                    ->minItems(1)
+                    ->maxItems(FarmadocBranchTransferSubmitter::MAX_LINES)
+                    ->addActionLabel('Agregar producto')
+                    ->reorderable(false),
+                Textarea::make('notes')
+                    ->label('Motivo del traslado')
+                    ->placeholder('Ej.: reposición de MENE GRANDE por alta demanda de la semana.')
+                    ->required()
+                    ->minLength(5)
+                    ->maxLength(1000)
+                    ->rows(2),
+            ])
+            ->action(function (array $data, Action $action): void {
+                $this->submitTransfer($data, $action);
+            });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function submitTransfer(array $data, Action $action): void
+    {
+        abort_unless(static::canAccess() && FarmadocBranchTransferResource::canAccess(), 403);
+
+        $user = Auth::user();
+        $problem = $this->transferProblem();
+
+        if (! $user instanceof User || $problem !== null) {
+            Notification::make()->title('No se puede trasladar')->body($problem ?? 'Vuelva a iniciar sesión.')->warning()->send();
+            $action->halt();
+
+            return;
+        }
+
+        $destination = FarmadocVisibleBranches::find($this->farmadocBranchList()['branches'], $data['destination'] ?? null, FarmadocVisibleBranches::PURPOSE_TRANSFERS);
+        $origin = $this->currentBranch();
+
+        if ($destination === null || $origin === null || $destination['id'] === $origin['id']) {
+            Notification::make()->title('Elija otra sucursal destino')->body('Debe ser una sucursal TDG habilitada para traslados y distinta a la de origen.')->warning()->send();
+            $action->halt();
+
+            return;
+        }
+
+        $limiterKey = 'farmadoc-branch-transfer-create:'.$user->getKey();
+
+        if (RateLimiter::tooManyAttempts($limiterKey, 5)) {
+            Notification::make()->title('Espere un momento')->body('Solicitó varios traslados seguidos. Intente de nuevo en '.RateLimiter::availableIn($limiterKey).' s.')->warning()->send();
+            $action->halt();
+
+            return;
+        }
+
+        try {
+            $transfer = FarmadocBranchTransferSubmitter::create(
+                array_values(is_array($data['lines'] ?? null) ? $data['lines'] : []),
+                $this->snapshot()['rows'],
+                $origin,
+                $destination,
+                is_string($data['notes'] ?? null) ? $data['notes'] : null,
+                $user,
+            );
+        } catch (FarmadocException $exception) {
+            Notification::make()->title('Revise el traslado')->body($exception->getMessage())->danger()->send();
+            $action->halt();
+
+            return;
+        }
+
+        RateLimiter::hit($limiterKey, 60);
+
+        $error = FarmadocBranchTransferSubmitter::send($transfer, app(FarmadocBranchTransfersClient::class));
+        $transfer->refresh();
+
+        match (true) {
+            $error === null => Notification::make()
+                ->title('Traslado '.$transfer->transfer_number.' solicitado')
+                ->body('Farmadoc lo recibió ('.$transfer->transfer_code.'). Queda por aprobar por un gerente o administrador.')
+                ->success()
+                ->send(),
+            $transfer->status === FarmadocBranchTransfer::STATUS_REJECTED => Notification::make()
+                ->title('Farmadoc no aceptó el traslado')
+                ->body($error)
+                ->danger()
+                ->persistent()
+                ->send(),
+            default => Notification::make()
+                ->title('Traslado guardado, falta confirmar en Farmadoc')
+                ->body($error.' Ábralo y pulse «Reintentar envío»: no se duplica.')
+                ->warning()
+                ->persistent()
+                ->send(),
+        };
+
+        $this->redirect(FarmadocBranchTransferResource::getUrl('view', ['record' => $transfer]), navigate: true);
+    }
+
+    /**
+     * Por qué no se puede trasladar desde la sucursal actual (o null si se puede).
+     */
+    public function transferProblem(): ?string
+    {
+        $branch = $this->currentBranch();
+
+        if ($branch === null) {
+            return 'Elija primero la sucursal de origen.';
+        }
+
+        if (($branch['transfers'] ?? false) !== true) {
+            return 'Farmadoc no habilitó '.$branch['name'].' para traslados.';
+        }
+
+        if ($this->transferDestinationOptions() === []) {
+            return 'No hay otra sucursal TDG habilitada para recibir traslados.';
+        }
+
+        $snapshot = $this->snapshot();
+
+        if ($snapshot['error'] !== null && ! $snapshot['stale']) {
+            return 'No se pudo cargar el inventario de origen. Pulse «Actualizar».';
+        }
+
+        if ($this->transferableRows() === []) {
+            return 'Esta sucursal no tiene productos con disponible para trasladar.';
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function transferDestinationOptions(): array
+    {
+        $options = FarmadocVisibleBranches::options($this->farmadocBranchList()['branches'], FarmadocVisibleBranches::PURPOSE_TRANSFERS);
+        unset($options[$this->currentBranchId() ?? 0]);
+
+        return $options;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function transferableRow(mixed $productId): ?array
+    {
+        $productId = FarmadocVisibleBranches::positiveInt(is_int($productId) || is_string($productId) ? $productId : null);
+
+        return $productId !== null ? ($this->transferableRows()[$productId] ?? null) : null;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function transferableRows(): array
+    {
+        return $this->transferableRows ??= FarmadocBranchTransferProducts::transferable($this->snapshot()['rows']);
     }
 
     public function refreshInventory(): void
@@ -372,6 +606,7 @@ class InventarioMeneGrande extends Page implements HasTable
         RateLimiter::hit($limiterKey, self::REFRESH_COOLDOWN_SECONDS);
 
         $this->snapshot = app(FarmadocMeneGrandeInventoryClient::class)->snapshot($branchId, refresh: true);
+        $this->transferableRows = null;
         $this->flushCachedTableRecords();
 
         if ($this->snapshot['error'] !== null) {
@@ -415,6 +650,7 @@ class InventarioMeneGrande extends Page implements HasTable
     protected function farmadocBranchChanged(): void
     {
         $this->snapshot = null;
+        $this->transferableRows = null;
         $this->resetPage();
         $this->flushCachedTableRecords();
     }
