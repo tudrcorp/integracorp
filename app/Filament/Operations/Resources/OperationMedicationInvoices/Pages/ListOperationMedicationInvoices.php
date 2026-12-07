@@ -64,7 +64,7 @@ class ListOperationMedicationInvoices extends ListRecords
 
     public function getDefaultActiveTab(): string|int|null
     {
-        return 'all';
+        return 'pending';
     }
 
     /**
