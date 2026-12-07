@@ -6,13 +6,13 @@ use App\Support\Operations\ListedPatientInvoiceBatch;
 use App\Support\Operations\QuoteLinePricing;
 use App\Support\Operations\TelemedicineCaseClaimNumber;
 
-it('el lote trae las 16 órdenes del listado, cada una con un siniestro válido', function (): void {
+it('el lote trae las 54 órdenes del listado, cada una con un siniestro válido', function (): void {
     $rows = ListedPatientInvoiceBatch::rows();
     $orders = array_column($rows, 'order');
 
-    expect($rows)->toHaveCount(16)
+    expect($rows)->toHaveCount(54)
         ->and($orders)->toHaveCount(count(array_unique($orders)))
-        ->and($orders)->toContain('ORD-0642', 'ORD-0686', 'ORD-0724');
+        ->and($orders)->toContain('ORD-0969', 'ORD-0726', 'ORD-0996');
 
     foreach ($rows as $row) {
         expect(TelemedicineCaseClaimNumber::problem(TelemedicineCaseClaimNumber::normalize($row['claim'])))->toBeNull();
