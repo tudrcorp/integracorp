@@ -38,6 +38,7 @@ enum OperationReportType: string
     case InventoryReconciliation = 'inventory_reconciliation';
     case MedicationInvoices = 'medication_invoices';
     case CaseMedications = 'case_medications';
+    case MedicationDeliveries = 'medication_deliveries';
     case ServiceOrdersByStatus = 'service_orders_by_status';
     case AccountsPayableByStatus = 'accounts_payable_by_status';
     case CashPayments = 'cash_payments';
@@ -75,6 +76,7 @@ enum OperationReportType: string
             self::InventoryReconciliation => 'Conciliación de existencias',
             self::MedicationInvoices => 'Facturas a pacientes',
             self::CaseMedications => 'Medicamentos por caso (cubiertos y no cubiertos)',
+            self::MedicationDeliveries => 'Reporte de entrega de medicamentos',
             self::ServiceOrdersByStatus => 'Órdenes de servicio por estatus',
             self::AccountsPayableByStatus => 'Cuentas por pagar por estatus',
             self::CashPayments => 'Pagos de contado',
@@ -104,6 +106,7 @@ enum OperationReportType: string
             self::InventoryReconciliation => 'Diferencias entre almacén, ficha de inventario y movimientos registrados.',
             self::MedicationInvoices => 'Facturas al paciente por lo no cubierto (medicamentos, laboratorios, estudios, especialistas), con totales por cobrar y cobrados.',
             self::CaseMedications => 'Medicamentos asignados por el médico a cada caso: detalle (sin indicaciones), cobertura, costos de cotización y de orden de servicio, más conciliación por caso y paciente.',
+            self::MedicationDeliveries => 'Una orden de medicamentos por fila: emisión, entrega y cuánto se tardó, con las pendientes y el promedio de entrega.',
             self::ServiceOrdersByStatus => 'Resumen por estatus y documento del aliado, con costo y precio de venta, más el detalle de cada orden.',
             self::AccountsPayableByStatus => 'Resumen por estatus y moneda, con facturado y pagado, más el detalle de cada cuenta por pagar.',
             self::CashPayments => 'Facturas de proveedor pagadas de contado al cargarlas: resumen por estatus y moneda, individuales y masivos, más el detalle de cada pago.',
@@ -133,6 +136,7 @@ enum OperationReportType: string
             self::InventoryReconciliation => 'heroicon-o-clipboard-document-check',
             self::MedicationInvoices => 'heroicon-o-receipt-percent',
             self::CaseMedications => 'heroicon-o-beaker',
+            self::MedicationDeliveries => 'heroicon-o-truck',
             self::ServiceOrdersByStatus => 'heroicon-o-clipboard-document-list',
             self::AccountsPayableByStatus => 'heroicon-o-credit-card',
             self::CashPayments => 'heroicon-o-currency-dollar',
@@ -147,7 +151,7 @@ enum OperationReportType: string
         return match (true) {
             str_starts_with($this->value, 'inventory_') => self::GROUP_INVENTORY,
             $this === self::MedicationInvoices => self::GROUP_BILLING,
-            $this === self::CaseMedications => self::GROUP_MEDICATIONS,
+            $this === self::CaseMedications, $this === self::MedicationDeliveries => self::GROUP_MEDICATIONS,
             $this === self::ServiceOrdersByStatus, $this === self::AccountsPayableByStatus, $this === self::CashPayments => self::GROUP_ORDERS_PAYABLES,
             default => self::GROUP_SERVICES,
         };
@@ -161,6 +165,11 @@ enum OperationReportType: string
     public function isCaseMedications(): bool
     {
         return $this === self::CaseMedications;
+    }
+
+    public function isMedicationDeliveries(): bool
+    {
+        return $this === self::MedicationDeliveries;
     }
 
     public function isServiceOrdersByStatus(): bool
@@ -218,7 +227,7 @@ enum OperationReportType: string
             self::InventoryGeneral, self::InventoryLowStock, self::InventoryConsumption, self::InventoryIdle => ['producto', 'productos'],
             self::MedicationInvoices => ['factura', 'facturas'],
             self::CaseMedications => ['medicamento', 'medicamentos'],
-            self::ServiceOrdersByStatus => ['orden de servicio', 'órdenes de servicio'],
+            self::ServiceOrdersByStatus, self::MedicationDeliveries => ['orden de servicio', 'órdenes de servicio'],
             self::AccountsPayableByStatus => ['cuenta por pagar', 'cuentas por pagar'],
             self::CashPayments => ['pago de contado', 'pagos de contado'],
             default => ['servicio', 'servicios'],
@@ -260,6 +269,7 @@ enum OperationReportType: string
             self::InventoryMovements,
             self::MedicationInvoices,
             self::CaseMedications,
+            self::MedicationDeliveries,
             self::ServiceOrdersByStatus,
             self::AccountsPayableByStatus,
             self::CashPayments,
@@ -272,7 +282,7 @@ enum OperationReportType: string
      */
     public function hasManyRows(): bool
     {
-        if ($this === self::MedicationInvoices || $this === self::CaseMedications || $this->isOrdersOrPayables()) {
+        if ($this === self::MedicationInvoices || $this === self::CaseMedications || $this === self::MedicationDeliveries || $this->isOrdersOrPayables()) {
             // Se acota y va a cola solo si de verdad es grande (ver OperationReportGenerator::shouldQueue).
             return false;
         }
