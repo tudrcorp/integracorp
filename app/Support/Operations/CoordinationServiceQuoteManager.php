@@ -1582,14 +1582,7 @@ final class CoordinationServiceQuoteManager
         }
 
         try {
-            $subtotalUsd = (float) ($quote->subtotal ?? 0);
-            $bcvRate = $subtotalUsd > 0
-                ? ((float) ($quote->costo_bolivares ?? 0) / $subtotalUsd)
-                : (OperationCoordinationServicesTable::referenciaTasaBcvDesdeApi() ?? 1.0);
-
-            if ($bcvRate <= 0) {
-                $bcvRate = OperationCoordinationServicesTable::referenciaTasaBcvDesdeApi() ?? 1.0;
-            }
+            $bcvRate = self::resolveBcvRateFromQuote($quote) ?? 0.0;
 
             $path = OperationQuoteGeneratorPdfService::store($quote, $record, $bcvRate);
             $quote->quote_pdf_path = $path;

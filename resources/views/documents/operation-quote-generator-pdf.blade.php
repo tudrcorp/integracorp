@@ -15,6 +15,12 @@
         ? (float) ($quote->total ?? 0)
         : \App\Support\Operations\OperationQuoteGeneratorPublicAmounts::applyProfit($quote->subtotal, $profitPercentage);
     $publicTotalUsd = (float) ($quote->total ?? 0);
+    $bcvRateValue = isset($bcvRate) && is_numeric($bcvRate) ? (float) $bcvRate : 0.0;
+    $publicTotalVes = (float) ($quote->costo_bolivares ?? 0);
+    if ($publicTotalVes <= 0 && $bcvRateValue > 0) {
+        $publicTotalVes = round($publicTotalUsd * $bcvRateValue, 2);
+    }
+    $showsVes = $bcvRateValue > 0 && $publicTotalVes > 0;
     $patientName = \App\Support\Telemedicine\TelemedicinePatientDisplayName::forCoordination($coordination);
     $providerPhone = \App\Support\Operations\OperationServiceOrderProviderContacts::fromModels(
         null,
@@ -130,6 +136,10 @@
             font-size: 9.5pt;
             font-weight: bold;
             border-bottom: none;
+        }
+        .summary-total.summary-total--first .summary-label,
+        .summary-total.summary-total--first .summary-amount {
+            border-bottom: 1px solid #e5e7eb;
         }
         .footer {
             position: fixed;
@@ -256,10 +266,22 @@
             <td class="summary-label">Subtotal</td>
             <td class="summary-amount">US$ {{ number_format($publicSubtotalUsd, 2, ',', '.') }}</td>
         </tr>
-        <tr class="summary-total">
-            <td class="summary-label">Total</td>
+        @if($showsVes)
+            <tr>
+                <td class="summary-label">Tasa BCV del día de la cotización</td>
+                <td class="summary-amount">Bs. {{ number_format($bcvRateValue, 4, ',', '.') }} por US$ 1</td>
+            </tr>
+        @endif
+        <tr class="summary-total{{ $showsVes ? ' summary-total--first' : '' }}">
+            <td class="summary-label">Total en dólares (US$)</td>
             <td class="summary-amount">US$ {{ number_format($publicTotalUsd, 2, ',', '.') }}</td>
         </tr>
+        @if($showsVes)
+            <tr class="summary-total">
+                <td class="summary-label">Total en bolívares (VES)</td>
+                <td class="summary-amount">Bs. {{ number_format($publicTotalVes, 2, ',', '.') }}</td>
+            </tr>
+        @endif
     </table>
 
     @include('documents.partials.operations-seal')
