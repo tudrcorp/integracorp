@@ -12,6 +12,7 @@ use App\Models\OperationServiceOrderItem;
 use App\Models\TelemedicineCase;
 use App\Models\TelemedicinePatientMedications;
 use App\Models\User;
+use App\Support\Operations\OperationServiceOrderDocuments;
 use App\Support\Operations\Reports\CaseMedicationReportBuilder;
 use App\Support\Operations\Reports\OperationReportBuilder;
 use App\Support\Operations\Reports\OperationReportFilters;
@@ -136,6 +137,29 @@ function cmrScenario(): array
         'service_type' => 'MEDICAMENTOS',
         'total_amount_usd' => 15,
         'created_by' => 'CMR',
+        'uploaded_documents' => [
+            [
+                'document_name' => 'comprobante-viejo',
+                'file_path' => 'operation-service-orders/cmr/viejo.jpg',
+                'document_types' => [OperationServiceOrderDocuments::MEDICATION_DELIVERY_RECEIPT],
+                'uploaded_at' => '2026-11-20 09:00:00',
+                'uploaded_by_name' => 'ANALISTA VIEJO',
+            ],
+            [
+                'document_name' => 'comprobante',
+                'file_path' => 'operation-service-orders/cmr/comprobante.jpg',
+                'document_types' => [OperationServiceOrderDocuments::MEDICATION_DELIVERY_RECEIPT],
+                'uploaded_at' => '2026-11-21 14:35:00',
+                'uploaded_by_name' => 'ANALISTA CMR',
+            ],
+            [
+                'document_name' => 'otro-documento',
+                'file_path' => 'operation-service-orders/cmr/otro.pdf',
+                'document_types' => ['INFORME'],
+                'uploaded_at' => '2026-11-22 10:00:00',
+                'uploaded_by_name' => 'OTRA PERSONA',
+            ],
+        ],
     ]);
 
     OperationServiceOrderItem::query()->create([
@@ -181,13 +205,17 @@ it('lista cubiertos y no cubiertos con costos y sin indicaciones', function (): 
         ->and($uncoveredRow[17])->toBe(18.0)
         ->and($uncoveredRow[18])->toStartWith('OS-CMR-')
         ->and($uncoveredRow[19])->toMatch('/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/')
-        ->and($uncoveredRow[20])->toBe(15.0);
+        ->and($uncoveredRow[20])->toBe(15.0)
+        ->and($uncoveredRow[21])->toBe('21/11/2026 14:35')
+        ->and($uncoveredRow[22])->toBe('ANALISTA CMR');
 
     $coveredRow = collect($rows)->first(fn (array $row): bool => $row[4] === 'CMR CUBIERTO 500MG');
 
     expect($coveredRow[18])->toBeNull()
         ->and($coveredRow[19])->toBeNull()
-        ->and($coveredRow[20])->toBeNull();
+        ->and($coveredRow[20])->toBeNull()
+        ->and($coveredRow[21])->toBeNull()
+        ->and($coveredRow[22])->toBeNull();
 
     $coveredOnly = CaseMedicationReportBuilder::build(
         OperationReportType::CaseMedications,
@@ -274,4 +302,16 @@ it('el orquestador despacha el builder de medicamentos por caso', function (): v
         ->toBe(CaseMedicationReportBuilder::count($filters))
         ->and(OperationReportBuilder::build(OperationReportType::CaseMedications, $filters)->title)
         ->toBe(OperationReportType::CaseMedications->label());
+});
+
+it('toma el último comprobante de entrega y deja sin autor los que no lo guardaron', function (): void {
+    $receipt = OperationServiceOrderDocuments::MEDICATION_DELIVERY_RECEIPT;
+
+    expect(OperationServiceOrderDocuments::latestMedicationDeliveryReceipt(null))->toBeNull()
+        ->and(OperationServiceOrderDocuments::latestMedicationDeliveryReceipt([
+            ['document_types' => ['INFORME'], 'uploaded_at' => '2026-11-01 08:00:00'],
+        ]))->toBeNull()
+        ->and(OperationServiceOrderDocuments::latestMedicationDeliveryReceipt([
+            ['document_types' => [mb_strtolower($receipt)], 'uploaded_at' => '2026-11-02 08:00:00'],
+        ]))->toBe(['uploaded_at' => '2026-11-02 08:00:00', 'uploaded_by' => null]);
 });

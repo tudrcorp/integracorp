@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace App\Support\Operations\Reports;
 
 use App\Enums\OperationReportType;
+use App\Models\Log;
 use App\Models\OperationQuoteGenerator;
+use App\Models\OperationServiceOrder;
 use App\Models\OperationServiceOrderItem;
 use App\Models\TelemedicinePatientMedications;
 use App\Support\Operations\ClinicalServiceCatalog;
+use App\Support\Operations\OperationServiceOrderDocuments;
 use App\Support\Operations\QuoteLinePricing;
 use App\Support\Telemedicine\TelemedicineMedicationCoverage;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Throwable;
 
 /**
  * Medicamentos asignados por el médico a cada caso: detalle sin indicaciones,
@@ -30,9 +35,17 @@ final class CaseMedicationReportBuilder
      *
      * @var list<int>
      */
-    private const PDF_COLUMNS = [0, 1, 2, 3, 4, 8, 13, 15, 16, 18, 19, 20];
+    private const PDF_COLUMNS = [0, 1, 2, 3, 4, 8, 13, 15, 16, 18, 19, 20, 21, 22];
 
     private const CHUNK = 250;
+
+    /**
+     * Quién finalizó cada orden según la auditoría (respaldo para comprobantes cargados antes de
+     * que se guardara quién los subió). Se carga una sola vez por reporte.
+     *
+     * @var array<int, string>|null
+     */
+    private static ?array $finalizers = null;
 
     /** Tope de filas de la conciliación en PDF para no saturar DomPDF. */
     private const PDF_RECONCILIATION_LIMIT = 200;
@@ -81,6 +94,7 @@ final class CaseMedicationReportBuilder
 
     public static function build(OperationReportType $type, OperationReportFilters $filters, ?int $rowLimit = null): OperationReportData
     {
+        self::$finalizers = null;
         $summary = self::summary($filters);
         $reconciliation = self::reconciliationRows(
             $filters,
@@ -158,6 +172,8 @@ final class CaseMedicationReportBuilder
             '',
             '',
             $summary['order_cost_usd'],
+            '',
+            '',
         ];
 
         return new OperationReportData(
@@ -184,6 +200,8 @@ final class CaseMedicationReportBuilder
                 'N.º orden de servicio',
                 'Emisión orden de servicio',
                 'Costo orden de servicio (US$)',
+                'Comprobante cargado el',
+                'Comprobante cargado por',
             ],
             rows: $rows,
             totals: $totals,
@@ -278,6 +296,10 @@ final class CaseMedicationReportBuilder
 
         $quoteCosts = self::quoteCostMap($coordinationIds);
         $orderCosts = self::orderCostMap($ids);
+        $receipts = self::deliveryReceiptMap(array_values(array_unique(array_filter(array_map(
+            static fn (array $order): ?int => $order['order_id'],
+            $orderCosts,
+        )))));
         $rows = [];
 
         foreach ($medications as $medication) {
@@ -285,6 +307,7 @@ final class CaseMedicationReportBuilder
             $covered = TelemedicineMedicationCoverage::isCovered($medication);
             $quote = $quoteCosts[(int) $medication->id] ?? null;
             $order = $orderCosts[(int) $medication->id] ?? null;
+            $receipt = $order !== null && $order['order_id'] !== null ? ($receipts[$order['order_id']] ?? null) : null;
 
             $rows[] = [
                 $medication->telemedicineCase?->code,
@@ -308,6 +331,8 @@ final class CaseMedicationReportBuilder
                 $order['order_number'] ?? null,
                 $order['issued_at'] ?? null,
                 $order['amount'] ?? null,
+                $receipt['uploaded_at'] ?? null,
+                $receipt['uploaded_by'] ?? null,
             ];
         }
 
@@ -373,7 +398,7 @@ final class CaseMedicationReportBuilder
 
     /**
      * @param  list<int>  $medicationIds
-     * @return array<int, array{amount: float|null, order_number: string|null, issued_at: string|null}>
+     * @return array<int, array{amount: float|null, order_id: int|null, order_number: string|null, issued_at: string|null}>
      */
     private static function orderCostMap(array $medicationIds): array
     {
@@ -400,12 +425,89 @@ final class CaseMedicationReportBuilder
 
             $map[$medicationId] = [
                 'amount' => $amount,
+                'order_id' => $item->operation_service_order_id !== null ? (int) $item->operation_service_order_id : null,
                 'order_number' => $item->operationServiceOrder?->order_number,
                 'issued_at' => $item->operationServiceOrder?->created_at?->timezone((string) config('app.timezone'))->format('d/m/Y H:i'),
             ];
         }
 
         return $map;
+    }
+
+    /**
+     * Comprobante de entrega de cada orden: cuándo se cargó y quién. Si el documento no guardó
+     * quién lo subió (cargas anteriores), se usa quien finalizó la orden según la auditoría.
+     *
+     * @param  list<int>  $orderIds
+     * @return array<int, array{uploaded_at: string|null, uploaded_by: string|null}>
+     */
+    private static function deliveryReceiptMap(array $orderIds): array
+    {
+        if ($orderIds === []) {
+            return [];
+        }
+
+        $map = [];
+
+        foreach (OperationServiceOrder::query()->whereKey($orderIds)->get(['id', 'uploaded_documents']) as $order) {
+            $receipt = OperationServiceOrderDocuments::latestMedicationDeliveryReceipt($order->uploaded_documents);
+
+            if ($receipt === null) {
+                continue;
+            }
+
+            $uploadedAt = null;
+
+            if ($receipt['uploaded_at'] !== null) {
+                try {
+                    $uploadedAt = Carbon::parse($receipt['uploaded_at'])->format('d/m/Y H:i');
+                } catch (Throwable) {
+                    $uploadedAt = null;
+                }
+            }
+
+            $map[(int) $order->id] = [
+                'uploaded_at' => $uploadedAt,
+                'uploaded_by' => $receipt['uploaded_by'] ?? (self::finalizers()[(int) $order->id] ?? null),
+            ];
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array<int, string> id de la orden → quién la finalizó
+     */
+    private static function finalizers(): array
+    {
+        if (self::$finalizers !== null) {
+            return self::$finalizers;
+        }
+
+        $map = [];
+
+        Log::query()
+            ->where('action', OperationServiceOrderDocuments::AUDIT_FINALIZED)
+            ->select(['id', 'user_id', 'response'])
+            ->orderBy('id')
+            ->chunkById(500, function (Collection $logs) use (&$map): void {
+                foreach ($logs as $log) {
+                    $payload = json_decode((string) $log->response, true);
+                    $orderId = is_array($payload) ? (int) ($payload['details']['operation_service_order_id'] ?? 0) : 0;
+
+                    if ($orderId <= 0 && preg_match('/"operation_service_order_id":(\d+)/', (string) $log->response, $match) === 1) {
+                        $orderId = (int) $match[1];
+                    }
+
+                    $name = is_array($payload) ? trim((string) ($payload['user']['name'] ?? '')) : '';
+
+                    if ($orderId > 0 && $name !== '') {
+                        $map[$orderId] = $name;
+                    }
+                }
+            });
+
+        return self::$finalizers = $map;
     }
 
     /**
