@@ -61,6 +61,15 @@ final class MedicationInvoiceActions
         return BusinessFilamentActionAccess::userCan(BusinessFilamentActionPermissionRegistry::MARK_MEDICATION_INVOICE_INVOICED);
     }
 
+    /**
+     * Registrar el primer N.º de una factura pendiente por cobrar la deja FACTURADA, si quien lo
+     * registra también puede marcarla como facturada. Corregir un número no cambia el estado.
+     */
+    public static function numberMarksInvoiced(OperationMedicationInvoice $record): bool
+    {
+        return ! $record->hasManualNumber() && $record->isPendingPayment() && self::canMarkInvoiced();
+    }
+
     public const MAX_EMAILS = 5;
 
     public static function previewPdf(): Action
@@ -218,7 +227,10 @@ final class MedicationInvoiceActions
                 ? 'Corregir el número de la factura '.$record->displayNumber()
                 : 'Registrar el número de la factura')
             ->modalDescription(fn (OperationMedicationInvoice $record): string => 'Desde ahora será el número que se muestra en la factura, su PDF, los envíos, los reportes y la cuenta por cobrar. '
-                .'El número interno '.$record->invoice_number.' queda en la ficha y en la bitácora.')
+                .'El número interno '.$record->invoice_number.' queda en la ficha y en la bitácora.'
+                .(self::numberMarksInvoiced($record)
+                    ? ' Al registrar el número, la factura pasará a FACTURADA (la cuenta por cobrar sigue pendiente hasta registrar el pago).'
+                    : ''))
             ->modalIcon(Heroicon::OutlinedHashtag)
             ->modalWidth(Width::Large)
             ->modalSubmitActionLabel(fn (OperationMedicationInvoice $record): string => $record->hasManualNumber() ? 'Corregir' : 'Registrar')
@@ -254,9 +266,12 @@ final class MedicationInvoiceActions
                 }
 
                 $hadNumber = $record->hasManualNumber();
+                $marksInvoiced = self::numberMarksInvoiced($record);
 
                 try {
-                    $updated = MedicationInvoiceLifecycle::setManualNumber($record, $data['number'] ?? '', $data['reason'] ?? null);
+                    $updated = $marksInvoiced
+                        ? MedicationInvoiceLifecycle::markInvoiced($record, $data['number'] ?? '')
+                        : MedicationInvoiceLifecycle::setManualNumber($record, $data['number'] ?? '', $data['reason'] ?? null);
                 } catch (MedicationInvoiceException $exception) {
                     Notification::make()->title('No se guardó el número')->body($exception->getMessage())->danger()->send();
                     $action->halt();
@@ -266,9 +281,17 @@ final class MedicationInvoiceActions
 
                 $record->setRawAttributes($updated->getAttributes(), true);
 
+                $body = 'La factura ahora se identifica como '.$updated->displayNumber().'.';
+
+                if ($marksInvoiced) {
+                    $body .= ' Quedó FACTURADA; falta registrar el pago.';
+                } elseif (! $hadNumber && $updated->isPendingPayment()) {
+                    $body .= ' Sigue pendiente por cobrar: no tiene permiso para marcarla como facturada; pídaselo a quien lo tenga.';
+                }
+
                 Notification::make()
-                    ->title($hadNumber ? 'Número corregido' : 'Número registrado')
-                    ->body('La factura ahora se identifica como '.$updated->displayNumber().'.')
+                    ->title($marksInvoiced ? 'Número registrado y factura facturada' : ($hadNumber ? 'Número corregido' : 'Número registrado'))
+                    ->body($body)
                     ->success()
                     ->send();
             });
