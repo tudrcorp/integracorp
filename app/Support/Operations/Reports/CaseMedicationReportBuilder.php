@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Support\Operations\Reports;
 
 use App\Enums\OperationReportType;
-use App\Models\Log;
 use App\Models\OperationQuoteGenerator;
 use App\Models\OperationServiceOrder;
 use App\Models\OperationServiceOrderItem;
@@ -38,14 +37,6 @@ final class CaseMedicationReportBuilder
     private const PDF_COLUMNS = [0, 1, 2, 3, 4, 8, 13, 15, 16, 18, 19, 20, 21, 22];
 
     private const CHUNK = 250;
-
-    /**
-     * Quién finalizó cada orden según la auditoría (respaldo para comprobantes cargados antes de
-     * que se guardara quién los subió). Se carga una sola vez por reporte.
-     *
-     * @var array<int, string>|null
-     */
-    private static ?array $finalizers = null;
 
     /** Tope de filas de la conciliación en PDF para no saturar DomPDF. */
     private const PDF_RECONCILIATION_LIMIT = 200;
@@ -94,7 +85,7 @@ final class CaseMedicationReportBuilder
 
     public static function build(OperationReportType $type, OperationReportFilters $filters, ?int $rowLimit = null): OperationReportData
     {
-        self::$finalizers = null;
+        ServiceOrderFinalizationAudit::reset();
         $summary = self::summary($filters);
         $reconciliation = self::reconciliationRows(
             $filters,
@@ -468,46 +459,11 @@ final class CaseMedicationReportBuilder
 
             $map[(int) $order->id] = [
                 'uploaded_at' => $uploadedAt,
-                'uploaded_by' => $receipt['uploaded_by'] ?? (self::finalizers()[(int) $order->id] ?? null),
+                'uploaded_by' => $receipt['uploaded_by'] ?? ServiceOrderFinalizationAudit::for((int) $order->id)['by'] ?? null,
             ];
         }
 
         return $map;
-    }
-
-    /**
-     * @return array<int, string> id de la orden → quién la finalizó
-     */
-    private static function finalizers(): array
-    {
-        if (self::$finalizers !== null) {
-            return self::$finalizers;
-        }
-
-        $map = [];
-
-        Log::query()
-            ->where('action', OperationServiceOrderDocuments::AUDIT_FINALIZED)
-            ->select(['id', 'user_id', 'response'])
-            ->orderBy('id')
-            ->chunkById(500, function (Collection $logs) use (&$map): void {
-                foreach ($logs as $log) {
-                    $payload = json_decode((string) $log->response, true);
-                    $orderId = is_array($payload) ? (int) ($payload['details']['operation_service_order_id'] ?? 0) : 0;
-
-                    if ($orderId <= 0 && preg_match('/"operation_service_order_id":(\d+)/', (string) $log->response, $match) === 1) {
-                        $orderId = (int) $match[1];
-                    }
-
-                    $name = is_array($payload) ? trim((string) ($payload['user']['name'] ?? '')) : '';
-
-                    if ($orderId > 0 && $name !== '') {
-                        $map[$orderId] = $name;
-                    }
-                }
-            });
-
-        return self::$finalizers = $map;
     }
 
     /**

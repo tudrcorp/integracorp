@@ -182,6 +182,10 @@ final class OperationReportBuilder
             return CaseMedicationReportBuilder::count($filters);
         }
 
+        if ($type->isMedicationDeliveries()) {
+            return MedicationDeliveryReportBuilder::count($filters);
+        }
+
         if ($type->isServiceOrdersByStatus()) {
             return ServiceOrderStatusReportBuilder::count($filters);
         }
@@ -209,6 +213,10 @@ final class OperationReportBuilder
 
         if ($type->isCaseMedications()) {
             return CaseMedicationReportBuilder::build($type, $filters, $rowLimit);
+        }
+
+        if ($type->isMedicationDeliveries()) {
+            return MedicationDeliveryReportBuilder::build($type, $filters, $rowLimit);
         }
 
         if ($type->isServiceOrdersByStatus()) {

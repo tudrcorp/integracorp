@@ -150,6 +150,7 @@ class GeneradorDeReportes extends Page
                         self::selectedType($get)?->isInventory() ?? false => 'Por fecha del movimiento de inventario.',
                         self::selectedType($get)?->isMedicationInvoices() ?? false => 'Por fecha de emisión de la factura.',
                         self::selectedType($get)?->isCaseMedications() ?? false => 'Por fecha en que el médico asignó el medicamento al caso.',
+                        self::selectedType($get)?->isMedicationDeliveries() ?? false => 'Por fecha de emisión de la orden de servicio de medicamentos.',
                         self::selectedType($get)?->isServiceOrdersByStatus() ?? false => 'Por fecha de creación de la orden de servicio.',
                         self::selectedType($get)?->isAccountsPayableByStatus() ?? false => 'Por fecha de registro de la factura en cuentas por pagar.',
                         self::selectedType($get)?->isCashPayments() ?? false => 'Por fecha del pago de contado.',
@@ -311,6 +312,7 @@ class GeneradorDeReportes extends Page
                             ->visible(fn (Get $get): bool => ! (self::selectedType($get)?->isInventory() ?? false)
                                 && ! (self::selectedType($get)?->isMedicationInvoices() ?? false)
                                 && ! (self::selectedType($get)?->isCaseMedications() ?? false)
+                                && ! (self::selectedType($get)?->isMedicationDeliveries() ?? false)
                                 && ! (self::selectedType($get)?->isOrdersOrPayables() ?? false))
                             ->collapsible()
                             ->collapsed()
