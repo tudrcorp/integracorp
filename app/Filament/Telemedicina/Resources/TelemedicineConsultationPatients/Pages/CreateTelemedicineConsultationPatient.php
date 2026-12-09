@@ -65,6 +65,8 @@ use App\Support\Telemedicine\TelemedicineMedicalTeam;
 use App\Support\Telemedicine\TelemedicineMedicationCoverage;
 use App\Support\Telemedicine\TelemedicineMedicationInventoryOptions;
 use App\Support\Telemedicine\TelemedicineDirectMedicationDelivery;
+use App\Models\TelemedicineReceiptUploadLink;
+use App\Support\Telemedicine\TelemedicineReceiptUploadLinks;
 use App\Support\Telemedicine\TelemedicineFarmadocMedicationPicker;
 use App\Support\Telemedicine\TelemedicineInventoryShortageRecorder;
 use App\Support\Telemedicine\TelemedicineMedicationsPdfRows;
@@ -156,6 +158,13 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
      * @var array<int, array{document_file: string, document_type_ids: list<int>}>
      */
     protected array $directDeliveryByMedication = [];
+
+    /**
+     * Persona que cargará el comprobante desde el link (si algún medicamento se marcó «Enviar link»).
+     *
+     * @var array{name: string|null, phone: string|null, email: string|null}|null
+     */
+    protected ?array $receiptLinkRecipient = null;
 
     public function consultationFormContext(): ConsultationFormContext
     {
@@ -1040,10 +1049,15 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
                     TelemedicineDirectMedicationDelivery::rowKeys($this->data['medications'] ?? null),
                     TelemedicineDirectMedicationDelivery::corporatePayerAvailable($this->patient instanceof TelemedicinePatient ? (int) $this->patient->getKey() : null),
                 );
+
+                // «Enviar link»: hace falta a quién (WhatsApp o correo). Se valida antes de guardar nada.
+                $this->receiptLinkRecipient = TelemedicineDirectMedicationDelivery::planNeedsLink($this->directDeliveryPlan)
+                    ? TelemedicineReceiptUploadLinks::recipientFromFormData($this->data, Auth::user() instanceof User ? Auth::user() : null)
+                    : null;
             });
         }
 
-        unset($data[TelemedicineDirectMedicationDelivery::FORM_FIELD]);
+        unset($data[TelemedicineDirectMedicationDelivery::FORM_FIELD], $data[TelemedicineReceiptUploadLinks::FORM_FIELD]);
 
         // Recetas y órdenes viven en la petición (no en sesión global entre pestañas).
         $this->clinicalSelections = ConsultationClinicalSelections::fromFormData($data)
@@ -2194,6 +2208,7 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
             $this->farmadocBranch,
             $actor,
             (string) (TelemedicineDoctor::query()->whereKey($consultation->telemedicine_doctor_id)->value('full_name') ?: $actor->name ?: 'Médico'),
+            $this->receiptLinkRecipient,
         );
 
         if ($summary['error'] !== null) {
@@ -2217,6 +2232,10 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
             $lines[] = 'Cotización(es) '.implode(', ', $summary['quotes']).' aprobada(s) y orden(es) '.implode(', ', $summary['orders']).' finalizada(s).';
         }
 
+        if ($summary['awaiting'] !== []) {
+            $lines[] = 'Entregado, esperando la foto por link: '.implode(', ', $summary['awaiting']).' (orden '.implode(', ', $summary['awaiting_orders']).').';
+        }
+
         if ($summary['invoices'] !== []) {
             $lines[] = 'Factura de los no cubiertos: '.implode(', ', $summary['invoices']).'.';
         }
@@ -2236,6 +2255,10 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
             ->icon(Heroicon::OutlinedCheckBadge)
             ->persistent()
             ->send();
+
+        if ($summary['link_url'] !== null && $summary['link'] instanceof TelemedicineReceiptUploadLink) {
+            TelemedicineReceiptUploadLinks::linkNotification($summary['link_url'], $summary['link'])->send();
+        }
     }
 
     private function sendNotifications()

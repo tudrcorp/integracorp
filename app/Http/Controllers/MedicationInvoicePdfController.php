@@ -47,6 +47,21 @@ class MedicationInvoicePdfController extends Controller
         ]);
     }
 
+    /**
+     * Para los botones de la tabla y de la ficha. Esas facturas ya vienen de la consulta del
+     * recurso, filtrada por el alcance del usuario (también al resolver una acción por su clave),
+     * así que basta el acceso a la pantalla, sin consultar la base por cada fila. Antes se usaba
+     * {@see userCanView()} y costaba ~27 consultas por fila en cada carga y en cada acción.
+     */
+    public static function userCanViewListed(): bool
+    {
+        return OperationMedicationInvoiceResource::canViewAny();
+    }
+
+    /**
+     * Para el enlace directo del PDF (la URL se puede pegar en cualquier lado): verifica que la
+     * factura esté dentro del alcance del usuario.
+     */
     public static function userCanView(OperationMedicationInvoice $invoice): bool
     {
         return OperationMedicationInvoiceResource::canViewAny()

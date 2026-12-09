@@ -5,12 +5,15 @@ namespace App\Filament\Operations\Resources\OperationServiceOrders\Pages;
 use App\Filament\Operations\Resources\OperationServiceOrders\OperationServiceOrderResource;
 use App\Mail\OperationServiceOrderPdfMail;
 use App\Models\OperationServiceOrder;
+use App\Models\TelemedicineReceiptUploadLink;
 use App\Models\User;
 use App\Support\Operations\OperationServiceOrderDocuments;
 use App\Support\Operations\OperationServiceOrderFinalizationException;
 use App\Support\Operations\OperationServiceOrderValidity;
 use App\Support\Operations\OperationServiceOrderViewActions;
 use App\Support\Operations\ServiceOrderExpirationExtension;
+use App\Support\Telemedicine\TelemedicineReceiptLinkActions;
+use App\Support\Telemedicine\TelemedicineReceiptUploadLinks;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
@@ -76,6 +79,13 @@ class ViewOperationServiceOrder extends ViewRecord
                 ->url(OperationServiceOrderResource::getUrl()),
 
             ServiceOrderExpirationExtension::makeAction(),
+
+            TelemedicineReceiptLinkActions::resend(
+                'resendReceiptLink',
+                fn (mixed $record): ?TelemedicineReceiptUploadLink => $record instanceof OperationServiceOrder
+                    ? TelemedicineReceiptUploadLinks::openLinkForOrder($record)
+                    : null,
+            ),
 
             // $this->configureOrderDocumentsModalAction(
             //     Action::make('finalize_service_order')

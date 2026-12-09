@@ -139,6 +139,12 @@ Route::get('/plk/c/{id}', function ($id) {
 Route::get('/nb/{token}', App\Livewire\CompanyAssociateRegistration::class)
     ->name('company-associates.register');
 
+// Link público para que un tercero cargue la foto del comprobante de entrega (gestión directa).
+Route::get('/comprobante-entrega/{token}', App\Livewire\TelemedicineReceiptUpload::class)
+    ->where('token', '[A-Za-z0-9]{1,100}')
+    ->middleware('throttle:60,1')
+    ->name('telemedicine-receipt-upload.show');
+
 Route::get('/tdev/web/{token}', App\Livewire\TdevAgencyLanding::class)
     ->name('tdev-agencies.landing');
 

@@ -15,6 +15,7 @@ use App\Models\TelemedicineListStudy;
 use App\Models\TelemedicinePatient;
 use App\Models\TelemedicinePriority;
 use App\Models\TelemedicineServiceList;
+use App\Models\User;
 use App\Support\ClinicalEntitlements\ClinicalQuotaFormGuard;
 use App\Support\ClinicalEntitlements\TelemedicineConsultationClinicalUi;
 use App\Support\Filament\FilamentIosButton;
@@ -29,11 +30,12 @@ use App\Support\Telemedicine\TelemedicineConsultationReference;
 use App\Support\Telemedicine\TelemedicineConsultationSigningDoctor;
 use App\Support\Telemedicine\TelemedicineConsultationWizardSteps;
 use App\Support\Telemedicine\TelemedicineDirectMedicationDelivery;
+use App\Support\Telemedicine\TelemedicineFarmadocMedicationPicker;
 use App\Support\Telemedicine\TelemedicineInitialDiagnosisUpdater;
 use App\Support\Telemedicine\TelemedicineMedicationCoverage;
-use App\Support\Telemedicine\TelemedicineFarmadocMedicationPicker;
 use App\Support\Telemedicine\TelemedicineMedicationInventoryOptions;
 use App\Support\Telemedicine\TelemedicineMedicationPicker;
+use App\Support\Telemedicine\TelemedicineReceiptUploadLinks;
 use App\Support\Telemedicine\TelemedicineSupplyInventoryOptions;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Checkbox;
@@ -1391,7 +1393,7 @@ class TelemedicineConsultationPatientForm
                                     ->columnSpanFull(),
                                 Repeater::make(TelemedicineDirectMedicationDelivery::FORM_FIELD)
                                     ->label('Comprobante de gestión directa')
-                                    ->helperText('Cargue la imagen o el documento de la entrega de cada medicamento marcado en «Gestión directa». Al registrar la consulta se generan la cotización y la orden de servicio con TU DOCTOR EN CASA, C.A. (los no cubiertos, con su factura al grupo corporativo del paciente); lo entregado queda finalizado y se descuenta de la sucursal.')
+                                    ->helperText('Por cada medicamento marcado en «Gestión directa»: cargue ahora la foto del comprobante o elija «Enviar link» para que la cargue otra persona (enfermera, secretaria) desde su teléfono. Al registrar se generan la cotización y la orden con TU DOCTOR EN CASA, C.A. (los no cubiertos, con factura al grupo corporativo) y se descuenta de la sucursal; la orden se finaliza en cuanto llega el comprobante.')
                                     ->addable(false)
                                     ->deletable(false)
                                     ->reorderable(false)
@@ -1423,6 +1425,27 @@ class TelemedicineConsultationPatientForm
                                                 return new HtmlString('<span class="text-sm text-gray-600 dark:text-gray-300">'.$text.'</span>');
                                             })
                                             ->columnSpanFull(),
+                                        ToggleButtons::make('receipt_mode')
+                                            ->label('Comprobante')
+                                            ->options([
+                                                TelemedicineDirectMedicationDelivery::MODE_NOW => 'Cargar ahora',
+                                                TelemedicineDirectMedicationDelivery::MODE_LINK => 'Enviar link',
+                                            ])
+                                            ->icons([
+                                                TelemedicineDirectMedicationDelivery::MODE_NOW => Heroicon::OutlinedCamera,
+                                                TelemedicineDirectMedicationDelivery::MODE_LINK => Heroicon::OutlinedPaperAirplane,
+                                            ])
+                                            ->colors([
+                                                TelemedicineDirectMedicationDelivery::MODE_NOW => 'primary',
+                                                TelemedicineDirectMedicationDelivery::MODE_LINK => 'warning',
+                                            ])
+                                            ->default(TelemedicineDirectMedicationDelivery::MODE_NOW)
+                                            ->inline()
+                                            ->live()
+                                            ->helperText(fn (Get $get): string => $get('receipt_mode') === TelemedicineDirectMedicationDelivery::MODE_LINK
+                                                ? 'Se envía un link por WhatsApp o correo: la persona toma la foto con el teléfono y la orden se finaliza sola. El registro no se detiene.'
+                                                : 'Cargue la foto o el PDF del comprobante ahora.')
+                                            ->columnSpanFull(),
                                         Select::make('document_type_ids')
                                             ->label('Tipo(s) de documento')
                                             ->helperText('Seleccione uno o varios tipos según la información del archivo.')
@@ -1430,7 +1453,8 @@ class TelemedicineConsultationPatientForm
                                             ->multiple()
                                             ->searchable()
                                             ->preload()
-                                            ->required()
+                                            ->visible(fn (Get $get): bool => $get('receipt_mode') !== TelemedicineDirectMedicationDelivery::MODE_LINK)
+                                            ->required(fn (Get $get): bool => $get('receipt_mode') !== TelemedicineDirectMedicationDelivery::MODE_LINK)
                                             ->validationMessages(['required' => 'Indique al menos un tipo de documento.']),
                                         FileUpload::make('document_file')
                                             ->label('Imagen o documento')
@@ -1438,7 +1462,8 @@ class TelemedicineConsultationPatientForm
                                             ->directory(TelemedicineDirectMedicationDelivery::DIRECTORY.'/'.now()->format('Y/m'))
                                             ->acceptedFileTypes(['image/*', 'application/pdf'])
                                             ->maxSize(TelemedicineDirectMedicationDelivery::MAX_FILE_KB)
-                                            ->required()
+                                            ->visible(fn (Get $get): bool => $get('receipt_mode') !== TelemedicineDirectMedicationDelivery::MODE_LINK)
+                                            ->required(fn (Get $get): bool => $get('receipt_mode') !== TelemedicineDirectMedicationDelivery::MODE_LINK)
                                             ->helperText('Foto o PDF del comprobante. Máximo 10 MB.')
                                             ->validationMessages([
                                                 'required' => 'Cargue la imagen o el documento de la entrega.',
@@ -1446,6 +1471,50 @@ class TelemedicineConsultationPatientForm
                                             ]),
                                     ])
                                     ->columns(2)
+                                    ->columnSpanFull(),
+                                Section::make('¿A quién se envía el link del comprobante?')
+                                    ->description('La persona recibe el link por WhatsApp y/o correo, toma la foto con el teléfono y la orden se finaliza sola. El link vence en '.TelemedicineReceiptUploadLinks::VALIDITY_HOURS.' horas; si no la cargan, Operaciones la carga como siempre.')
+                                    ->icon(Heroicon::OutlinedPaperAirplane)
+                                    ->statePath(TelemedicineReceiptUploadLinks::FORM_FIELD)
+                                    ->visible(function (Get $get): bool {
+                                        foreach ((array) $get(TelemedicineDirectMedicationDelivery::FORM_FIELD) as $entry) {
+                                            if (is_array($entry) && ($entry['receipt_mode'] ?? null) === TelemedicineDirectMedicationDelivery::MODE_LINK) {
+                                                return true;
+                                            }
+                                        }
+
+                                        return false;
+                                    })
+                                    ->schema([
+                                        Select::make('contact_id')
+                                            ->label('Persona guardada')
+                                            ->placeholder('Otra persona (escribir sus datos)')
+                                            ->options(fn (): array => TelemedicineReceiptUploadLinks::contactOptions(Auth::user() instanceof User ? Auth::user() : null))
+                                            ->helperText('Las personas a las que ya envió el link quedan guardadas: elíjala y listo.')
+                                            ->native(false)
+                                            ->live()
+                                            ->columnSpanFull(),
+                                        TextInput::make('name')
+                                            ->label('Nombre')
+                                            ->placeholder('Ej.: Enf. María Pérez')
+                                            ->maxLength(150)
+                                            ->visible(fn (Get $get): bool => blank($get('contact_id'))),
+                                        TextInput::make('phone')
+                                            ->label('WhatsApp')
+                                            ->placeholder('0414-1234567')
+                                            ->tel()
+                                            ->maxLength(30)
+                                            ->visible(fn (Get $get): bool => blank($get('contact_id')))
+                                            ->helperText('Celular con WhatsApp.'),
+                                        TextInput::make('email')
+                                            ->label('Correo')
+                                            ->placeholder('nombre@correo.com')
+                                            ->email()
+                                            ->maxLength(150)
+                                            ->visible(fn (Get $get): bool => blank($get('contact_id')))
+                                            ->helperText('Indique WhatsApp, correo o ambos.'),
+                                    ])
+                                    ->columns(3)
                                     ->columnSpanFull(),
                             ]),
                         ]),
