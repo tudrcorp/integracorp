@@ -14,6 +14,7 @@ use App\Support\Operations\PatientWhatsApp\ServiceOrderPatientNotificationSectio
 use App\Support\Operations\RetailServiceRegistration;
 use App\Support\Operations\ServiceOrderExpirationExtension;
 use App\Support\Operations\ServiceOrderFlowTrace;
+use App\Support\Telemedicine\TelemedicineReceiptUploadLinks;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
@@ -154,6 +155,13 @@ class OperationServiceOrderInfolist
                                             ->state(fn (OperationServiceOrder $record): string => self::renderClosingNotice($record))
                                             ->html()
                                             ->visible(fn (OperationServiceOrder $record): bool => ServiceOrderFlowTrace::closingNoticeForOrder($record) !== null)
+                                            ->columnSpanFull(),
+                                        TextEntry::make('receipt_link_notice')
+                                            ->hiddenLabel()
+                                            ->state(fn (OperationServiceOrder $record): string => self::renderReceiptLinkNotice($record))
+                                            ->html()
+                                            ->visible(fn (OperationServiceOrder $record): bool => mb_strtoupper(trim((string) $record->status)) === 'EN GESTION'
+                                                && TelemedicineReceiptUploadLinks::openLinkForOrder($record) !== null)
                                             ->columnSpanFull(),
                                         TextEntry::make('validity_highlight')
                                             ->hiddenLabel()
@@ -450,6 +458,28 @@ class OperationServiceOrderInfolist
             .($notice['detail'] !== '' ? '<p class="mt-1 opacity-90">'.e($notice['detail']).'</p>' : '')
             .'<p class="mt-1 text-xs opacity-80">El detalle completo está en Auditoría → Traza de la orden.</p>'
             .'</div>';
+    }
+
+    /**
+     * Gestión directa con comprobante por link: a quién se envió, si venció y qué hacer.
+     */
+    private static function renderReceiptLinkNotice(OperationServiceOrder $record): string
+    {
+        $link = TelemedicineReceiptUploadLinks::openLinkForOrder($record);
+
+        if ($link === null) {
+            return '';
+        }
+
+        $expired = TelemedicineReceiptUploadLinks::state($link) === TelemedicineReceiptUploadLinks::STATE_EXPIRED;
+
+        return '<div class="rounded-2xl border-2 p-4 '.($expired ? 'border-danger-300 bg-danger-50 dark:border-danger-500/40 dark:bg-danger-500/10' : 'border-warning-300 bg-warning-50 dark:border-warning-500/40 dark:bg-warning-500/10').'">'
+            .'<p class="text-sm font-semibold text-gray-900 dark:text-white">'.($expired ? 'El link del comprobante venció sin carga' : 'Esperando el comprobante por link').'</p>'
+            .'<p class="mt-1 text-sm text-gray-700 dark:text-gray-200">'
+            .'Medicamentos entregados por el médico en la consulta (ya descontados de la sucursal). Link enviado a <strong>'.e(TelemedicineReceiptUploadLinks::recipientLabel($link)).'</strong>, '
+            .($expired ? 'venció el ' : 'vence el ').e((string) $link->expires_at?->format('d/m/Y h:i A')).'. '
+            .($expired ? 'Cargue el comprobante y finalice la orden como siempre, o use «Reenviar link del comprobante».' : 'Al cargarse la foto, la orden se finaliza sola. Si no llega, cargue el comprobante y finalice como siempre.')
+            .'</p></div>';
     }
 
     private static function renderValidityHighlight(OperationServiceOrder $record): string

@@ -95,7 +95,7 @@ final class MedicationInvoiceActions
             ->label('Ver PDF')
             ->icon(Heroicon::OutlinedDocumentText)
             ->color('info')
-            ->visible(fn (OperationMedicationInvoice $record): bool => MedicationInvoicePdfController::userCanView($record))
+            ->visible(fn (): bool => MedicationInvoicePdfController::userCanViewListed())
             ->modalHeading(fn (OperationMedicationInvoice $record): string => 'Factura '.$record->displayNumber())
             ->modalWidth(Width::SevenExtraLarge)
             ->modalContent(fn (OperationMedicationInvoice $record): ViewContract => View::make('filament.operations.operation-service-orders.pdf-preview', [
@@ -111,7 +111,7 @@ final class MedicationInvoiceActions
 
     public static function canSend(OperationMedicationInvoice $record): bool
     {
-        return $record->status !== OperationMedicationInvoice::STATUS_ANNULLED && MedicationInvoicePdfController::userCanView($record);
+        return $record->status !== OperationMedicationInvoice::STATUS_ANNULLED && MedicationInvoicePdfController::userCanViewListed();
     }
 
     public static function emailPdf(): Action

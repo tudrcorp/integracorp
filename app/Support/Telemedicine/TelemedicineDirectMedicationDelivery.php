@@ -12,8 +12,10 @@ use App\Models\TelemedicineCase;
 use App\Models\TelemedicineConsultationPatient;
 use App\Models\TelemedicineInventoryShortage;
 use App\Models\TelemedicinePatientMedications;
+use App\Models\TelemedicineReceiptUploadLink;
 use App\Models\User;
 use App\Support\Farmadoc\FarmadocDeliveryTrace;
+use App\Support\Farmadoc\FarmadocServiceOrderDispatch;
 use App\Support\Operations\CoordinationServiceCoveredItemsFinalizer;
 use App\Support\Operations\CoordinationServiceQuoteManager;
 use App\Support\Operations\OperationServiceOrderCoordinationSync;
@@ -53,6 +55,12 @@ final class TelemedicineDirectMedicationDelivery
 
     /** Proveedor de la cotización y de la orden de la gestión directa. */
     public const SUPPLIER_NAME = FarmadocDeliveryTrace::OWN_SUPPLIER_NAME;
+
+    /** El médico carga el comprobante en la consulta. */
+    public const MODE_NOW = 'now';
+
+    /** Lo carga un tercero desde un link (enfermera, secretaria). */
+    public const MODE_LINK = 'link';
 
     /**
      * ¿La fila puede entregarse en gestión directa? Del Inventario TDG con existencia; si es no cubierto,
@@ -143,7 +151,7 @@ final class TelemedicineDirectMedicationDelivery
      *
      * @param  array<array-key, mixed>  $rows  filas del repeater de medicamentos
      * @param  array<array-key, mixed>  $current  bloques actuales
-     * @return array<string, array{row_key: string, medicine: string, covered: bool, quantity: int, available: int|null, document_type_ids: list<int>, document_file: mixed}>
+     * @return array<string, array{row_key: string, medicine: string, covered: bool, quantity: int, available: int|null, receipt_mode: string, document_type_ids: list<int>, document_file: mixed}>
      */
     public static function formEntries(array $rows, array $current, mixed $branchId): array
     {
@@ -169,6 +177,7 @@ final class TelemedicineDirectMedicationDelivery
                 'covered' => $pick['covered'],
                 'quantity' => max(1, (int) ($row['quantity'] ?? 1)),
                 'available' => self::availableForRow($row, $branchId),
+                'receipt_mode' => ($previous['receipt_mode'] ?? null) === self::MODE_LINK ? self::MODE_LINK : self::MODE_NOW,
                 'document_type_ids' => $typeIds !== [] ? $typeIds : self::defaultDocumentTypeIds(),
                 'document_file' => $previous['document_file'] ?? null,
             ];
@@ -205,7 +214,7 @@ final class TelemedicineDirectMedicationDelivery
      * @param  array<string, mixed>  $data  datos deshidratados del formulario
      * @param  list<string>  $rowKeys  clave original de la fila de medicamentos en cada posición
      * @param  bool  $corporatePayerAvailable  el paciente tiene grupo corporativo (requisito de los no cubiertos)
-     * @return array<int, array{document_file: string, document_type_ids: list<int>}>
+     * @return array<int, array{mode: string, document_file: string|null, document_type_ids: list<int>}>
      *
      * @throws ValidationException
      */
@@ -239,18 +248,22 @@ final class TelemedicineDirectMedicationDelivery
                 $typeIds = is_array($entry)
                     ? array_values(array_unique(array_filter(array_map('intval', (array) ($entry['document_type_ids'] ?? [])), fn (int $id): bool => $id > 0)))
                     : [];
+                $viaLink = is_array($entry) && ($entry['receipt_mode'] ?? null) === self::MODE_LINK;
 
                 if ($pick === null || $farmadocBranch === null) {
                     $errors[] = "En la fila {$rowNumber}: la gestión directa solo aplica a medicamentos del Inventario TDG de la sucursal.";
                 } elseif (! $pick['covered'] && ! $corporatePayerAvailable) {
                     $errors[] = "En la fila {$rowNumber} ({$pick['name']}): el paciente no tiene grupo corporativo al que facturar; este no cubierto lo gestiona Operaciones.";
+                } elseif ($viaLink) {
+                    // El comprobante lo carga un tercero desde el link: no frena el registro.
+                    $plan[$position] = ['mode' => self::MODE_LINK, 'document_file' => null, 'document_type_ids' => self::defaultDocumentTypeIds()];
                 } elseif ($file === null) {
-                    $errors[] = "En la fila {$rowNumber} ({$pick['name']}): cargue la imagen o el documento de la gestión directa.";
+                    $errors[] = "En la fila {$rowNumber} ({$pick['name']}): cargue la imagen o el documento de la gestión directa, o elija «Enviar link» para que la cargue otra persona.";
                 } elseif ($typeIds === []) {
                     $errors[] = "En la fila {$rowNumber} ({$pick['name']}): indique el tipo de documento del comprobante.";
                 } else {
                     // La finalización de la orden exige el comprobante de entrega de medicamentos.
-                    $plan[$position] = ['document_file' => $file, 'document_type_ids' => array_values(array_unique([...$typeIds, ...self::defaultDocumentTypeIds()]))];
+                    $plan[$position] = ['mode' => self::MODE_NOW, 'document_file' => $file, 'document_type_ids' => array_values(array_unique([...$typeIds, ...self::defaultDocumentTypeIds()]))];
                 }
             }
 
@@ -265,6 +278,22 @@ final class TelemedicineDirectMedicationDelivery
     }
 
     /**
+     * ¿Algún medicamento del plan espera el comprobante por link?
+     *
+     * @param  array<int, array{mode?: string}>  $plan
+     */
+    public static function planNeedsLink(array $plan): bool
+    {
+        foreach ($plan as $entry) {
+            if (($entry['mode'] ?? self::MODE_NOW) === self::MODE_LINK) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Registra la gestión directa de los medicamentos ya guardados y ligados al servicio, con la traza
      * completa de Operaciones: cotización con TU DOCTOR EN CASA, C.A. al precio full de venta (aprobada
      * por el sistema), orden de servicio desde esa cotización y finalización con el comprobante del
@@ -274,9 +303,14 @@ final class TelemedicineDirectMedicationDelivery
      * Todo va junto o no va nada. Si algo falla, la consulta sigue: los medicamentos quedan pendientes
      * para Operaciones y el comprobante se guarda en los documentos del servicio.
      *
-     * @param  array<int, array{document_file: string, document_type_ids: list<int>}>  $deliveriesByMedicationId
+     * Lo marcado «Enviar link» se registra igual (cotización, orden, factura y descuento en Farmadoc,
+     * porque el medicamento ya se entregó), pero la orden queda EN GESTION hasta que el tercero cargue
+     * la foto desde el link ({@see TelemedicineReceiptUploadLinks}).
+     *
+     * @param  array<int, array{mode?: string, document_file: string|null, document_type_ids: list<int>}>  $deliveriesByMedicationId
      * @param  array{id: int, name: string|null}  $farmadocBranch
-     * @return array{delivered: list<string>, pending: list<string>, without_stock: list<string>, quotes: list<string>, orders: list<string>, invoices: list<string>, error: string|null}
+     * @param  array{name: string|null, phone: string|null, email: string|null}|null  $linkRecipient
+     * @return array{delivered: list<string>, pending: list<string>, without_stock: list<string>, quotes: list<string>, orders: list<string>, invoices: list<string>, awaiting: list<string>, awaiting_orders: list<string>, link_url: string|null, link: TelemedicineReceiptUploadLink|null, error: string|null}
      */
     public static function apply(
         TelemedicineConsultationPatient $consultation,
@@ -285,8 +319,9 @@ final class TelemedicineDirectMedicationDelivery
         array $farmadocBranch,
         User $actor,
         string $actorName,
+        ?array $linkRecipient = null,
     ): array {
-        $summary = ['delivered' => [], 'pending' => [], 'without_stock' => [], 'quotes' => [], 'orders' => [], 'invoices' => [], 'error' => null];
+        $summary = self::emptySummary();
 
         if ($deliveriesByMedicationId === []) {
             return $summary;
@@ -299,7 +334,7 @@ final class TelemedicineDirectMedicationDelivery
         $consultationLabel = (string) ($consultation->code_reference ?: '#'.$consultation->getKey());
 
         try {
-            DB::transaction(function () use ($consultation, $coordination, $deliveriesByMedicationId, $inventory, $typeNames, $actor, $actorName, $branchName, $consultationLabel, &$summary): void {
+            DB::transaction(function () use ($consultation, $coordination, $deliveriesByMedicationId, $inventory, $typeNames, $actor, $actorName, $branchName, $consultationLabel, $linkRecipient, &$summary): void {
                 $medications = TelemedicinePatientMedications::query()
                     ->whereKey(array_keys($deliveriesByMedicationId))
                     ->where('telemedicine_consultation_patient_id', $consultation->getKey())
@@ -323,8 +358,12 @@ final class TelemedicineDirectMedicationDelivery
                     if ($quantity <= 0) {
                         // Sin existencia al guardar (o Farmadoc no respondió): todo queda para Operaciones.
                         $summary['without_stock'][] = $name;
-                        $withoutStockDocuments[] = self::coordinationDocument($delivery, $typeNames);
-                        $bitacora[] = $name.' × '.$prescribed.': '.($stock === null ? 'no se pudo confirmar la existencia en Farmadoc' : 'sin existencia al registrar la consulta (registrado en Fallas de inventario)').'; queda pendiente para Operaciones (el comprobante quedó en los documentos del servicio)';
+
+                        if (filled($delivery['document_file'] ?? null)) {
+                            $withoutStockDocuments[] = self::coordinationDocument($delivery, $typeNames);
+                        }
+
+                        $bitacora[] = $name.' × '.$prescribed.': '.($stock === null ? 'no se pudo confirmar la existencia en Farmadoc' : 'sin existencia al registrar la consulta (registrado en Fallas de inventario)').'; queda pendiente para Operaciones'.(filled($delivery['document_file'] ?? null) ? ' (el comprobante quedó en los documentos del servicio)' : '');
 
                         // Existencia confirmada en cero: falla al recetar, como cualquier cubierto sin existencia.
                         if ($stock !== null) {
@@ -363,37 +402,65 @@ final class TelemedicineDirectMedicationDelivery
                 // factura al grupo corporativo del paciente. Todas con TU DOCTOR EN CASA, C.A.
                 $note = 'Gestión directa del médico '.$actorName.' en la consulta '.$consultationLabel.': entregado al paciente en la consulta.';
 
-                foreach (['covered' => true, 'uncovered' => false] as $isCovered) {
-                    $group = array_values(array_filter($delivered, fn (array $line): bool => (bool) $line['medication']->is_covered === $isCovered));
+                $linkOrderIds = [];
+                $linkMedicationIds = [];
 
-                    if ($group === []) {
-                        continue;
+                foreach ([self::MODE_NOW, self::MODE_LINK] as $mode) {
+                    foreach (['covered' => true, 'uncovered' => false] as $isCovered) {
+                        $group = array_values(array_filter($delivered, fn (array $line): bool => (bool) $line['medication']->is_covered === $isCovered
+                            && (($line['delivery']['mode'] ?? self::MODE_NOW) === self::MODE_LINK) === ($mode === self::MODE_LINK)));
+
+                        if ($group === []) {
+                            continue;
+                        }
+
+                        [$quote, $order, $invoice] = FarmadocDeliveryTrace::createApprovedQuoteAndOrder(
+                            $coordination,
+                            $group,
+                            $actorName,
+                            $note,
+                            $actor,
+                            $isCovered ? null : QuoteInvoicePayer::snapshot($coordination, OperationMedicationInvoice::PAYER_CORPORATE, null),
+                        );
+
+                        if ($mode === self::MODE_NOW) {
+                            OperationServiceOrderDocuments::finalize(
+                                $order,
+                                array_map(fn (array $line): array => self::orderDocument($line['delivery'], $typeNames), $group),
+                                $actor,
+                                OperationServiceOrderDocuments::ORIGIN_DIRECT_DELIVERY,
+                                null,
+                                authorizedBySystemFlow: true,
+                            );
+                            $summary['orders'][] = (string) $order->order_number;
+                        } else {
+                            // Entregado en la consulta: se descuenta ya; la orden espera la foto del link.
+                            FarmadocServiceOrderDispatch::queue($order, $actorName);
+                            $linkOrderIds[] = (int) $order->getKey();
+                            $summary['awaiting_orders'][] = (string) $order->order_number;
+
+                            foreach ($group as $line) {
+                                $linkMedicationIds[] = (int) $line['medication']->getKey();
+                                $summary['awaiting'][] = trim((string) $line['medication']->medicine).' × '.$line['quantity'];
+                            }
+                        }
+
+                        $summary['quotes'][] = CoordinationServiceQuoteManager::formatCoordinationQuoteNumber((int) $quote->getKey());
+
+                        if ($invoice !== null) {
+                            $summary['invoices'][] = (string) $invoice->invoice_number.' ('.$invoice->payer_name.')';
+                        }
+                    }
+                }
+
+                if ($linkOrderIds !== []) {
+                    if ($linkRecipient === null) {
+                        throw new RuntimeException('Falta la persona a la que se envía el link del comprobante.');
                     }
 
-                    [$quote, $order, $invoice] = FarmadocDeliveryTrace::createApprovedQuoteAndOrder(
-                        $coordination,
-                        $group,
-                        $actorName,
-                        $note,
-                        $actor,
-                        $isCovered ? null : QuoteInvoicePayer::snapshot($coordination, OperationMedicationInvoice::PAYER_CORPORATE, null),
-                    );
-
-                    OperationServiceOrderDocuments::finalize(
-                        $order,
-                        array_map(fn (array $line): array => self::orderDocument($line['delivery'], $typeNames), $group),
-                        $actor,
-                        OperationServiceOrderDocuments::ORIGIN_DIRECT_DELIVERY,
-                        null,
-                        authorizedBySystemFlow: true,
-                    );
-
-                    $summary['quotes'][] = CoordinationServiceQuoteManager::formatCoordinationQuoteNumber((int) $quote->getKey());
-                    $summary['orders'][] = (string) $order->order_number;
-
-                    if ($invoice !== null) {
-                        $summary['invoices'][] = (string) $invoice->invoice_number.' ('.$invoice->payer_name.')';
-                    }
+                    $created = TelemedicineReceiptUploadLinks::create($consultation, $coordination, $linkOrderIds, $linkMedicationIds, $linkRecipient, $actor, $actorName);
+                    $summary['link_url'] = $created['url'];
+                    $summary['link'] = $created['link'];
                 }
 
                 if ($bitacora === []) {
@@ -402,7 +469,11 @@ final class TelemedicineDirectMedicationDelivery
 
                 $fresh = OperationCoordinationService::query()->lockForUpdate()->findOrFail($coordination->getKey());
                 $description = 'Gestión directa del médico '.$actorName.' en la consulta '.$consultationLabel.' (Inventario TDG '.$branchName.'): '.implode('; ', $bitacora).'.'
-                    .($summary['orders'] !== [] ? ' Cotización(es) '.implode(', ', $summary['quotes']).' aprobada(s) por el sistema y orden(es) '.implode(', ', $summary['orders']).' finalizada(s) con el comprobante del médico (proveedor '.self::SUPPLIER_NAME.').' : '')
+                    .($summary['quotes'] !== [] ? ' Cotización(es) '.implode(', ', $summary['quotes']).' aprobada(s) por el sistema (proveedor '.self::SUPPLIER_NAME.').' : '')
+                    .($summary['orders'] !== [] ? ' Orden(es) '.implode(', ', $summary['orders']).' finalizada(s) con el comprobante del médico.' : '')
+                    .($summary['awaiting_orders'] !== [] && $summary['link'] instanceof TelemedicineReceiptUploadLink
+                        ? ' Orden(es) '.implode(', ', $summary['awaiting_orders']).' en gestión, ya descontada(s) de la sucursal, esperando el comprobante por link enviado a '.TelemedicineReceiptUploadLinks::recipientLabel($summary['link']).' (vence el '.$summary['link']->expires_at?->format('d/m/Y h:i A').'). Si no llega, Operaciones carga el comprobante y finaliza como siempre.'
+                        : '')
                     .($summary['invoices'] !== [] ? ' Factura de los no cubiertos: '.implode(', ', $summary['invoices']).'.' : '');
 
                 if ($withoutStockDocuments !== []) {
@@ -415,11 +486,21 @@ final class TelemedicineDirectMedicationDelivery
         } catch (Throwable $exception) {
             FarmadocDeliveryTrace::releaseOrderNumberLock();
             report($exception);
-            $summary = ['delivered' => [], 'pending' => [], 'without_stock' => [], 'quotes' => [], 'orders' => [], 'invoices' => [], 'error' => $exception->getMessage()];
-            self::keepDocumentsForOperations($consultation, $coordination, $deliveriesByMedicationId, $typeNames, $actorName, $consultationLabel, $exception->getMessage());
+            // Algunas excepciones (p. ej. el bloqueo del número de orden) no traen mensaje.
+            $reason = trim($exception->getMessage()) !== '' ? $exception->getMessage() : 'el sistema estaba ocupado generando otra orden; intente de nuevo en unos segundos';
+            $summary = [...self::emptySummary(), 'error' => $reason];
+            self::keepDocumentsForOperations($consultation, $coordination, $deliveriesByMedicationId, $typeNames, $actorName, $consultationLabel, $reason);
         }
 
         return $summary;
+    }
+
+    /**
+     * @return array{delivered: list<string>, pending: list<string>, without_stock: list<string>, quotes: list<string>, orders: list<string>, invoices: list<string>, awaiting: list<string>, awaiting_orders: list<string>, link_url: string|null, link: TelemedicineReceiptUploadLink|null, error: string|null}
+     */
+    private static function emptySummary(): array
+    {
+        return ['delivered' => [], 'pending' => [], 'without_stock' => [], 'quotes' => [], 'orders' => [], 'invoices' => [], 'awaiting' => [], 'awaiting_orders' => [], 'link_url' => null, 'link' => null, 'error' => null];
     }
 
     /**
@@ -437,7 +518,7 @@ final class TelemedicineDirectMedicationDelivery
                 $existing = is_array($fresh->uploaded_documents) ? $fresh->uploaded_documents : [];
                 $fresh->uploaded_documents = array_values(array_merge($existing, array_map(
                     fn (array $delivery): array => self::coordinationDocument($delivery, $typeNames),
-                    array_values($deliveriesByMedicationId),
+                    array_values(array_filter($deliveriesByMedicationId, fn (array $delivery): bool => filled($delivery['document_file'] ?? null))),
                 )));
 
                 self::appendLog($fresh, 'Gestión directa del médico '.$actorName.' en la consulta '.$consultationLabel.': no se pudo registrar ('.$reason.'). Los medicamentos quedan pendientes para Operaciones y los comprobantes del médico están en los documentos del servicio.', $actorName);
@@ -528,7 +609,7 @@ final class TelemedicineDirectMedicationDelivery
     private static function documentTypeNames(array $deliveries): array
     {
         return OperationDocumentList::query()
-            ->whereIn('id', collect($deliveries)->pluck('document_type_ids')->flatten()->unique()->all())
+            ->whereIn('id', collect($deliveries)->pluck('document_type_ids')->flatten()->filter()->unique()->all())
             ->pluck('name', 'id')
             ->mapWithKeys(fn (mixed $name, mixed $id): array => [(int) $id => (string) $name])
             ->all();

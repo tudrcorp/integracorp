@@ -50,6 +50,8 @@ final class OperationServiceOrderDocuments
     /** El analista cargó el comprobante de entrega de cubiertos del Inventario TDG en el servicio. */
     public const ORIGIN_COVERED_RECEIPT = 'Comprobante de entrega de cubiertos del servicio';
 
+    public const ORIGIN_RECEIPT_LINK = 'Comprobante de entrega cargado por link externo';
+
     public const FINALIZE_BITACORA_PREFIX = 'ORDEN DE SERVICIO FINALIZADA';
 
     public const AUDIT_FINALIZED = 'AUDIT_OPERATIONS_SERVICE_ORDER_FINALIZED';
