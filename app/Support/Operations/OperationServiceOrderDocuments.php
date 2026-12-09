@@ -11,6 +11,7 @@ use App\Models\OperationServiceOrder;
 use App\Models\User;
 use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
+use App\Support\Farmadoc\FarmadocServiceOrderDispatch;
 use App\Support\SecurityAudit;
 use Closure;
 use Filament\Forms\Components\FileUpload;
@@ -42,6 +43,12 @@ final class OperationServiceOrderDocuments
     public const ORIGIN_ORDER_VIEW = 'Vista de la orden de servicio';
 
     public const ORIGIN_SUPPLIER = 'Órdenes de servicio del proveedor';
+
+    /** El médico entregó en la consulta y cargó el comprobante (gestión directa). */
+    public const ORIGIN_DIRECT_DELIVERY = 'Gestión directa del médico en la consulta';
+
+    /** El analista cargó el comprobante de entrega de cubiertos del Inventario TDG en el servicio. */
+    public const ORIGIN_COVERED_RECEIPT = 'Comprobante de entrega de cubiertos del servicio';
 
     public const FINALIZE_BITACORA_PREFIX = 'ORDEN DE SERVICIO FINALIZADA';
 
@@ -91,6 +98,7 @@ final class OperationServiceOrderDocuments
         }
 
         $summary = ServiceOrderMedicationInventory::pendingSummary($order);
+        $farmadocSummary = FarmadocServiceOrderDispatch::pendingSummary($order);
 
         return [
             Placeholder::make('medication_delivery_notice')
@@ -100,7 +108,10 @@ final class OperationServiceOrderDocuments
                     .'Para finalizar, incluya un documento de tipo <strong>'.e(self::MEDICATION_DELIVERY_RECEIPT).'</strong>.'
                     .($summary !== ''
                         ? '<br>Al finalizar saldrán del inventario: <strong>'.e($summary).'</strong>.'
-                        : '<br>Ningún medicamento de esta orden sale del inventario propio.')
+                        : ($farmadocSummary === '' ? '<br>Ningún medicamento de esta orden sale del inventario propio.' : ''))
+                    .($farmadocSummary !== ''
+                        ? '<br>Al finalizar se descontarán del Inventario TDG (Farmadoc): <strong>'.e($farmadocSummary).'</strong>. Si falta existencia, la orden se finaliza igual y lo que falte queda en Fallas de inventario.'
+                        : '')
                     .'</div>'
                 ))
                 ->columnSpanFull(),
@@ -254,13 +265,17 @@ final class OperationServiceOrderDocuments
      * @param  list<array<string, mixed>>  $documents
      * @return array{order: OperationServiceOrder, follow_up_suffix: string, logged_to_case: bool}
      *
+     * @param  bool  $authorizedBySystemFlow  solo {@see \App\Support\Farmadoc\FarmadocDeliveryTrace}: la orden la crea
+     *                                        el sistema en la misma operación (gestión directa del médico o comprobante
+     *                                        de cubiertos), ya autorizada por esa acción, y la finaliza en nombre del usuario
+     *
      * @throws OperationServiceOrderFinalizationException
      */
-    public static function finalize(OperationServiceOrder $order, array $documents, User $user, string $origin, ?int $inventoryUbicationId = null): array
+    public static function finalize(OperationServiceOrder $order, array $documents, User $user, string $origin, ?int $inventoryUbicationId = null, bool $authorizedBySystemFlow = false): array
     {
         try {
             // El permiso se exige aquí y no solo en el botón: ninguna vía finaliza sin él.
-            if (! self::userCanFinalize()) {
+            if (! $authorizedBySystemFlow && ! self::userCanFinalize()) {
                 throw new OperationServiceOrderFinalizationException('No tiene permiso para finalizar órdenes de servicio. Un SUPERADMIN puede asignárselo en Permisos → Operaciones → «Finalizar órdenes de servicio».');
             }
 
@@ -269,7 +284,7 @@ final class OperationServiceOrderDocuments
             // Una orden vencida se marca CADUCADA fuera de la transacción: si se
             // hiciera dentro, el rechazo revertiría también la caducidad.
             if (OperationServiceOrderValidity::expireIfNeeded($order)) {
-                throw new OperationServiceOrderFinalizationException('La orden superó su vigencia de '.OperationServiceOrderValidity::validityDays().' día(s) y quedó CADUCADA: ya no puede finalizarse.');
+                throw new OperationServiceOrderFinalizationException('La orden superó su vigencia de '.OperationServiceOrderValidity::orderValidityDays($order).' día(s) y quedó CADUCADA: ya no puede finalizarse.');
             }
 
             $result = DB::transaction(function () use ($order, $documents, $user, $origin, $inventoryUbicationId): array {
@@ -288,6 +303,8 @@ final class OperationServiceOrderDocuments
                 $userName = filled($user->name) ? (string) $user->name : 'SISTEMA';
                 // Antes de finalizar: la salida necesita los medicamentos aún en gestión.
                 $dispatched = ServiceOrderMedicationInventory::dispatch($locked, $inventoryUbicationId, $userName);
+                // Inventario TDG (Farmadoc): se envía en cola al confirmar el cierre; nunca lo bloquea.
+                $dispatched = [...$dispatched, ...FarmadocServiceOrderDispatch::queue($locked, $userName)];
                 $locked->update(['uploaded_documents' => $mergedDocuments]);
                 $followUpSuffix = self::registerFollowUp($locked, $documents);
                 $finalized = OperationServiceOrderCoordinationSync::finalizeOrder($locked);

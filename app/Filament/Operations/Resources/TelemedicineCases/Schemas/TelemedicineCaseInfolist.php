@@ -239,7 +239,7 @@ class TelemedicineCaseInfolist
                                                     ->badge()
                                                     ->color(fn (?string $state): string => filled($state) ? 'primary' : 'warning')
                                                     ->copyable()
-                                                    ->placeholder('Sin registrar: obligatorio para facturar')
+                                                    ->placeholder('Sin registrar: se imprime en las facturas del caso')
                                                     ->helperText(fn (TelemedicineCase $record): ?string => filled($record->claim_number)
                                                         ? 'Por '.($record->claim_number_set_by_name ?: '—').' el '.$record->claim_number_set_at?->format('d/m/Y H:i')
                                                         : null),

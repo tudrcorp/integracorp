@@ -89,7 +89,8 @@ final class QuoteInvoiceIssuer
             return null;
         }
 
-        $claimNumber = TelemedicineCaseClaimNumber::requireForCase($record->telemedicine_case_id);
+        // Sin siniestro también se factura: el analista lo registra después desde la factura o el caso.
+        $claimNumber = TelemedicineCaseClaimNumber::forCase($record->telemedicine_case_id);
 
         $user ??= Auth::user();
         $userName = filled($user?->name) ? (string) $user->name : 'SISTEMA';

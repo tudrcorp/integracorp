@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Farmadoc;
 
+use App\Jobs\RefreshFarmadocInventorySnapshotJob;
 use App\Support\Farmadoc\FarmadocException;
 use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
 use Illuminate\Support\Carbon;
@@ -42,6 +43,12 @@ final class FarmadocMeneGrandeInventoryClient
     private const STALE_CACHE_DAYS = 7;
 
     private const TIMEOUT_SECONDS = 25;
+
+    /** Marca de refresco en segundo plano ya encolado (evita encolar uno por cada pantalla abierta). */
+    private const REFRESH_QUEUED_KEY = 'farmadoc.mene-grande.inventory.refresh-queued';
+
+    /** Hasta esta antigüedad se muestra la última copia mientras se refresca en segundo plano. */
+    private const BACKGROUND_REFRESH_MAX_AGE_SECONDS = 900;
 
     /**
      * @return array{
@@ -88,6 +95,104 @@ final class FarmadocMeneGrandeInventoryClient
 
     public function __construct(private readonly FarmadocMeneGrandeHttp $http) {}
 
+    /**
+     * Para pantallas (formulario del médico, Gestionar servicio): responde siempre al instante con la
+     * copia vigente o, si venció hace poco, con la última copia mientras un job la refresca. Solo
+     * consulta a Farmadoc en línea si nunca hubo copia o la última es demasiado vieja.
+     *
+     * @return array{branch_id: int|null, branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}
+     */
+    public function snapshotForDisplay(int $branchId): array
+    {
+        $fresh = $this->cached(self::CACHE_KEY.'.'.$branchId, $branchId);
+
+        if ($fresh !== null) {
+            return $fresh;
+        }
+
+        $last = $this->cached(self::STALE_CACHE_KEY.'.'.$branchId, $branchId);
+
+        if ($last !== null && $last['rows'] !== [] && $this->isFresherThan($last, self::BACKGROUND_REFRESH_MAX_AGE_SECONDS)) {
+            $this->queueRefresh($branchId);
+
+            return $last;
+        }
+
+        return $this->snapshot($branchId);
+    }
+
+    /**
+     * Para decidir una entrega al guardar: la copia si tiene menos de $maxAgeSeconds; si no, una sola
+     * consulta corta a Farmadoc (sin esperar a otra en curso). Si Farmadoc no responde a tiempo, la
+     * última copia. Nunca deja una petición esperando más de $timeoutSeconds.
+     *
+     * @return array{branch_id: int|null, branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}
+     */
+    public function recent(int $branchId, int $maxAgeSeconds = 60, int $timeoutSeconds = 5): array
+    {
+        $cached = $this->cached(self::CACHE_KEY.'.'.$branchId, $branchId);
+
+        if ($cached !== null && $cached['rows'] !== [] && $this->isFresherThan($cached, $maxAgeSeconds)) {
+            return $cached;
+        }
+
+        try {
+            $lock = Cache::lock(self::LOCK_KEY.'.'.$branchId, $timeoutSeconds + 5);
+
+            if ($lock->get()) {
+                try {
+                    return $this->fetchAndStore($branchId, $timeoutSeconds);
+                } finally {
+                    $lock->release();
+                }
+            }
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+
+        // Otro proceso está consultando o Farmadoc falló: la última copia conocida.
+        return $this->peek($branchId) ?? $this->fallback($branchId, 'Farmadoc está tardando en responder.');
+    }
+
+    /**
+     * Refresca la copia de la sucursal en cola (un solo job por sucursal a la vez).
+     */
+    public function queueRefresh(int $branchId): void
+    {
+        try {
+            if (Cache::add(self::REFRESH_QUEUED_KEY.'.'.$branchId, true, 120)) {
+                RefreshFarmadocInventorySnapshotJob::dispatch($branchId);
+            }
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    /**
+     * Lo llama el job al terminar: permite encolar el siguiente refresco.
+     */
+    public function refreshFinished(int $branchId): void
+    {
+        Cache::forget(self::REFRESH_QUEUED_KEY.'.'.$branchId);
+    }
+
+    /**
+     * Última copia guardada (vigente o de respaldo) sin llamar a Farmadoc. Para leer existencias
+     * dentro de una transacción sin quedar esperando la red; null si nunca se consultó.
+     *
+     * @return array{branch_id: int|null, branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}|null
+     */
+    public function peek(int $branchId): ?array
+    {
+        $fresh = $this->cached(self::CACHE_KEY.'.'.$branchId, $branchId);
+
+        if ($fresh !== null && $fresh['rows'] !== []) {
+            return $fresh;
+        }
+
+        return $this->cached(self::STALE_CACHE_KEY.'.'.$branchId, $branchId) ?? $fresh;
+    }
+
     public function isConfigured(): bool
     {
         return $this->http->isConfigured();
@@ -96,10 +201,10 @@ final class FarmadocMeneGrandeInventoryClient
     /**
      * @return array{branch_id: int|null, branch_name: string|null, generated_at: string|null, fetched_at: string|null, rows: list<array<string, mixed>>, stale: bool, error: string|null}
      */
-    private function fetchAndStore(int $branchId): array
+    private function fetchAndStore(int $branchId, int $timeoutSeconds = self::TIMEOUT_SECONDS): array
     {
         try {
-            $normalized = FarmadocMeneGrandeInventory::normalize($this->request($branchId));
+            $normalized = FarmadocMeneGrandeInventory::normalize($this->request($branchId, $timeoutSeconds));
 
             if ($normalized['branch_id'] !== $branchId) {
                 throw new FarmadocException('Farmadoc respondió con el inventario de otra sucursal. Intente de nuevo.');
@@ -124,9 +229,9 @@ final class FarmadocMeneGrandeInventoryClient
     /**
      * @throws FarmadocException
      */
-    private function request(int $branchId): mixed
+    private function request(int $branchId, int $timeoutSeconds = self::TIMEOUT_SECONDS): mixed
     {
-        $response = $this->http->send('get', FarmadocMeneGrandeInventory::PATH, ['branch_id' => $branchId], self::TIMEOUT_SECONDS);
+        $response = $this->http->send('get', FarmadocMeneGrandeInventory::PATH, ['branch_id' => $branchId], $timeoutSeconds);
 
         if ($response['status'] < 200 || $response['status'] >= 300) {
             throw new FarmadocException(FarmadocMeneGrandeHttp::failureMessage($response['status'], $response['json'], 'Farmadoc no pudo entregar el inventario. Intente de nuevo en unos minutos.'), $response['status']);

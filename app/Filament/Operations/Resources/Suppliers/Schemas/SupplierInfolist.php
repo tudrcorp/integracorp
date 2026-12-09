@@ -125,7 +125,7 @@ class SupplierInfolist
             'EN GESTION', 'EN GESTIÓN' => 'primary',
             'FINALIZADO' => 'success',
             'PENDIENTE' => 'warning',
-            'CANCELADA', 'CANCELADO' => 'danger',
+            'CANCELADA', 'CANCELADO', 'ANULADA' => 'danger',
             'CADUCADA' => 'danger',
             default => 'gray',
         };

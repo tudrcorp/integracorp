@@ -378,6 +378,7 @@ final class OperationServiceOrderProviderSummary
             'CANCELADA',
             'CANCELADO',
             OperationServiceOrderValidity::STATUS_EXPIRED,
+            ServiceOrderAnnulment::STATUS_ANNULLED,
         ], true);
     }
 

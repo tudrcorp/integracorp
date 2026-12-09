@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Observers\OperationServiceOrderFlowTraceObserver;
 use App\Observers\OperationServiceStatisticObserver;
+use App\Support\Operations\OperationServiceOrderValidity;
 use App\Support\Telemedicine\Scopes\HideDeletedTelemedicineCaseServiceOrdersScope;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Attributes\ScopedBy;
@@ -39,6 +40,11 @@ class OperationServiceOrder extends Model
         'administrative_status',
         'is_courtesy',
         'approved_at',
+        'validity_days',
+        'annulled_at',
+        'annulled_by',
+        'annulment_reason',
+        'annulment_snapshot',
         'appointment_at',
         'managed_by',
         'telemedicine_supplier_id',
@@ -68,6 +74,9 @@ class OperationServiceOrder extends Model
     {
         return [
             'approved_at' => 'datetime',
+            'validity_days' => 'integer',
+            'annulled_at' => 'datetime',
+            'annulment_snapshot' => 'array',
             'appointment_at' => 'datetime',
             'invoice_date' => 'date',
             'invoice_registration_date' => 'date',
@@ -147,6 +156,8 @@ class OperationServiceOrder extends Model
             if ($order->approved_at === null) {
                 $order->approved_at = now();
             }
+
+            OperationServiceOrderValidity::stampValidityDays($order);
 
             if (! Schema::hasColumn($order->getTable(), 'administrative_status')) {
                 return;

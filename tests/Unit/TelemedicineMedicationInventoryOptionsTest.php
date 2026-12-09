@@ -58,14 +58,18 @@ it('reconoce nombres reales de almacén aunque no coincidan con la clave canóni
         ->toBeFalse();
 });
 
-it('el formulario de consulta usa opciones filtradas de inventario de medicamentos', function (): void {
+it('el formulario de consulta lista el Inventario TDG de la sucursal (y el catálogo local para proveedores)', function (): void {
     $form = file_get_contents(
         dirname(__DIR__, 2).'/app/Filament/Telemedicina/Resources/TelemedicineConsultationPatients/Schemas/TelemedicineConsultationPatientForm.php'
     );
 
     expect($form)
-        ->toContain('TelemedicineMedicationInventoryOptions::optionsForCase')
-        ->toContain('TelemedicineMedicationInventoryOptions::searchOptionsForCase')
+        ->toContain('TelemedicineFarmadocMedicationPicker::coveredOptions')
+        ->toContain('TelemedicineFarmadocMedicationPicker::coveredSearch')
+        ->toContain('TelemedicineFarmadocMedicationPicker::uncoveredOptions')
+        ->toContain('TelemedicineMedicationPicker::uncoveredOptions')
+        ->toContain('TelemedicineMedicationPicker::uncoveredSearch')
+        ->toContain("Select::make('medicines')")
         ->toContain('->preload()')
         ->not->toContain('OperationInventory::all()->pluck');
 });

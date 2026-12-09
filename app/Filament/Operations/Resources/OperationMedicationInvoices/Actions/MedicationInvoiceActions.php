@@ -72,6 +72,23 @@ final class MedicationInvoiceActions
 
     public const MAX_EMAILS = 5;
 
+    /**
+     * Marcar como facturada sin N.º de siniestro está permitido, pero se avisa.
+     */
+    public static function warnIfMissingClaim(OperationMedicationInvoice $invoice): void
+    {
+        if (filled($invoice->claim_number)) {
+            return;
+        }
+
+        Notification::make()
+            ->title('Falta el N.º de siniestro')
+            ->body('La factura '.$invoice->displayNumber().' quedó facturada sin N.º de siniestro. Regístrelo en Acciones → «Registrar N.º de siniestro».')
+            ->warning()
+            ->persistent()
+            ->send();
+    }
+
     public static function previewPdf(): Action
     {
         return Action::make('preview_medication_invoice_pdf')
@@ -294,6 +311,10 @@ final class MedicationInvoiceActions
                     ->body($body)
                     ->success()
                     ->send();
+
+                if ($marksInvoiced) {
+                    self::warnIfMissingClaim($updated);
+                }
             });
     }
 
@@ -462,6 +483,8 @@ final class MedicationInvoiceActions
                     ->body('La factura '.$invoiced->displayNumber().' quedó FACTURADA. Falta registrar el pago.')
                     ->success()
                     ->send();
+
+                self::warnIfMissingClaim($invoiced);
             });
     }
 

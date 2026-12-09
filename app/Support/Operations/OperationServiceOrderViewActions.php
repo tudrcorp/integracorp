@@ -81,6 +81,15 @@ final class OperationServiceOrderViewActions
             return 'La orden '.ServiceOrderFlowTrace::orderLabel($record).' ya está '.self::normalizedStatus($record).' y no admite cambios.';
         }
 
+        return self::documentBlockReason($record);
+    }
+
+    /**
+     * Documentos que impiden cerrar o anular la orden: factura del proveedor en Cuentas por
+     * pagar o factura al paciente vigente. null si no hay ninguno.
+     */
+    public static function documentBlockReason(OperationServiceOrder $record): ?string
+    {
         if ($record->exists && OperationAccountsPayable::query()->notAnnulled()->where('operation_service_order_id', $record->getKey())->exists()) {
             return 'La orden '.ServiceOrderFlowTrace::orderLabel($record).' tiene una factura registrada en Cuentas por pagar. Revierta la factura antes de anularla o cancelarla.';
         }

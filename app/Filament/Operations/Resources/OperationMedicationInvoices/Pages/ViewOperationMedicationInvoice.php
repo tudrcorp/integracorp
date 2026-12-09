@@ -6,6 +6,7 @@ use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\Medica
 use App\Filament\Operations\Resources\OperationMedicationInvoices\OperationMedicationInvoiceResource;
 use App\Models\OperationMedicationInvoice;
 use App\Support\Filament\FilamentIosButton;
+use App\Support\Operations\TelemedicineCaseClaimNumber;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Resources\Pages\ViewRecord;
@@ -52,6 +53,8 @@ class ViewOperationMedicationInvoice extends ViewRecord
                 ])->dropdown(false),
                 ActionGroup::make([
                     MedicationInvoiceActions::setNumber()
+                        ->after(fn () => $this->refreshInvoice()),
+                    TelemedicineCaseClaimNumber::invoiceAction()
                         ->after(fn () => $this->refreshInvoice()),
                     MedicationInvoiceActions::changePayer()
                         ->after(fn () => $this->refreshInvoice()),

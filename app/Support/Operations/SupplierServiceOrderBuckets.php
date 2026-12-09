@@ -32,7 +32,7 @@ final class SupplierServiceOrderBuckets
     public const FINALIZED_STATUS = 'FINALIZADO';
 
     /** CANCELADO es heredado: el sistema guarda CANCELADA. */
-    public const CLOSED_UNFINISHED_STATUSES = ['CANCELADA', 'CANCELADO', OperationServiceOrderValidity::STATUS_EXPIRED];
+    public const CLOSED_UNFINISHED_STATUSES = ['CANCELADA', 'CANCELADO', OperationServiceOrderValidity::STATUS_EXPIRED, ServiceOrderAnnulment::STATUS_ANNULLED];
 
     /**
      * Orden de las pestañas y su rótulo.

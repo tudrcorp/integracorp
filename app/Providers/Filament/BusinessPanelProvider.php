@@ -209,10 +209,6 @@ class BusinessPanelProvider extends PanelProvider
             ->defaultAvatarProvider(BoringAvatarsProvider::class)
             ->viteTheme('resources/css/filament/admin/theme.css')
             ->renderHook(
-                PanelsRenderHook::SIDEBAR_NAV_END,
-                fn () => view('filament.business.partials.sidebar-navigation-accordion-script')
-            )
-            ->renderHook(
                 PanelsRenderHook::BODY_END,
                 fn () => view('filament.business.partials.affiliation-documents-panel-script')
             )

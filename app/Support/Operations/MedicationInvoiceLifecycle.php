@@ -618,7 +618,7 @@ final class MedicationInvoiceLifecycle
 
         self::syncReceivable($locked, OperationAccountsReceivable::STATUS_ANNULLED, $userName);
 
-        $orderActive = $order !== null && ! in_array(mb_strtoupper(trim((string) $order->status)), ['CANCELADA', 'CANCELADO', 'CADUCADA'], true);
+        $orderActive = $order !== null && ! in_array(mb_strtoupper(trim((string) $order->status)), ['CANCELADA', 'CANCELADO', 'CADUCADA', 'ANULADA'], true);
         $description = 'Factura '.$locked->displayNumber().' ('.mb_strtolower(OperationMedicationInvoice::typeLabel($locked->invoice_type)).') anulada por '.$userName.'. Motivo: '.$reason.'.'
             .($orderActive
                 ? ' La orden '.($order->order_number ?: '#'.$order->getKey()).' sigue activa: si el servicio ya no se realizará, cancélela o anúlela.'

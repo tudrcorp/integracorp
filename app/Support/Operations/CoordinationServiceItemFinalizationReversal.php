@@ -52,7 +52,7 @@ final class CoordinationServiceItemFinalizationReversal
     /**
      * @var list<string>
      */
-    private const CLOSED_ORDER_STATUSES = ['FINALIZADO', 'CANCELADA', 'CANCELADO', 'CADUCADA'];
+    private const CLOSED_ORDER_STATUSES = ['FINALIZADO', 'CANCELADA', 'CANCELADO', 'CADUCADA', 'ANULADA'];
 
     public static function userCanReverse(): bool
     {

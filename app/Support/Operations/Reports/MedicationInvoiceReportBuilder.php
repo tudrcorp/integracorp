@@ -6,11 +6,15 @@ namespace App\Support\Operations\Reports;
 
 use App\Enums\OperationReportType;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\OperationMedicationInvoiceResource;
+use App\Models\OperationCoordinationService;
 use App\Models\OperationMedicationInvoice;
 use App\Models\OperationMedicationInvoiceItem;
+use App\Models\OperationServiceOrder;
 use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
+use App\Support\Operations\CoordinationServiceQuoteManager;
 use App\Support\Operations\MedicationInvoiceLifecycle;
+use App\Support\Operations\MedicationInvoicePayerChange;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -18,9 +22,11 @@ use Illuminate\Database\Eloquent\Builder;
  * Reporte de facturas a pacientes: el mismo para la acción masiva de la tabla y para el
  * Generador de reportes de Operaciones.
  *
- * Una fila por factura y la totalización al pie. Las anuladas se listan (dejan traza) pero no
+ * Primero un resumen por estatus (facturas, líneas, unidades, US$ y Bs., con su TOTAL) y luego
+ * una fila por factura con la totalización al pie. Las anuladas se listan (dejan traza) pero no
  * suman al total. Parte de la consulta del recurso, así que un usuario de proveedor nunca ve
- * más facturas que en la tabla. Tres consultas en total: las filas (cursor) y dos agregadas.
+ * más facturas que en la tabla. Tres consultas en total: las filas (cursor, con orden y
+ * referencia en subconsultas) y dos agregadas por estatus.
  */
 final class MedicationInvoiceReportBuilder
 {
@@ -32,7 +38,7 @@ final class MedicationInvoiceReportBuilder
      *
      * @var list<int>
      */
-    private const PDF_COLUMNS = [0, 1, 2, 3, 5, 7, 9, 10, 12];
+    private const PDF_COLUMNS = [0, 2, 3, 6, 9, 10, 11, 14, 16];
 
     public static function allows(): bool
     {
@@ -83,8 +89,21 @@ final class MedicationInvoiceReportBuilder
         $rowsQuery = self::query($filters)
             ->select([
                 'operation_medication_invoices.id', 'invoice_number', 'manual_invoice_number', 'issued_at', 'patient_name', 'patient_identification',
-                'case_code', 'operation_coordination_service_id', 'status', 'invoice_type', 'total_usd', 'bcv_rate', 'total_ves',
+                'payer_type', 'payer_name', 'case_code', 'claim_number', 'operation_coordination_service_id', 'operation_service_order_id',
+                'operation_quote_generator_id', 'status', 'invoice_type', 'total_usd', 'bcv_rate', 'total_ves',
                 'issued_by_name', 'paid_at', 'payment_method', 'payment_reference',
+            ])
+            ->addSelect([
+                'report_order_number' => OperationServiceOrder::query()
+                    ->withoutGlobalScopes()
+                    ->select('order_number')
+                    ->whereColumn('operation_service_orders.id', 'operation_medication_invoices.operation_service_order_id')
+                    ->limit(1),
+                'report_case_reference' => OperationCoordinationService::query()
+                    ->withoutGlobalScopes()
+                    ->select('reference_number')
+                    ->whereColumn('operation_coordination_services.id', 'operation_medication_invoices.operation_coordination_service_id')
+                    ->limit(1),
             ])
             ->withCount('items')
             ->withSum('items as units', 'quantity')
@@ -97,14 +116,20 @@ final class MedicationInvoiceReportBuilder
 
         $rows = (static function () use ($rowsQuery): Generator {
             foreach ($rowsQuery->cursor() as $invoice) {
+                $payerType = MedicationInvoicePayerChange::currentType($invoice);
+
                 yield [
                     $invoice->displayNumber(),
                     OperationMedicationInvoice::typeLabel($invoice->invoice_type),
                     $invoice->issued_at?->format('d/m/Y H:i'),
                     (string) $invoice->patient_name,
                     $invoice->patient_identification,
+                    MedicationInvoicePayerChange::currentName($invoice).($payerType === OperationMedicationInvoice::PAYER_CORPORATE ? ' (grupo corporativo)' : ''),
                     $invoice->case_code,
-                    $invoice->operation_coordination_service_id ? '#'.$invoice->operation_coordination_service_id : null,
+                    filled($invoice->report_case_reference) ? (string) $invoice->report_case_reference : null,
+                    filled($invoice->claim_number) ? (string) $invoice->claim_number : null,
+                    filled($invoice->report_order_number) ? (string) $invoice->report_order_number : null,
+                    $invoice->operation_quote_generator_id ? CoordinationServiceQuoteManager::formatCoordinationQuoteNumber((int) $invoice->operation_quote_generator_id) : null,
                     MedicationInvoiceLifecycle::statusLabel($invoice->status),
                     (int) $invoice->items_count,
                     (int) $invoice->units,
@@ -123,10 +148,14 @@ final class MedicationInvoiceReportBuilder
 
         return new OperationReportData(
             title: $type->label(),
-            headings: ['N.º factura', 'Tipo', 'Emisión', 'Paciente', 'Cédula', 'Caso', 'Servicio médico', 'Estado', 'Líneas', 'Unidades', 'Total (US$)', 'Tasa BCV', 'Total (Bs.)', 'Emitida por', 'Cobrada el', 'Forma de pago', 'Referencia'],
+            headings: [
+                'N.º factura', 'Tipo', 'Emisión', 'Paciente', 'Cédula', 'A nombre de', 'N.º de caso', 'Referencia del caso', 'N.º de siniestro',
+                'N.º orden de servicio', 'N.º cotización', 'Estado', 'Líneas', 'Unidades', 'Total (US$)', 'Tasa BCV', 'Total (Bs.)',
+                'Emitida por', 'Cobrada el', 'Forma de pago', 'Referencia de pago',
+            ],
             rows: $rows,
             totals: $summary['count'] === 0 ? null : [
-                'TOTAL (sin anuladas)', '', '', '', '', '', '',
+                'TOTAL (sin anuladas)', '', '', '', '', '', '', '', '', '', '',
                 $valid.' '.($valid === 1 ? 'factura' : 'facturas'),
                 $summary['lines'],
                 $summary['units'],
@@ -135,65 +164,120 @@ final class MedicationInvoiceReportBuilder
                 $summary['total_ves'],
                 '', '', '', '',
             ],
-            numericColumns: [8, 9, 10, 11, 12],
+            numericColumns: [12, 13, 14, 15, 16],
             criteria: [...self::criteria($filters), ...self::summaryLines($summary)],
             pdfColumns: self::PDF_COLUMNS,
             totalRows: $summary['count'],
+            leadingSections: $summary['count'] === 0 ? [] : [self::statusSection($summary)],
+            detailTitle: 'Detalle de facturas',
         );
     }
 
     /**
-     * Totales: una consulta agregada por facturas y otra por sus líneas. Montos y unidades excluyen las anuladas.
+     * Totales: una consulta agrupada por estatus para las facturas y otra para sus líneas.
+     * Montos, líneas y unidades del total excluyen las anuladas; `by_status` las trae aparte.
      *
-     * @return array{count: int, annulled_count: int, pending_count: int, invoiced_count: int, paid_count: int, pending_usd: float, invoiced_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int}
+     * @return array{count: int, annulled_count: int, pending_count: int, invoiced_count: int, paid_count: int, pending_usd: float, invoiced_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int, by_status: array<string, array{count: int, lines: int, units: int, usd: float, ves: float}>}
      */
     public static function summary(OperationReportFilters $filters): array
     {
         $annulled = OperationMedicationInvoice::STATUS_ANNULLED;
-        $pending = OperationMedicationInvoice::STATUS_PENDING_PAYMENT;
-        $invoiced = OperationMedicationInvoice::STATUS_INVOICED;
-        $paid = OperationMedicationInvoice::STATUS_PAID;
         $invoiceIds = self::query($filters)->select('operation_medication_invoices.id');
 
-        $row = OperationMedicationInvoice::query()
+        $invoiceRows = OperationMedicationInvoice::query()
             ->whereIn('id', $invoiceIds)
             ->toBase()
-            ->selectRaw('COUNT(*) AS total_count')
-            ->selectRaw('SUM(status = ?) AS annulled_count', [$annulled])
-            ->selectRaw('SUM(status = ?) AS pending_count', [$pending])
-            ->selectRaw('SUM(status = ?) AS invoiced_count', [$invoiced])
-            ->selectRaw('SUM(status = ?) AS paid_count', [$paid])
-            ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS pending_usd', [$pending])
-            ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS invoiced_usd', [$invoiced])
-            ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS paid_usd', [$paid])
-            ->selectRaw('COALESCE(SUM(CASE WHEN status = ? THEN total_usd END), 0) AS annulled_usd', [$annulled])
-            ->selectRaw('COALESCE(SUM(CASE WHEN status <> ? THEN total_usd END), 0) AS sum_usd', [$annulled])
-            ->selectRaw('COALESCE(SUM(CASE WHEN status <> ? THEN total_ves END), 0) AS sum_ves', [$annulled])
-            ->first();
+            ->select('status')
+            ->selectRaw('COUNT(*) AS invoice_count')
+            ->selectRaw('COALESCE(SUM(total_usd), 0) AS sum_usd')
+            ->selectRaw('COALESCE(SUM(total_ves), 0) AS sum_ves')
+            ->groupBy('status')
+            ->get();
 
-        $items = OperationMedicationInvoiceItem::query()
-            ->whereIn('operation_medication_invoice_id', self::query($filters)
-                ->where('operation_medication_invoices.status', '<>', $annulled)
-                ->select('operation_medication_invoices.id'))
+        $itemRows = OperationMedicationInvoiceItem::query()
+            ->join('operation_medication_invoices as report_invoice', 'report_invoice.id', '=', 'operation_medication_invoice_items.operation_medication_invoice_id')
+            ->whereIn('report_invoice.id', self::query($filters)->select('operation_medication_invoices.id'))
             ->toBase()
+            ->select('report_invoice.status')
             ->selectRaw('COUNT(*) AS sum_lines')
-            ->selectRaw('COALESCE(SUM(quantity), 0) AS sum_units')
-            ->first();
+            ->selectRaw('COALESCE(SUM(operation_medication_invoice_items.quantity), 0) AS sum_units')
+            ->groupBy('report_invoice.status')
+            ->get()
+            ->keyBy('status');
+
+        $byStatus = [];
+
+        foreach (array_keys(self::statusOptions()) as $status) {
+            $byStatus[$status] = ['count' => 0, 'lines' => 0, 'units' => 0, 'usd' => 0.0, 'ves' => 0.0];
+        }
+
+        foreach ($invoiceRows as $row) {
+            $status = (string) $row->status;
+            $items = $itemRows->get($status);
+
+            $byStatus[$status] = [
+                'count' => (int) $row->invoice_count,
+                'lines' => (int) ($items->sum_lines ?? 0),
+                'units' => (int) ($items->sum_units ?? 0),
+                'usd' => round((float) $row->sum_usd, 2),
+                'ves' => round((float) $row->sum_ves, 2),
+            ];
+        }
+
+        $valid = array_filter($byStatus, static fn (string $status): bool => $status !== $annulled, ARRAY_FILTER_USE_KEY);
+        $sum = static fn (array $rows, string $key): float|int => array_sum(array_column($rows, $key));
 
         return [
-            'count' => (int) ($row->total_count ?? 0),
-            'annulled_count' => (int) ($row->annulled_count ?? 0),
-            'pending_count' => (int) ($row->pending_count ?? 0),
-            'invoiced_count' => (int) ($row->invoiced_count ?? 0),
-            'paid_count' => (int) ($row->paid_count ?? 0),
-            'pending_usd' => round((float) ($row->pending_usd ?? 0), 2),
-            'invoiced_usd' => round((float) ($row->invoiced_usd ?? 0), 2),
-            'paid_usd' => round((float) ($row->paid_usd ?? 0), 2),
-            'annulled_usd' => round((float) ($row->annulled_usd ?? 0), 2),
-            'total_usd' => round((float) ($row->sum_usd ?? 0), 2),
-            'total_ves' => round((float) ($row->sum_ves ?? 0), 2),
-            'lines' => (int) ($items->sum_lines ?? 0),
-            'units' => (int) ($items->sum_units ?? 0),
+            'count' => (int) $sum($byStatus, 'count'),
+            'annulled_count' => $byStatus[$annulled]['count'],
+            'pending_count' => $byStatus[OperationMedicationInvoice::STATUS_PENDING_PAYMENT]['count'],
+            'invoiced_count' => $byStatus[OperationMedicationInvoice::STATUS_INVOICED]['count'],
+            'paid_count' => $byStatus[OperationMedicationInvoice::STATUS_PAID]['count'],
+            'pending_usd' => $byStatus[OperationMedicationInvoice::STATUS_PENDING_PAYMENT]['usd'],
+            'invoiced_usd' => $byStatus[OperationMedicationInvoice::STATUS_INVOICED]['usd'],
+            'paid_usd' => $byStatus[OperationMedicationInvoice::STATUS_PAID]['usd'],
+            'annulled_usd' => $byStatus[$annulled]['usd'],
+            'total_usd' => round((float) $sum($valid, 'usd'), 2),
+            'total_ves' => round((float) $sum($valid, 'ves'), 2),
+            'lines' => (int) $sum($valid, 'lines'),
+            'units' => (int) $sum($valid, 'units'),
+            'by_status' => $byStatus,
+        ];
+    }
+
+    /**
+     * Resumen por estatus: solo los estatus con facturas; las anuladas se muestran pero no suman.
+     *
+     * @param  array{by_status: array<string, array{count: int, lines: int, units: int, usd: float, ves: float}>, count: int, annulled_count: int, lines: int, units: int, total_usd: float, total_ves: float}  $summary
+     * @return array{title: string, headings: list<string>, rows: list<list<scalar|null>>, totals: list<scalar|null>, numericColumns: list<int>}
+     */
+    private static function statusSection(array $summary): array
+    {
+        $rows = [];
+
+        foreach ($summary['by_status'] as $status => $row) {
+            if ($row['count'] === 0) {
+                continue;
+            }
+
+            $label = self::statusOptions()[$status] ?? MedicationInvoiceLifecycle::statusLabel($status);
+
+            $rows[] = [
+                $status === OperationMedicationInvoice::STATUS_ANNULLED ? $label.' (no suma)' : $label,
+                $row['count'],
+                $row['lines'],
+                $row['units'],
+                $row['usd'],
+                $row['ves'],
+            ];
+        }
+
+        return [
+            'title' => 'Resumen por estatus',
+            'headings' => ['Estatus', 'Facturas', 'Líneas', 'Unidades', 'Total (US$)', 'Total (Bs.)'],
+            'rows' => $rows,
+            'totals' => ['TOTAL (sin anuladas)', $summary['count'] - $summary['annulled_count'], $summary['lines'], $summary['units'], $summary['total_usd'], $summary['total_ves']],
+            'numericColumns' => [1, 2, 3, 4, 5],
         ];
     }
 
@@ -221,7 +305,7 @@ final class MedicationInvoiceReportBuilder
     }
 
     /**
-     * @param  array{count: int, annulled_count: int, pending_count: int, invoiced_count: int, paid_count: int, pending_usd: float, invoiced_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int}  $summary
+     * @param  array{count: int, annulled_count: int, pending_count: int, invoiced_count: int, paid_count: int, pending_usd: float, invoiced_usd: float, paid_usd: float, annulled_usd: float, total_usd: float, total_ves: float, lines: int, units: int, by_status: array<string, array{count: int, lines: int, units: int, usd: float, ves: float}>}  $summary
      * @return list<string>
      */
     private static function summaryLines(array $summary): array

@@ -9,20 +9,29 @@ use App\Models\OperationServiceOrderSetting;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
  * Vigencia y caducidad de las órdenes de servicio.
  *
  * Si las órdenes caducan y en cuántos días lo decide la configuración de
- * Operaciones → Parámetros de órdenes (OperationServiceOrderSetting). Con la
- * caducidad apagada ninguna orden abierta vence ni muestra cuenta regresiva; las
- * que ya quedaron CADUCADAS siguen así.
+ * Operaciones → Parámetros de órdenes (OperationServiceOrderSetting): un plazo para
+ * medicamentos y otro para laboratorios, estudios y especialistas. Cada orden guarda
+ * al crearse el plazo que le tocó (`operation_service_orders.validity_days`), así que
+ * cambiar los parámetros solo afecta a las órdenes nuevas; las anteriores (NULL)
+ * siguen con el plazo general. Con la caducidad apagada ninguna orden abierta vence
+ * ni muestra cuenta regresiva; las que ya quedaron CADUCADAS siguen así.
  */
 final class OperationServiceOrderValidity
 {
     /** Regla histórica: vale mientras no haya configuración guardada o no se pueda leer. */
     public const DEFAULT_VALIDITY_DAYS = 10;
+
+    /** Plazo inicial de las órdenes de medicamentos. */
+    public const DEFAULT_MEDICATION_VALIDITY_DAYS = 8;
+
+    public const SERVICE_TYPE_MEDICATIONS = 'MEDICAMENTOS';
 
     public const MIN_VALIDITY_DAYS = 1;
 
@@ -37,16 +46,18 @@ final class OperationServiceOrderValidity
     private const SETTINGS_TTL_SECONDS = 30;
 
     /**
-     * @var array{enabled: bool, days: int}|null
+     * @var array{enabled: bool, days: int, medication_days: int}|null
      */
     private static ?array $settings = null;
 
     private static int $settingsLoadedAt = 0;
 
     /**
-     * @var array{enabled: bool, days: int}|null
+     * @var array{enabled: bool, days: int, medication_days: int}|null
      */
     private static ?array $settingsOverride = null;
+
+    private static ?bool $orderColumnAvailable = null;
 
     public const STATUS_EXPIRED = 'CADUCADA';
 
@@ -55,9 +66,82 @@ final class OperationServiceOrderValidity
         return self::settings()['enabled'];
     }
 
+    /**
+     * Plazo general: laboratorios, estudios, especialistas, cualquier otro tipo y las
+     * órdenes creadas antes de existir el plazo por orden.
+     */
     public static function validityDays(): int
     {
         return self::settings()['days'];
+    }
+
+    public static function medicationValidityDays(): int
+    {
+        return self::settings()['medication_days'];
+    }
+
+    /**
+     * Plazo que le corresponde a una orden nueva según su tipo de servicio.
+     */
+    public static function validityDaysForServiceType(?string $serviceType): int
+    {
+        return mb_strtoupper(trim((string) $serviceType)) === self::SERVICE_TYPE_MEDICATIONS
+            ? self::medicationValidityDays()
+            : self::validityDays();
+    }
+
+    /**
+     * Plazo de una orden: el que quedó fijado al crearla o, si es anterior, el general.
+     */
+    public static function orderValidityDays(OperationServiceOrder $order): int
+    {
+        $attributes = $order->getAttributes();
+        $days = $attributes['validity_days'] ?? null;
+
+        return is_numeric($days) && (int) $days > 0
+            ? self::clampDays((int) $days)
+            : self::validityDays();
+    }
+
+    /**
+     * Fija el plazo al crear la orden. No pisa un valor explícito.
+     */
+    public static function stampValidityDays(OperationServiceOrder $order): void
+    {
+        if (! self::orderColumnAvailable()) {
+            return;
+        }
+
+        if (is_numeric($order->getAttributes()['validity_days'] ?? null)) {
+            return;
+        }
+
+        $order->setAttribute('validity_days', self::validityDaysForServiceType($order->service_type));
+    }
+
+    /**
+     * Resumen de la regla vigente para textos y reportes.
+     */
+    public static function rulesSummary(): string
+    {
+        return sprintf(
+            'medicamentos %d día(s); laboratorios, estudios y especialistas %d día(s)',
+            self::medicationValidityDays(),
+            self::validityDays(),
+        );
+    }
+
+    private static function orderColumnAvailable(): bool
+    {
+        if (self::$orderColumnAvailable !== null) {
+            return self::$orderColumnAvailable;
+        }
+
+        try {
+            return self::$orderColumnAvailable = Schema::hasColumn('operation_service_orders', 'validity_days');
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public static function clampDays(int $days): int
@@ -78,17 +162,21 @@ final class OperationServiceOrderValidity
     /**
      * Fija la configuración sin tocar la base (pruebas). null vuelve a leerla.
      */
-    public static function overrideSettings(?bool $enabled, ?int $days = null): void
+    public static function overrideSettings(?bool $enabled, ?int $days = null, ?int $medicationDays = null): void
     {
         self::$settingsOverride = $enabled === null
             ? null
-            : ['enabled' => $enabled, 'days' => self::clampDays($days ?? self::DEFAULT_VALIDITY_DAYS)];
+            : [
+                'enabled' => $enabled,
+                'days' => self::clampDays($days ?? self::DEFAULT_VALIDITY_DAYS),
+                'medication_days' => self::clampDays($medicationDays ?? self::DEFAULT_MEDICATION_VALIDITY_DAYS),
+            ];
 
         self::flushSettings();
     }
 
     /**
-     * @return array{enabled: bool, days: int}
+     * @return array{enabled: bool, days: int, medication_days: int}
      */
     private static function settings(): array
     {
@@ -100,13 +188,17 @@ final class OperationServiceOrderValidity
             return self::$settings;
         }
 
-        $settings = ['enabled' => true, 'days' => self::DEFAULT_VALIDITY_DAYS];
+        $settings = ['enabled' => true, 'days' => self::DEFAULT_VALIDITY_DAYS, 'medication_days' => self::DEFAULT_MEDICATION_VALIDITY_DAYS];
 
         try {
             $row = OperationServiceOrderSetting::query()->orderBy('id')->first();
 
             if ($row instanceof OperationServiceOrderSetting) {
-                $settings = ['enabled' => (bool) $row->expiration_enabled, 'days' => $row->validityDays()];
+                $settings = [
+                    'enabled' => (bool) $row->expiration_enabled,
+                    'days' => $row->validityDays(),
+                    'medication_days' => $row->medicationValidityDays(),
+                ];
             }
         } catch (Throwable) {
             // Sin base o sin la tabla todavía: se mantiene la regla histórica.
@@ -127,6 +219,7 @@ final class OperationServiceOrderValidity
             'CANCELADA',
             'CANCELADO',
             self::STATUS_EXPIRED,
+            ServiceOrderAnnulment::STATUS_ANNULLED,
         ];
     }
 
@@ -153,7 +246,7 @@ final class OperationServiceOrderValidity
             return null;
         }
 
-        return $approvedAt->copy()->addDays(self::validityDays())->endOfDay();
+        return $approvedAt->copy()->addDays(self::orderValidityDays($order))->endOfDay();
     }
 
     public static function isSubjectToExpiration(OperationServiceOrder $order): bool
@@ -368,36 +461,76 @@ final class OperationServiceOrderValidity
     }
 
     /**
-     * Órdenes abiertas que ya superaron el plazo de `$days` días. Una orden vence al
-     * terminar el día `aprobación + días`, así que caduca si se aprobó antes del
-     * inicio del día `hoy − días`.
+     * Órdenes abiertas que ya superaron su plazo. Una orden vence al terminar el día
+     * `aprobación + días`, así que caduca si se aprobó antes del inicio del día
+     * `hoy − días`. Cada orden usa el plazo que quedó fijado al crearla; las anteriores
+     * (sin plazo propio) usan `$legacyDays`.
      *
      * @return Builder<OperationServiceOrder>
      */
-    public static function overdueQuery(int $days): Builder
+    public static function overdueQuery(int $legacyDays): Builder
     {
-        $cutoff = now()->startOfDay()->subDays(self::clampDays($days));
-
-        return OperationServiceOrder::query()
+        $query = OperationServiceOrder::query()
             ->whereNotIn('status', self::closedStatuses())
             ->whereNotNull('status')
-            ->where('status', '!=', '')
-            ->where(function (Builder $query) use ($cutoff): void {
-                $query
-                    ->where(function (Builder $inner) use ($cutoff): void {
-                        $inner->whereNotNull('approved_at')
-                            ->where('approved_at', '<', $cutoff);
-                    })
-                    ->orWhere(function (Builder $inner) use ($cutoff): void {
-                        $inner->whereNull('approved_at')
-                            ->where('created_at', '<', $cutoff);
-                    });
+            ->where('status', '!=', '');
+
+        if (! self::orderColumnAvailable()) {
+            return self::whereApprovedBefore($query, self::cutoffFor($legacyDays));
+        }
+
+        $snapshotDays = (clone $query)
+            ->whereNotNull('validity_days')
+            ->distinct()
+            ->pluck('validity_days')
+            ->map(static fn (mixed $days): int => (int) $days)
+            ->filter(static fn (int $days): bool => $days > 0)
+            ->values()
+            ->all();
+
+        return $query->where(function (Builder $outer) use ($legacyDays, $snapshotDays): void {
+            $outer->where(function (Builder $legacy) use ($legacyDays): void {
+                $legacy->whereNull('validity_days');
+                self::whereApprovedBefore($legacy, self::cutoffFor($legacyDays));
             });
+
+            foreach ($snapshotDays as $days) {
+                $outer->orWhere(function (Builder $own) use ($days): void {
+                    $own->where('validity_days', $days);
+                    self::whereApprovedBefore($own, self::cutoffFor($days));
+                });
+            }
+        });
+    }
+
+    private static function cutoffFor(int $days): Carbon
+    {
+        return now()->startOfDay()->subDays(self::clampDays($days));
     }
 
     /**
-     * Cuántas órdenes abiertas caducarían con un plazo de `$days` días (para avisar
-     * antes de guardar un plazo más corto).
+     * @param  Builder<OperationServiceOrder>  $query
+     * @return Builder<OperationServiceOrder>
+     */
+    private static function whereApprovedBefore(Builder $query, Carbon $cutoff): Builder
+    {
+        return $query->where(function (Builder $query) use ($cutoff): void {
+            $query
+                ->where(function (Builder $inner) use ($cutoff): void {
+                    $inner->whereNotNull('approved_at')
+                        ->where('approved_at', '<', $cutoff);
+                })
+                ->orWhere(function (Builder $inner) use ($cutoff): void {
+                    $inner->whereNull('approved_at')
+                        ->where('created_at', '<', $cutoff);
+                });
+        });
+    }
+
+    /**
+     * Cuántas órdenes abiertas caducarían si el plazo general fuera `$days` días (para
+     * avisar antes de guardar). Solo el plazo general mueve órdenes ya emitidas: las
+     * anteriores al plazo por orden; las demás conservan el suyo.
      */
     public static function countOverdueWith(int $days): int
     {

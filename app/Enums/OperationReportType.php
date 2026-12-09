@@ -104,7 +104,7 @@ enum OperationReportType: string
             self::InventoryConsumption => 'Unidades consumidas por producto y motivo, con promedio diario.',
             self::InventoryIdle => 'Productos con existencia que no tuvieron salidas en el periodo.',
             self::InventoryReconciliation => 'Diferencias entre almacén, ficha de inventario y movimientos registrados.',
-            self::MedicationInvoices => 'Facturas al paciente por lo no cubierto (medicamentos, laboratorios, estudios, especialistas), con totales por cobrar y cobrados.',
+            self::MedicationInvoices => 'Facturas al paciente por lo no cubierto: resumen por estatus con su total, más el detalle de cada factura con caso, referencia, orden de servicio y cotización.',
             self::CaseMedications => 'Medicamentos asignados por el médico a cada caso: detalle (sin indicaciones), cobertura, costos de cotización y de orden de servicio, más conciliación por caso y paciente.',
             self::MedicationDeliveries => 'Una orden de medicamentos por fila: emisión, entrega y cuánto se tardó, con las pendientes y el promedio de entrega.',
             self::ServiceOrdersByStatus => 'Resumen por estatus y documento del aliado, con costo y precio de venta, más el detalle de cada orden.',

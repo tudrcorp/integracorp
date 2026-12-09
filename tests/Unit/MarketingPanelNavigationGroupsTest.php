@@ -24,11 +24,12 @@ it('grupo MARKETING tiene icono en la navegacion', function (): void {
 
 it('panel de marketing registra acordeon en sidebar', function (): void {
     $provider = file_get_contents(__DIR__.'/../../app/Providers/Filament/MarketingPanelProvider.php');
-    $script = file_get_contents(__DIR__.'/../../resources/views/filament/marketing/partials/sidebar-navigation-accordion-script.blade.php');
+    $appProvider = file_get_contents(__DIR__.'/../../app/Providers/AppServiceProvider.php');
+    $sharedScript = file_get_contents(__DIR__.'/../../resources/views/filament/panels/partials/sidebar-navigation-accordion-script.blade.php');
 
     expect($provider)->toContain('MarketingPanelNavigationGroups::definitions()')
-        ->and($provider)->toContain('sidebar-navigation-accordion-script')
-        ->and($provider)->toContain('PanelsRenderHook::SIDEBAR_NAV_END')
+        ->and($provider)->not->toContain('sidebar-navigation-accordion-script')
+        ->and($appProvider)->toContain("PanelsRenderHook::SIDEBAR_NAV_END, fn (): string => view('filament.panels.partials.sidebar-navigation-accordion-script')")
         ->and($provider)->toContain('sidebarCollapsibleOnDesktop')
-        ->and($script)->toContain('marketingNavigationAccordionV1');
+        ->and($sharedScript)->toContain('toggleCollapsedGroup');
 });

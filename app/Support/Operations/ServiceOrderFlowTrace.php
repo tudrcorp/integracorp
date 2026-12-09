@@ -39,6 +39,12 @@ final class ServiceOrderFlowTrace
 
     public const ORDER_EXPIRED = 'ORDER_EXPIRED';
 
+    public const ORDER_EXPIRATION_EXTENDED = 'ORDER_EXPIRATION_EXTENDED';
+
+    public const ORDER_ANNULLED = 'ORDER_ANNULLED';
+
+    public const ORDER_ANNULMENT_REVERSED = 'ORDER_ANNULMENT_REVERSED';
+
     public const ORDER_FINALIZED = 'ORDER_FINALIZED';
 
     public const ORDER_STATUS_CHANGED = 'ORDER_STATUS_CHANGED';
@@ -244,13 +250,13 @@ final class ServiceOrderFlowTrace
         $event = self::tableExists() && $order->exists
             ? OperationServiceFlowEvent::query()
                 ->where('operation_service_order_id', $order->getKey())
-                ->whereIn('event', [self::ORDER_VOIDED, self::ORDER_CANCELLED, self::ORDER_EXPIRED])
+                ->whereIn('event', [self::ORDER_VOIDED, self::ORDER_CANCELLED, self::ORDER_EXPIRED, self::ORDER_ANNULLED])
                 ->latest('id')
                 ->first()
             : null;
 
         $stamp = match (true) {
-            $event?->event === self::ORDER_VOIDED => 'ANULADA',
+            $event?->event === self::ORDER_VOIDED, $status === ServiceOrderAnnulment::STATUS_ANNULLED => 'ANULADA',
             $status === OperationServiceOrderValidity::STATUS_EXPIRED => 'CADUCADA',
             default => 'CANCELADA',
         };
@@ -325,6 +331,9 @@ final class ServiceOrderFlowTrace
             self::ORDER_VOIDED => ['Orden anulada por error', $amber],
             self::ORDER_CANCELLED => ['Orden cancelada', $red],
             self::ORDER_EXPIRED => ['Orden caducada', $gray],
+            self::ORDER_EXPIRATION_EXTENDED => ['Vigencia extendida', $green],
+            self::ORDER_ANNULLED => ['Orden anulada', $red],
+            self::ORDER_ANNULMENT_REVERSED => ['Anulación revertida', $green],
             self::ORDER_FINALIZED => ['Orden finalizada', $green],
             self::ORDER_STATUS_CHANGED => ['Cambio de estado', $blue],
             self::ORDER_PROVIDER_CHANGED => ['Cambio de proveedor', $amber],

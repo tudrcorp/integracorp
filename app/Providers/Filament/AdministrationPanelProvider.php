@@ -147,10 +147,6 @@ class AdministrationPanelProvider extends PanelProvider
                 fn () => view('filament.panels.internal-quick-nav')
             )
             ->renderHook(
-                PanelsRenderHook::SIDEBAR_NAV_END,
-                fn () => view('filament.administration.partials.sidebar-navigation-accordion-script')
-            )
-            ->renderHook(
                 PanelsRenderHook::BODY_END,
                 fn (): string => view('filament.administration.partials.aviso-cobro-panel-script')->render(),
             )

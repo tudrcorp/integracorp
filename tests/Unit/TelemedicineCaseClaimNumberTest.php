@@ -25,8 +25,8 @@ use Livewire\Livewire;
 uses(Tests\TestCase::class);
 
 /**
- * N.º de siniestro del caso (obligatorio para facturar) y factura con el formato de Tu Dr. en
- * Casa. Escribe dentro de una transacción que siempre se revierte.
+ * N.º de siniestro del caso (obligatorio en «Gestionar servicio», opcional al aprobar una
+ * cotización con factura) y factura con el formato de Tu Dr. en Casa. Escribe dentro de una transacción que siempre se revierte.
  */
 beforeEach(function (): void {
     DB::beginTransaction();
@@ -54,7 +54,7 @@ it('normaliza el N.º de siniestro y rechaza los que no sirven', function (): vo
         ->and(TelemedicineCaseClaimNumber::problem(str_repeat('1', 61)))->toContain('60');
 });
 
-it('registra el siniestro en el caso y lo deja en la bitácora; corregirlo exige motivo', function (): void {
+it('registra el siniestro en el caso y lo deja en la bitácora; editarlo exige nota', function (): void {
     $observations = ObservationCase::query()->where('telemedicine_case_id', $this->case->getKey())->count();
 
     TelemedicineCaseClaimNumber::set($this->case, '2026-00123456', null, $this->user);
@@ -62,17 +62,21 @@ it('registra el siniestro en el caso y lo deja en la bitácora; corregirlo exige
     expect($this->case->claim_number)->toBe('2026-00123456')
         ->and($this->case->claim_number_set_by_name)->toBe('QA SINIESTROS')
         ->and(ObservationCase::query()->where('telemedicine_case_id', $this->case->getKey())->count())->toBe($observations + 1)
-        ->and(fn () => TelemedicineCaseClaimNumber::set($this->case, '2026-00999999', '', $this->user))->toThrow(MedicationInvoiceException::class, 'motivo')
+        ->and(fn () => TelemedicineCaseClaimNumber::set($this->case, '2026-00999999', '', $this->user))->toThrow(MedicationInvoiceException::class, 'nota de la edición')
+        ->and(fn () => TelemedicineCaseClaimNumber::set($this->case, '2026-00999999', 'abc', $this->user))->toThrow(MedicationInvoiceException::class, 'nota de la edición')
         ->and(fn () => TelemedicineCaseClaimNumber::set($this->case, '2026-00123456', 'mismo', $this->user))->toThrow(MedicationInvoiceException::class, 'ya tiene');
 
-    TelemedicineCaseClaimNumber::set($this->case, '2026-00999999', 'La aseguradora cambió el número', $this->user);
+    TelemedicineCaseClaimNumber::set($this->case, '2026-00999999', 'La aseguradora cambió el número', $this->user, 'la factura FAC-QA');
 
     expect($this->case->claim_number)->toBe('2026-00999999')
-        ->and(ObservationCase::query()->where('telemedicine_case_id', $this->case->getKey())->latest('id')->value('description'))->toContain('2026-00123456 → 2026-00999999');
+        ->and(ObservationCase::query()->where('telemedicine_case_id', $this->case->getKey())->latest('id')->value('description'))
+        ->toContain('2026-00123456 → 2026-00999999', 'desde la factura FAC-QA', 'Nota: La aseguradora cambió el número', 'QA SINIESTROS');
 });
 
-it('sin N.º de siniestro no se factura: ni medicamentos, ni servicios, ni sin caso', function (): void {
-    expect(fn () => TelemedicineCaseClaimNumber::requireForCase($this->case->getKey()))->toThrow(MedicationInvoiceException::class, 'siniestro')
+it('en «Gestionar servicio» sin N.º de siniestro no se factura; la cotización sí, pero nunca sin caso', function (): void {
+    expect(TelemedicineCaseClaimNumber::forCase($this->case->getKey()))->toBeNull()
+        ->and(fn () => TelemedicineCaseClaimNumber::forCase(null))->toThrow(MedicationInvoiceException::class, 'caso')
+        ->and(fn () => TelemedicineCaseClaimNumber::requireForCase($this->case->getKey()))->toThrow(MedicationInvoiceException::class, 'siniestro')
         ->and(fn () => TelemedicineCaseClaimNumber::requireForCase(null))->toThrow(MedicationInvoiceException::class, 'caso')
         ->and(MedicationInvoiceIssuer::validationMessage($this->coordination, []))->toContain('siniestro')
         ->and(ServiceInvoiceIssuer::validationMessage($this->coordination, 'LABORATORY', []))->toContain('siniestro');
@@ -80,15 +84,16 @@ it('sin N.º de siniestro no se factura: ni medicamentos, ni servicios, ni sin c
     TelemedicineCaseClaimNumber::set($this->case, 'SIN-001', null, $this->user);
 
     expect(TelemedicineCaseClaimNumber::requireForCase($this->case->getKey()))->toBe('SIN-001')
+        ->and(TelemedicineCaseClaimNumber::forCase($this->case->getKey()))->toBe('SIN-001')
         ->and((string) MedicationInvoiceIssuer::validationMessage($this->coordination, []))->not->toContain('siniestro');
 });
 
-it('las tres formas de facturar exigen el siniestro antes de crear la factura', function (): void {
+it('«Gestionar servicio» exige el siniestro antes de crear la factura; la cotización lo copia si lo hay', function (): void {
     $root = dirname(__DIR__, 2);
 
-    foreach (['MedicationInvoiceIssuer', 'ServiceInvoiceIssuer', 'QuoteInvoiceIssuer'] as $issuer) {
+    foreach (['MedicationInvoiceIssuer' => 'requireForCase', 'ServiceInvoiceIssuer' => 'requireForCase', 'QuoteInvoiceIssuer' => 'forCase'] as $issuer => $method) {
         $source = (string) file_get_contents($root.'/app/Support/Operations/'.$issuer.'.php');
-        $claim = strpos($source, '$claimNumber = TelemedicineCaseClaimNumber::requireForCase(');
+        $claim = strpos($source, '$claimNumber = TelemedicineCaseClaimNumber::'.$method.'(');
         $create = strpos($source, 'OperationMedicationInvoice::query()->create([');
 
         expect($claim)->not->toBeFalse()
@@ -97,7 +102,7 @@ it('las tres formas de facturar exigen el siniestro antes de crear la factura', 
     }
 });
 
-it('la factura de una cotización exige el siniestro y copia siniestro, teléfono y correo', function (): void {
+it('la factura de una cotización se emite sin siniestro, avisa y lo recibe al registrarlo; copia teléfono y correo', function (): void {
     $source = OperationQuoteGenerator::query()->where('generates_invoice', true)->whereNotNull('operation_coordination_service_id')->latest('id')->first();
 
     if (! $source instanceof OperationQuoteGenerator) {
@@ -117,14 +122,21 @@ it('la factura de una cotización exige el siniestro y copia siniestro, teléfon
     $quote = $source->replicate();
     $quote->forceFill(['operation_medication_invoice_id' => null, 'operation_service_order_id' => null, 'invoice_payer_phone' => '0212 555 0000', 'invoice_payer_email' => 'pagos@example.com'])->save();
 
-    expect(fn () => QuoteInvoiceIssuer::issueForApprovedQuote($coordination, $quote, $this->user))->toThrow(MedicationInvoiceException::class, 'siniestro')
-        ->and(OperationMedicationInvoice::query()->where('operation_quote_generator_id', $quote->getKey())->exists())->toBeFalse();
-
-    TelemedicineCaseClaimNumber::set($case->refresh(), 'COT-777', null, $this->user);
     $invoice = QuoteInvoiceIssuer::issueForApprovedQuote($coordination, $quote, $this->user);
 
     expect($invoice instanceof OperationMedicationInvoice)->toBeTrue()
-        ->and($invoice->claim_number)->toBe('COT-777')
+        ->and($invoice->claim_number)->toBeNull();
+
+    TelemedicineCaseClaimNumber::notifyMissing([$invoice, null]);
+    $warning = collect(session()->get('filament.notifications', []))->last();
+
+    expect($warning['title'] ?? null)->toBe('Factura creada: falta el N.º de siniestro')
+        ->and((string) ($warning['body'] ?? ''))->toContain($invoice->displayNumber());
+
+    TelemedicineCaseClaimNumber::set($case->refresh(), 'COT-777', null, $this->user);
+    $invoice->refresh();
+
+    expect($invoice->claim_number)->toBe('COT-777')
         ->and($invoice->payer_phone)->toBe('0212 555 0000')
         ->and($invoice->payer_email)->toBe('pagos@example.com');
 });
@@ -175,7 +187,7 @@ it('la acción está en la ficha del caso con permiso propio y un superadmin la 
     Filament::setCurrentPanel(Filament::getPanel('operations'));
 
     $page = Livewire::test(ViewTelemedicineCase::class, ['record' => $this->case->getKey()]);
-    expect($page->html())->toContain('Registrar N.º de siniestro', 'Sin registrar: obligatorio para facturar');
+    expect($page->html())->toContain('Registrar N.º de siniestro', 'Sin registrar: se imprime en las facturas del caso');
 
     $page->call('mountAction', 'set_claim_number', [], ['schemaComponent' => 'infolist.caso-de-telemedicina::section'])
         ->set('mountedActions.0.data.number', 'qa-sin/2026')
@@ -184,7 +196,7 @@ it('la acción está en la ficha del caso con permiso propio y un superadmin la 
     expect($this->case->fresh()->claim_number)->toBe('QA-SIN/2026');
 });
 
-it('al registrar el siniestro se completa en las facturas del caso que no lo tienen, nunca en las que ya lo tienen', function (): void {
+it('registrar o editar el siniestro lo copia a las facturas no anuladas del caso, con su historial', function (): void {
     $invoice = OperationMedicationInvoice::query()->where('status', '!=', OperationMedicationInvoice::STATUS_ANNULLED)->orderBy('id')->first();
 
     if (! $invoice instanceof OperationMedicationInvoice || blank($invoice->telemedicine_case_id)) {
@@ -205,5 +217,30 @@ it('al registrar el siniestro se completa en las facturas del caso que no lo tie
 
     TelemedicineCaseClaimNumber::set($case->refresh(), 'SIN-CORREGIDO', 'La aseguradora lo cambió', $this->user);
 
-    expect($invoice->fresh()->claim_number)->toBe('SIN-COMPLETA');
+    $event = $invoice->events()->reorder('id', 'desc')->first();
+
+    expect($invoice->fresh()->claim_number)->toBe('SIN-CORREGIDO')
+        ->and($annulled->fresh()->claim_number)->toBeNull()
+        ->and($event->description)->toContain('SIN-COMPLETA → SIN-CORREGIDO', 'Nota: La aseguradora lo cambió')
+        ->and(ObservationCase::query()->where('telemedicine_case_id', $case->getKey())->latest('id')->value('description'))
+        ->toContain('SIN-COMPLETA → SIN-CORREGIDO', $invoice->displayNumber());
+});
+
+it('la factura tiene el botón para registrar o editar el siniestro de su caso, con nota obligatoria al editar', function (): void {
+    $root = dirname(__DIR__, 2);
+    $table = (string) file_get_contents($root.'/app/Filament/Operations/Resources/OperationMedicationInvoices/Tables/OperationMedicationInvoicesTable.php');
+    $view = (string) file_get_contents($root.'/app/Filament/Operations/Resources/OperationMedicationInvoices/Pages/ViewOperationMedicationInvoice.php');
+    $support = (string) file_get_contents($root.'/app/Support/Operations/TelemedicineCaseClaimNumber.php');
+
+    expect($table)->toContain('TelemedicineCaseClaimNumber::invoiceAction()', "TernaryFilter::make('claim_number')", "'Sin siniestro'", "with('telemedicineCase:id,code,claim_number")
+        ->and($view)->toContain('TelemedicineCaseClaimNumber::invoiceAction()')
+        ->and($support)->toContain("'Nota de la edición'", '->required($hasNumber($record))', "'la factura '.\$record->displayNumber()");
+
+    $invoice = OperationMedicationInvoice::query()->where('telemedicine_case_id', $this->case->getKey())->where('status', '!=', OperationMedicationInvoice::STATUS_ANNULLED)->first();
+
+    if (! $invoice instanceof OperationMedicationInvoice) {
+        $this->markTestSkipped('El caso no tiene facturas.');
+    }
+
+    expect(TelemedicineCaseClaimNumber::caseOfInvoice($invoice)?->getKey())->toBe($this->case->getKey());
 });

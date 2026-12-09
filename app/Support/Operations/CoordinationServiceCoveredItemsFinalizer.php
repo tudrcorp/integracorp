@@ -10,6 +10,8 @@ use App\Models\TelemedicinePatientLab;
 use App\Models\TelemedicinePatientMedications;
 use App\Models\TelemedicinePatientSpecialty;
 use App\Models\TelemedicinePatientStudy;
+use App\Models\User;
+use App\Support\Farmadoc\FarmadocDeliveryTrace;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\FileUpload;
@@ -441,6 +443,39 @@ final class CoordinationServiceCoveredItemsFinalizer
             return;
         }
 
+        // Cubiertos del Inventario TDG: cotización, orden con TU DOCTOR EN CASA y finalización con este
+        // comprobante (descuenta en Farmadoc). Si falla, no se finaliza nada.
+        $trace = null;
+
+        if ($itemType === 'medication') {
+            $farmadocIds = FarmadocDeliveryTrace::farmadocMedicationIds($record, self::medicationIdsFromKeys($selectedKeys));
+
+            if ($farmadocIds !== []) {
+                $user = Auth::user();
+
+                try {
+                    if (! $user instanceof User) {
+                        throw new \RuntimeException('No hay un usuario en sesión.');
+                    }
+
+                    $trace = FarmadocDeliveryTrace::registerAnalystDelivery($record, $farmadocIds, $documents[0], $user);
+                } catch (\Throwable $exception) {
+                    report($exception);
+
+                    Notification::make()
+                        ->danger()
+                        ->title('No se pudo registrar la entrega')
+                        ->body('No se finalizó ningún medicamento. '.$exception->getMessage())
+                        ->persistent()
+                        ->send();
+
+                    return;
+                }
+
+                $record->refresh();
+            }
+        }
+
         $existingDocuments = is_array($record->uploaded_documents)
             ? $record->uploaded_documents
             : [];
@@ -449,7 +484,7 @@ final class CoordinationServiceCoveredItemsFinalizer
             'uploaded_documents' => array_values(array_merge($existingDocuments, $documents)),
         ]);
 
-        $finalized = self::finalizeCoveredItemsByKeys($record, $selectedKeys);
+        $finalized = self::finalizeCoveredItemsByKeys($record, $selectedKeys) + (int) ($trace['count'] ?? 0);
 
         if ($finalized === 0) {
             Notification::make()
@@ -464,9 +499,10 @@ final class CoordinationServiceCoveredItemsFinalizer
         Notification::make()
             ->success()
             ->title($config['success_title'])
-            ->body($finalized > 1
+            ->body(($finalized > 1
                 ? $config['success_body_plural']($finalized)
                 : $config['success_body_singular'])
+                .($trace !== null ? ' Inventario TDG: cotización '.$trace['quote'].' aprobada y orden '.$trace['order'].' finalizada con '.FarmadocDeliveryTrace::OWN_SUPPLIER_NAME.'; el descuento en Farmadoc sale en cola.' : ''))
             ->send();
     }
 
@@ -496,7 +532,7 @@ final class CoordinationServiceCoveredItemsFinalizer
                 'action_name' => 'uploadCoveredMedicationDeliveryReceipt',
                 'label' => 'Comprobante',
                 'modal_heading' => 'Comprobante de entrega de medicamentos',
-                'modal_description' => 'Cargue el comprobante de entrega. Al guardar, los medicamentos cubiertos seleccionados pasarán a FINALIZADO.',
+                'modal_description' => 'Cargue el comprobante de entrega. Al guardar, los medicamentos cubiertos seleccionados pasarán a FINALIZADO. Los del Inventario TDG generan su cotización y orden con TU DOCTOR EN CASA, C.A. y se descuentan de la sucursal.',
                 'checkbox_label' => 'Medicamentos cubiertos',
                 'checkbox_helper' => 'Seleccione los medicamentos cubiertos incluidos en este comprobante.',
                 'document_name' => self::MEDICATION_DELIVERY_RECEIPT_DOCUMENT_NAME,
@@ -567,6 +603,20 @@ final class CoordinationServiceCoveredItemsFinalizer
      * @param  list<string>  $keys
      * @return list<string>
      */
+    /**
+     * @param  list<string>  $keys
+     * @return list<int>
+     */
+    private static function medicationIdsFromKeys(array $keys): array
+    {
+        return collect($keys)
+            ->filter(static fn (string $key): bool => str_starts_with($key, 'medication:'))
+            ->map(static fn (string $key): int => (int) substr($key, strlen('medication:')))
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->values()
+            ->all();
+    }
+
     public static function medicationsPendingInventoryDispatch(array $keys): array
     {
         $ids = collect($keys)
@@ -798,7 +848,13 @@ final class CoordinationServiceCoveredItemsFinalizer
             ->values()
             ->all();
 
-        return self::finalizeCoveredItemsByKeys($record, $keys);
+        // Los del Inventario TDG solo se cierran con su comprobante de entrega (traza y descuento en Farmadoc).
+        $farmadocKeys = array_map(
+            static fn (int $id): string => 'medication:'.$id,
+            FarmadocDeliveryTrace::farmadocMedicationIds($record, self::medicationIdsFromKeys($keys)),
+        );
+
+        return self::finalizeCoveredItemsByKeys($record, array_values(array_diff($keys, $farmadocKeys)));
     }
 
     /**

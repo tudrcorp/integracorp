@@ -29,6 +29,7 @@ use App\Support\Telemedicine\TelemedicinePatientPlanBridge;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -48,55 +49,124 @@ final class OperationServiceStatisticSync
 
     private static bool $muted = false;
 
+    /**
+     * Recalcula la estadística del ítem, servicio o caso que tocó el guardado.
+     *
+     * Dentro de una transacción no recalcula en cada guardado: agrupa por objetivo y lo hace una sola
+     * vez al confirmar, con los datos finales. Una entrega guarda decenas de registros (medicamentos,
+     * orden, ítems, bitácora) y antes cada uno recalculaba el servicio o el caso completo (miles de
+     * consultas). Si la transacción se revierte, no se recalcula nada (no hubo cambios).
+     */
     public static function syncFromModel(Model $model): void
     {
         if (self::$muted || ! self::tableReady()) {
             return;
         }
 
+        $target = self::targetFor($model);
+
+        if ($target === null) {
+            return;
+        }
+
+        if (DB::transactionLevel() > 0) {
+            self::deferTarget($target);
+
+            return;
+        }
+
+        self::runTarget($target, $model);
+    }
+
+    /** @var array<string, true> objetivos ya agendados para recalcular al confirmar */
+    private static array $deferredTargets = [];
+
+    /**
+     * @return array{type: string, class: class-string<Model>|null, id: int}|null
+     */
+    private static function targetFor(Model $model): ?array
+    {
+        if ($model instanceof TelemedicinePatientLab
+            || $model instanceof TelemedicinePatientMedications
+            || $model instanceof TelemedicinePatientStudy
+            || $model instanceof TelemedicinePatientSpecialty) {
+            return $model->getKey() !== null ? ['type' => 'item', 'class' => $model::class, 'id' => (int) $model->getKey()] : null;
+        }
+
+        if ($model instanceof OperationCoordinationService) {
+            return ['type' => 'coordination', 'class' => null, 'id' => (int) $model->getKey()];
+        }
+
+        if ($model instanceof OperationServiceOrder) {
+            $coordinationId = (int) ($model->operation_coordination_service_id ?? 0);
+
+            return $coordinationId > 0 ? ['type' => 'coordination', 'class' => null, 'id' => $coordinationId] : null;
+        }
+
+        if ($model instanceof TelemedicineCase) {
+            return ['type' => 'case', 'class' => null, 'id' => (int) $model->getKey()];
+        }
+
+        $caseId = (int) ($model->getAttribute('telemedicine_case_id') ?? 0);
+
+        if ($caseId > 0 && (
+            $model instanceof ObservationCase
+            || $model instanceof TelemedicineFollowUp
+            || $model instanceof TelemedicineConsultationPatient
+        )) {
+            return ['type' => 'case', 'class' => null, 'id' => $caseId];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array{type: string, class: class-string<Model>|null, id: int}  $target
+     */
+    private static function deferTarget(array $target): void
+    {
+        $key = $target['type'].':'.($target['class'] ?? '').':'.$target['id'];
+
+        if (isset(self::$deferredTargets[$key])) {
+            return;
+        }
+
+        self::$deferredTargets[$key] = true;
+
+        DB::afterCommit(static function () use ($key, $target): void {
+            unset(self::$deferredTargets[$key]);
+            self::runTarget($target, null);
+        });
+
+        // Si se revierte, se olvida la marca: un guardado posterior vuelve a agendarlo.
+        DB::afterRollBack(static function () use ($key): void {
+            unset(self::$deferredTargets[$key]);
+        });
+    }
+
+    /**
+     * @param  array{type: string, class: class-string<Model>|null, id: int}  $target
+     */
+    private static function runTarget(array $target, ?Model $model): void
+    {
+        if (self::$muted || ! self::tableReady()) {
+            return;
+        }
+
         try {
-            if ($model instanceof TelemedicinePatientLab
-                || $model instanceof TelemedicinePatientMedications
-                || $model instanceof TelemedicinePatientStudy
-                || $model instanceof TelemedicinePatientSpecialty) {
-                self::syncItem($model);
-
-                return;
-            }
-
-            if ($model instanceof OperationCoordinationService) {
-                self::syncFromCoordination($model);
-
-                return;
-            }
-
-            if ($model instanceof OperationServiceOrder) {
-                $coordination = $model->operationCoordinationService;
-                if ($coordination instanceof OperationCoordinationService) {
-                    self::syncFromCoordination($coordination);
-                }
-
-                return;
-            }
-
-            if ($model instanceof TelemedicineCase) {
-                self::syncFromCase($model);
-
-                return;
-            }
-
-            $caseId = (int) ($model->getAttribute('telemedicine_case_id') ?? 0);
-            if ($caseId > 0 && (
-                $model instanceof ObservationCase
-                || $model instanceof TelemedicineFollowUp
-                || $model instanceof TelemedicineConsultationPatient
-            )) {
-                self::syncFromCaseId($caseId);
-            }
+            match ($target['type']) {
+                'item' => ($item = $model ?? ($target['class'] !== null ? $target['class']::query()->find($target['id']) : null)) instanceof Model
+                    ? self::syncItem($item)
+                    : null,
+                'coordination' => ($coordination = $model instanceof OperationCoordinationService ? $model : OperationCoordinationService::query()->find($target['id'])) instanceof OperationCoordinationService
+                    ? self::syncFromCoordination($coordination)
+                    : null,
+                'case' => $model instanceof TelemedicineCase ? self::syncFromCase($model) : self::syncFromCaseId($target['id']),
+                default => null,
+            };
         } catch (Throwable $exception) {
             Log::error('OperationServiceStatisticSync: no se pudo sincronizar el hecho', [
-                'model' => $model::class,
-                'id' => $model->getKey(),
+                'target' => $target,
                 'error' => $exception->getMessage(),
             ]);
         }

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Operations\Resources\OperationServiceOrders\Tables;
 
+use App\Filament\Operations\Resources\OperationServiceOrders\Actions\ServiceOrderAnnulmentActions;
 use App\Filament\Operations\Resources\OperationServiceOrders\Actions\ServiceOrderBulkInvoiceActions;
 use App\Filament\Operations\Resources\OperationServiceOrders\Schemas\ServiceOrderCashPaymentSection;
 use App\Http\Controllers\ApiBcvController;
@@ -29,7 +30,6 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
@@ -146,6 +146,7 @@ class OperationServiceOrdersTable
             'CADUCADA' => 'heroicon-m-exclamation-triangle',
             'PENDIENTE' => 'heroicon-m-clock',
             'CANCELADO' => 'heroicon-m-x-circle',
+            'ANULADA' => 'heroicon-m-no-symbol',
             default => 'heroicon-m-information-circle',
         };
     }
@@ -399,7 +400,7 @@ class OperationServiceOrdersTable
         return $table
             ->heading('Órdenes de servicio')
             ->description(fn (): string => 'Órdenes generadas desde coordinación. '.(OperationServiceOrderValidity::expirationEnabled()
-                ? 'Vigencia de '.OperationServiceOrderValidity::validityDays().' día(s) desde la aprobación; vencidas pasan a CADUCADA. '
+                ? 'Vigencia desde la aprobación: '.OperationServiceOrderValidity::rulesSummary().'; vencidas pasan a CADUCADA. '
                 : 'La caducidad automática está desactivada. ').'La franja lateral refleja la prioridad salvo en órdenes cerradas.')
             ->defaultSort('created_at', 'desc')
             ->searchable()
@@ -503,6 +504,7 @@ class OperationServiceOrdersTable
                         'PENDIENTE' => 'warning',
                         'CANCELADA' => 'danger',
                         'CANCELADO' => 'gray',
+                        'ANULADA' => 'gray',
                         default => 'gray',
                     }),
                 TextColumn::make('administrative_status')
@@ -664,6 +666,7 @@ class OperationServiceOrdersTable
                         'FINALIZADO' => 'Finalizado',
                         'CADUCADA' => 'Caducada',
                         'CANCELADA' => 'Cancelada',
+                        'ANULADA' => 'Anulada',
                     ])
                     ->multiple()
                     // El sistema guarda CANCELADA; CANCELADO es un valor heredado que también cuenta como cancelado.
@@ -1388,6 +1391,8 @@ class OperationServiceOrdersTable
                                 ]),
                         ])
                         ->hidden(fn ($record) => empty($record->files)),
+                    ServiceOrderAnnulmentActions::annul(),
+                    ServiceOrderAnnulmentActions::reverse(),
                 ]),
             ])
             ->toolbarActions([
@@ -1418,7 +1423,8 @@ class OperationServiceOrdersTable
                             );
                         }),
                     ServiceOrderBulkInvoiceActions::make(),
-                    DeleteBulkAction::make(),
+                    ServiceOrderAnnulmentActions::annulBulk(),
+                    ServiceOrderAnnulmentActions::reverseBulk(),
                 ]),
             ]);
     }
@@ -1434,7 +1440,7 @@ class OperationServiceOrdersTable
             return ['border-l-4 border-red-500 bg-red-50/90 dark:border-red-500 dark:bg-red-950/40'];
         }
 
-        if (in_array($status, ['FINALIZADO', 'CANCELADA', 'CANCELADO'], true)) {
+        if (in_array($status, ['FINALIZADO', 'CANCELADA', 'CANCELADO', 'ANULADA'], true)) {
             return ['border-l-4 border-gray-400 bg-gray-100/90 dark:border-gray-500 dark:bg-gray-900/50'];
         }
 
