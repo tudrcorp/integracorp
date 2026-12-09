@@ -31,7 +31,7 @@ final class PrintMedicationInvoicesBulkAction
             ->fetchSelectedRecords(false)
             ->requiresConfirmation()
             ->modalHeading('Imprimir facturas seleccionadas')
-            ->modalDescription('Se arma un solo documento con todas, en orden de número, y se abre la ventana de impresión: elija la impresora una vez. Las anuladas no se imprimen. Máximo '.MedicationInvoiceBatchPrint::MAX_PER_BATCH.' por lote.')
+            ->modalDescription('Se arma un solo documento con todas, en orden de número, y cada factura sale '.MedicationInvoiceBatchPrint::COPIES.' veces seguidas. Se abre la ventana de impresión: elija la impresora una vez. Las anuladas no se imprimen. Máximo '.MedicationInvoiceBatchPrint::MAX_PER_BATCH.' facturas por lote.')
             ->modalIcon(Heroicon::OutlinedPrinter)
             ->modalIconColor('primary')
             ->modalWidth(Width::Large)
@@ -95,7 +95,7 @@ final class PrintMedicationInvoicesBulkAction
                 }
 
                 Notification::make()
-                    ->title($batch['count'].' factura(s) listas para imprimir')
+                    ->title($batch['count'].' factura(s) × '.MedicationInvoiceBatchPrint::COPIES.' copias listas para imprimir')
                     ->body(($batch['skipped'] > 0 ? 'Se omitieron '.$batch['skipped'].' anulada(s). ' : '').'Si la pestaña de impresión no se abrió, use el botón.')
                     ->icon(Heroicon::OutlinedPrinter)
                     ->success()

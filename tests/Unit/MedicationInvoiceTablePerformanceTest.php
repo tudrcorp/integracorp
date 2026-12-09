@@ -21,3 +21,8 @@ it('la fecha de emisión tiene índice propio para el orden de la tabla y el rep
     expect((string) file_get_contents(dirname(__DIR__, 2).'/database/migrations/2026_12_09_160000_add_issued_at_index_to_operation_medication_invoices_table.php'))
         ->toContain("'omi_issued_at_idx'");
 });
+
+it('la tabla carga diferida: la página se pinta antes que las filas', function (): void {
+    expect((string) file_get_contents(dirname(__DIR__, 2).'/app/Filament/Operations/Resources/OperationMedicationInvoices/Tables/OperationMedicationInvoicesTable.php'))
+        ->toContain('->deferLoading()');
+});

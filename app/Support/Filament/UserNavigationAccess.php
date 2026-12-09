@@ -7,9 +7,16 @@ namespace App\Support\Filament;
 use App\Models\Permission;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use WeakMap;
 
 final class UserNavigationAccess
 {
+    /** @var array<string, list<string>> */
+    private static array $expandedSlugsCache = [];
+
+    /** @var WeakMap<User, array{source: int, index: array<string, true>}>|null */
+    private static ?WeakMap $permissionIndexes = null;
+
     /**
      * Ítems de menú incluidos por defecto por módulo (sin asignación granular).
      * Vacío a propósito: Agenda Corporativa y Guardia Oficinas se asignan desde Permisos.
@@ -182,12 +189,43 @@ final class UserNavigationAccess
     public static function userHasAnyPermissionSlug(User $user, string $module, array $permissionSlugs): bool
     {
         $module = strtoupper($module);
-        $expandedSlugs = self::expandPermissionSlugs($permissionSlugs);
+        $index = self::permissionIndex($user);
 
-        return self::loadedPermissions($user)->contains(
-            fn (Permission $permission): bool => strtoupper((string) $permission->module) === $module
-                && in_array($permission->slug, $expandedSlugs, true)
-        );
+        foreach (self::expandPermissionSlugs($permissionSlugs) as $slug) {
+            if (isset($index[$module.'|'.$slug])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Permisos del usuario como índice «MÓDULO|slug», armado una vez por instancia del usuario.
+     * Las tablas preguntan por permisos en cada fila y cada acción (cientos de veces por petición);
+     * antes cada pregunta recorría la lista completa. Si la relación se recarga, el índice se rehace.
+     *
+     * @return array<string, true>
+     */
+    private static function permissionIndex(User $user): array
+    {
+        $permissions = self::loadedPermissions($user);
+        self::$permissionIndexes ??= new WeakMap;
+        $cached = self::$permissionIndexes[$user] ?? null;
+
+        if (is_array($cached) && $cached['source'] === spl_object_id($permissions)) {
+            return $cached['index'];
+        }
+
+        $index = [];
+
+        foreach ($permissions as $permission) {
+            $index[strtoupper((string) $permission->module).'|'.$permission->slug] = true;
+        }
+
+        self::$permissionIndexes[$user] = ['source' => spl_object_id($permissions), 'index' => $index];
+
+        return $index;
     }
 
     /**
@@ -210,6 +248,26 @@ final class UserNavigationAccess
      * @return list<string>
      */
     public static function expandPermissionSlugs(array $permissionSlugs): array
+    {
+        // Los alias salen de catálogos fijos del código: se calculan una vez por combinación.
+        $cacheKey = implode("\0", $permissionSlugs);
+
+        if (isset(self::$expandedSlugsCache[$cacheKey])) {
+            return self::$expandedSlugsCache[$cacheKey];
+        }
+
+        if (count(self::$expandedSlugsCache) > 2000) {
+            self::$expandedSlugsCache = [];
+        }
+
+        return self::$expandedSlugsCache[$cacheKey] = self::computeExpandedPermissionSlugs($permissionSlugs);
+    }
+
+    /**
+     * @param  list<string>  $permissionSlugs
+     * @return list<string>
+     */
+    private static function computeExpandedPermissionSlugs(array $permissionSlugs): array
     {
         $expanded = [];
 
