@@ -22,7 +22,8 @@ use Throwable;
 
 /**
  * Impresión en lote de facturas a pacientes: las seleccionadas se unen en un solo PDF (el mismo
- * de «Ver PDF», una tras otra en orden de número) que se abre con la ventana de impresión.
+ * de «Ver PDF», en orden de número) que se abre con la ventana de impresión. Cada factura sale
+ * {@see COPIES} veces seguidas (A, A, A, B, B, B…) para separarlas sin reordenar.
  *
  * - Las anuladas no se imprimen. Solo entran las facturas que el usuario ve (consulta del recurso).
  * - El PDF combinado queda en el disco privado; solo lo abre quien lo pidió y vence a los
@@ -32,6 +33,9 @@ use Throwable;
 final class MedicationInvoiceBatchPrint
 {
     public const MAX_PER_BATCH = 100;
+
+    /** Copias impresas de cada factura, una tras otra. */
+    public const COPIES = 3;
 
     /** Hasta aquí se arma al instante; más, en cola con aviso en la campana. */
     public const SYNC_LIMIT = 15;
@@ -102,13 +106,20 @@ final class MedicationInvoiceBatchPrint
                 throw new RuntimeException('No se pudo preparar el PDF de la factura '.$invoice->displayNumber().'. Intente de nuevo.');
             }
 
+            // Cada página se importa una vez y se reutiliza en las copias.
+            $templates = [];
             $pages = $pdf->setSourceFile($source);
 
             for ($page = 1; $page <= $pages; $page++) {
                 $template = $pdf->importPage($page);
-                $size = $pdf->getTemplateSize($template);
-                $pdf->AddPage($size['orientation'], [$size['width'], $size['height']]);
-                $pdf->useTemplate($template, 0, 0, $size['width'], $size['height']);
+                $templates[] = [$template, $pdf->getTemplateSize($template)];
+            }
+
+            for ($copy = 1; $copy <= self::COPIES; $copy++) {
+                foreach ($templates as [$template, $size]) {
+                    $pdf->AddPage($size['orientation'], [$size['width'], $size['height']]);
+                    $pdf->useTemplate($template, 0, 0, $size['width'], $size['height']);
+                }
             }
         }
 
@@ -128,8 +139,8 @@ final class MedicationInvoiceBatchPrint
                 OperationMedicationInvoiceEvent::query()->create([
                     'operation_medication_invoice_id' => $invoice->getKey(),
                     'event' => OperationMedicationInvoiceEvent::EVENT_PRINTED,
-                    'description' => 'Enviada a imprimir por '.$userName.' el '.$when.' (lote de '.$invoices->count().' factura(s)).',
-                    'payload' => ['batch_size' => $invoices->count()],
+                    'description' => 'Enviada a imprimir por '.$userName.' el '.$when.' ('.self::COPIES.' copias; lote de '.$invoices->count().' factura(s)).',
+                    'payload' => ['batch_size' => $invoices->count(), 'copies' => self::COPIES],
                     'user_id' => $user->getKey(),
                     'user_name' => mb_substr($userName, 0, 120),
                 ]);
@@ -141,6 +152,7 @@ final class MedicationInvoiceBatchPrint
         SecurityAudit::log('AUDIT_OPERATIONS_MEDICATION_INVOICES_PRINTED', 'operations.medication-invoices.print', [
             'invoice_ids' => $invoices->pluck('id')->all(),
             'count' => $invoices->count(),
+            'copies' => self::COPIES,
             'skipped' => count($ids) - $invoices->count(),
         ], $user);
 

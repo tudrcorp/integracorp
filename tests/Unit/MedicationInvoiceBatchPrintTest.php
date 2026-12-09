@@ -45,13 +45,20 @@ it('une las seleccionadas en un solo PDF, omite las anuladas y deja la traza', f
     $annulled = OperationMedicationInvoice::query()->whereNotIn('id', $this->ids)->latest('id')->firstOrFail();
     $annulled->forceFill(['status' => OperationMedicationInvoice::STATUS_ANNULLED])->saveQuietly();
 
+    $expectedPages = 0;
+
+    foreach ($this->ids as $id) {
+        $single = MedicationInvoicePdfService::document(OperationMedicationInvoice::query()->findOrFail($id))['path'];
+        $expectedPages += MedicationInvoiceBatchPrint::COPIES * (new Fpdi)->setSourceFile(Storage::disk(MedicationInvoicePdfService::DISK)->path($single));
+    }
+
     $batch = MedicationInvoiceBatchPrint::build([...$this->ids, $annulled->id], $this->user);
     $path = MedicationInvoiceBatchPrint::pathFor($batch['token'], $this->user);
 
     expect($batch['count'])->toBe(3)
         ->and($batch['skipped'])->toBe(1)
         ->and($path)->not->toBeNull()
-        ->and((new Fpdi)->setSourceFile(Storage::disk(MedicationInvoicePdfService::DISK)->path($path)))->toBeGreaterThanOrEqual(3)
+        ->and((new Fpdi)->setSourceFile(Storage::disk(MedicationInvoicePdfService::DISK)->path($path)))->toBe($expectedPages)
         ->and(OperationMedicationInvoiceEvent::query()->whereIn('operation_medication_invoice_id', $this->ids)->where('event', OperationMedicationInvoiceEvent::EVENT_PRINTED)->count())->toBe(3)
         ->and(OperationMedicationInvoiceEvent::query()->where('operation_medication_invoice_id', $annulled->id)->where('event', OperationMedicationInvoiceEvent::EVENT_PRINTED)->count())->toBe(0);
 });

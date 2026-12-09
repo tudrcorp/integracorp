@@ -62,7 +62,7 @@ class GenerateMedicationInvoicePrintBatchJob implements ShouldQueue
 
         Notification::make()
             ->title('Facturas listas para imprimir')
-            ->body($batch['count'].' factura(s) en un solo documento.'.($batch['skipped'] > 0 ? ' Se omitieron '.$batch['skipped'].' (anuladas o fuera de su alcance).' : '').' El enlace vence en '.MedicationInvoiceBatchPrint::TTL_MINUTES.' minutos.')
+            ->body($batch['count'].' factura(s), '.MedicationInvoiceBatchPrint::COPIES.' copias de cada una, en un solo documento.'.($batch['skipped'] > 0 ? ' Se omitieron '.$batch['skipped'].' (anuladas o fuera de su alcance).' : '').' El enlace vence en '.MedicationInvoiceBatchPrint::TTL_MINUTES.' minutos.')
             ->icon(Heroicon::OutlinedPrinter)
             ->success()
             ->actions([

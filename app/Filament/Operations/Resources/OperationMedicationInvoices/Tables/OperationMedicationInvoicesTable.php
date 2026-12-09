@@ -33,6 +33,8 @@ class OperationMedicationInvoicesTable
             ->heading('Facturas a pacientes')
             ->description('Lo no cubierto que se factura al paciente: medicamentos del inventario, laboratorios, estudios y consultas con especialista. Factura interna, no fiscal.')
             ->defaultSort('issued_at', 'desc')
+            // La página se pinta de inmediato y las filas llegan en una segunda petición.
+            ->deferLoading()
             ->modifyQueryUsing(fn (Builder $query): Builder => $query
                 ->withCount('items')
                 ->with([

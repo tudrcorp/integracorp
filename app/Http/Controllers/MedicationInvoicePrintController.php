@@ -28,6 +28,7 @@ class MedicationInvoicePrintController extends Controller
         return view('operations.medication-invoices-print', [
             'pdfUrl' => route('operations.medication-invoices.print.pdf', ['token' => $token]),
             'count' => MedicationInvoiceBatchPrint::count($token),
+            'copies' => MedicationInvoiceBatchPrint::COPIES,
             'ttl' => MedicationInvoiceBatchPrint::TTL_MINUTES,
         ]);
     }

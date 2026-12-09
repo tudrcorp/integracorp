@@ -18,7 +18,7 @@
 </head>
 <body>
     <div class="bar">
-        <strong>🖨 {{ $count }} factura(s) listas para imprimir</strong>
+        <strong>🖨 {{ $count }} factura(s) × {{ $copies }} copias listas para imprimir</strong>
         <span>La ventana de impresión se abre sola: elija la impresora y pulse «Imprimir». Este documento vence en {{ $ttl }} minutos.</span>
         <button type="button" id="print-now">Imprimir</button>
     </div>
