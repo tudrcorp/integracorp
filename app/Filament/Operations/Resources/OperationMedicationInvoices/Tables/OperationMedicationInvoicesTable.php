@@ -6,6 +6,7 @@ use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\Change
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ChangeMedicationInvoicesStatusBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ExportMedicationInvoicesBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\MedicationInvoiceActions;
+use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\PrintMedicationInvoicesBulkAction;
 use App\Models\OperationMedicationInvoice;
 use App\Support\Operations\CoordinationServiceQuoteManager;
 use App\Support\Operations\MedicationInvoiceLifecycle;
@@ -197,6 +198,7 @@ class OperationMedicationInvoicesTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     ExportMedicationInvoicesBulkAction::make(),
+                    PrintMedicationInvoicesBulkAction::make(),
                     ChangeMedicationInvoicesPayerBulkAction::make(),
                     ChangeMedicationInvoicesStatusBulkAction::make(),
                 ]),

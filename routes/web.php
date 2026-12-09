@@ -530,6 +530,17 @@ Route::get('operations/medication-invoices/{operationMedicationInvoice}/pdf/down
     ->middleware(['web', 'auth'])
     ->name('operations.medication-invoices.pdf.download');
 
+/** Lote de facturas para imprimir: solo quien lo armó, mientras no venza. */
+Route::get('operations/medication-invoices-print/{token}', [\App\Http\Controllers\MedicationInvoicePrintController::class, 'show'])
+    ->where('token', '[A-Za-z0-9]{48}')
+    ->middleware(['web', 'auth'])
+    ->name('operations.medication-invoices.print');
+
+Route::get('operations/medication-invoices-print/{token}/pdf', [\App\Http\Controllers\MedicationInvoicePrintController::class, 'pdf'])
+    ->where('token', '[A-Za-z0-9]{48}')
+    ->middleware(['web', 'auth'])
+    ->name('operations.medication-invoices.print.pdf');
+
 /** Copia de la factura para WhatsApp: sin sesión, solo con firma vigente (48 h). */
 Route::get('fmp/pdf/{share}', [\App\Http\Controllers\MedicationInvoicePdfController::class, 'shared'])
     ->middleware(['signed'])

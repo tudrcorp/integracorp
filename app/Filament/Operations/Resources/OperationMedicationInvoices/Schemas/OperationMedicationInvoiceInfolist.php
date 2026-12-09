@@ -219,6 +219,7 @@ class OperationMedicationInvoiceInfolist
                                                 'PAGO_REVERTIDO' => 'Pago revertido',
                                                 'FACTURADA' => 'Facturada',
                                                 'FACTURADA_REVERTIDA' => 'Marca de facturada quitada',
+                                                'IMPRESA' => 'Enviada a imprimir',
                                                 default => $state,
                                             })
                                             ->color(fn (string $state): string => match ($state) {
@@ -232,6 +233,7 @@ class OperationMedicationInvoiceInfolist
                                                 'PAGO_REVERTIDO' => 'warning',
                                                 'FACTURADA' => 'info',
                                                 'FACTURADA_REVERTIDA' => 'warning',
+                                                'IMPRESA' => 'gray',
                                                 default => 'gray',
                                             })
                                             ->columnSpan(1),
