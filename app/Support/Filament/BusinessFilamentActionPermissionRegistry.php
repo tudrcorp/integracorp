@@ -166,6 +166,8 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const REPORT_MEDICATION_INVOICES = 'reporte-facturas-medicamentos';
 
+    public const PRINT_MEDICATION_INVOICES = 'imprimir-facturas-medicamentos';
+
     public const REPORT_SERVICE_ORDERS_BY_STATUS = 'reporte-ordenes-servicio-por-estatus';
 
     public const REPORT_ACCOUNTS_PAYABLE_BY_STATUS = 'reporte-cuentas-por-pagar-por-estatus';
@@ -373,6 +375,11 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::SET_TELEMEDICINE_CASE_CLAIM_NUMBER => [
                 'name' => 'Casos de telemedicina: registrar o corregir el N.º de siniestro (obligatorio para facturar)',
+                'group' => 'COORDINACIÓN DE SERVICIOS',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::PRINT_MEDICATION_INVOICES => [
+                'name' => 'Facturas a pacientes: imprimir en lote (las seleccionadas en un solo PDF para la impresora)',
                 'group' => 'COORDINACIÓN DE SERVICIOS',
                 'modules' => ['OPERACIONES'],
             ],

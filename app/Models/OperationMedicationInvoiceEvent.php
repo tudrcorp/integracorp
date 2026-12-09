@@ -36,6 +36,9 @@ class OperationMedicationInvoiceEvent extends Model
     /** Se quitó la marca de facturada (vuelve a PENDIENTE POR COBRAR). */
     public const EVENT_INVOICED_REVERTED = 'FACTURADA_REVERTIDA';
 
+    /** Se envió a imprimir en un lote desde la tabla de facturas. */
+    public const EVENT_PRINTED = 'IMPRESA';
+
     public const UPDATED_AT = null;
 
     protected $table = 'operation_medication_invoice_events';
