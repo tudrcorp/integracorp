@@ -17,12 +17,13 @@ it('grupos de navegacion de operaciones inician colapsados, salvo DEL USUARIO qu
 
 it('panel de operaciones registra acordeon en sidebar', function (): void {
     $provider = file_get_contents(__DIR__.'/../../app/Providers/Filament/OperationsPanelProvider.php');
-    $script = file_get_contents(__DIR__.'/../../resources/views/filament/operations/partials/sidebar-navigation-accordion-script.blade.php');
+    $appProvider = file_get_contents(__DIR__.'/../../app/Providers/AppServiceProvider.php');
+    $sharedScript = file_get_contents(__DIR__.'/../../resources/views/filament/panels/partials/sidebar-navigation-accordion-script.blade.php');
 
     expect($provider)->toContain('OperationsPanelNavigationGroups::definitions()')
-        ->and($provider)->toContain('sidebar-navigation-accordion-script')
-        ->and($provider)->toContain('PanelsRenderHook::SIDEBAR_NAV_END')
-        ->and($script)->toContain('operationsNavigationAccordionV1');
+        ->and($provider)->not->toContain('sidebar-navigation-accordion-script')
+        ->and($appProvider)->toContain("PanelsRenderHook::SIDEBAR_NAV_END, fn (): string => view('filament.panels.partials.sidebar-navigation-accordion-script')")
+        ->and($sharedScript)->toContain('toggleCollapsedGroup');
 });
 
 it('grupo PROVEEDORES va justo después de AFILIADOS, plegado, con aliados, naturales y jurídicos en ese orden', function (): void {

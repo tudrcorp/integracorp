@@ -17,12 +17,11 @@ it('grupos de navegacion de negocios inician colapsados, salvo DEL USUARIO que v
 
 it('panel de negocios registra acordeon en sidebar', function (): void {
     $provider = file_get_contents(__DIR__.'/../../app/Providers/Filament/BusinessPanelProvider.php');
-    $script = file_get_contents(__DIR__.'/../../resources/views/filament/business/partials/sidebar-navigation-accordion-script.blade.php');
+    $appProvider = file_get_contents(__DIR__.'/../../app/Providers/AppServiceProvider.php');
     $sharedScript = file_get_contents(__DIR__.'/../../resources/views/filament/panels/partials/sidebar-navigation-accordion-script.blade.php');
 
     expect($provider)->toContain('BusinessPanelNavigationGroups::definitions()')
-        ->and($provider)->toContain('sidebar-navigation-accordion-script')
-        ->and($provider)->toContain('PanelsRenderHook::SIDEBAR_NAV_END')
-        ->and($script)->toContain('businessNavigationAccordionV1')
+        ->and($provider)->not->toContain('sidebar-navigation-accordion-script')
+        ->and($appProvider)->toContain("PanelsRenderHook::SIDEBAR_NAV_END, fn (): string => view('filament.panels.partials.sidebar-navigation-accordion-script')")
         ->and($sharedScript)->toContain('toggleCollapsedGroup');
 });

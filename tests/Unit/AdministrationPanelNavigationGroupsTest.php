@@ -17,10 +17,11 @@ it('grupos de navegacion de administracion inician colapsados, salvo DEL USUARIO
 
 it('panel de administracion registra acordeon en sidebar', function (): void {
     $provider = file_get_contents(__DIR__.'/../../app/Providers/Filament/AdministrationPanelProvider.php');
-    $script = file_get_contents(__DIR__.'/../../resources/views/filament/administration/partials/sidebar-navigation-accordion-script.blade.php');
+    $appProvider = file_get_contents(__DIR__.'/../../app/Providers/AppServiceProvider.php');
+    $sharedScript = file_get_contents(__DIR__.'/../../resources/views/filament/panels/partials/sidebar-navigation-accordion-script.blade.php');
 
     expect($provider)->toContain('AdministrationPanelNavigationGroups::definitions()')
-        ->and($provider)->toContain('sidebar-navigation-accordion-script')
-        ->and($provider)->toContain('PanelsRenderHook::SIDEBAR_NAV_END')
-        ->and($script)->toContain('administrationNavigationAccordionV1');
+        ->and($provider)->not->toContain('sidebar-navigation-accordion-script')
+        ->and($appProvider)->toContain("PanelsRenderHook::SIDEBAR_NAV_END, fn (): string => view('filament.panels.partials.sidebar-navigation-accordion-script')")
+        ->and($sharedScript)->toContain('toggleCollapsedGroup');
 });

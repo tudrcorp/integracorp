@@ -268,7 +268,7 @@ final class OperationServiceOrderTableReportPdfService
                         'EN GESTION', 'EN GESTIÓN' => $statusCounts['en_gestion']++,
                         'FINALIZADO' => $statusCounts['finalizado']++,
                         'CADUCADA' => $statusCounts['caducada']++,
-                        'CANCELADO', 'CANCELADA' => $statusCounts['cancelado']++,
+                        'CANCELADO', 'CANCELADA', 'ANULADA' => $statusCounts['cancelado']++,
                         default => $statusCounts['otros']++,
                     };
                 }

@@ -52,7 +52,15 @@ class OperationMedicationInvoiceInfolist
                                                     ->badge()
                                                     ->color('primary')
                                                     ->copyable(),
-                                                TextEntry::make('claim_number')->label('N.º de siniestro')->badge()->color('gray')->copyable()->placeholder('—'),
+                                                TextEntry::make('claim_number')
+                                                    ->label('N.º de siniestro')
+                                                    ->badge()
+                                                    ->color('gray')
+                                                    ->copyable()
+                                                    ->placeholder('Falta registrarlo')
+                                                    ->helperText(fn (OperationMedicationInvoice $record): ?string => blank($record->claim_number) && $record->status !== OperationMedicationInvoice::STATUS_ANNULLED
+                                                        ? 'Regístrelo en Acciones → «Registrar N.º de siniestro».'
+                                                        : null),
                                                 TextEntry::make('invoice_type')->label('Tipo')->badge()->formatStateUsing(fn (?string $state): string => OperationMedicationInvoice::typeLabel($state)),
                                                 TextEntry::make('status')
                                                     ->label('Estado')

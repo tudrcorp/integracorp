@@ -2,6 +2,8 @@
 
 namespace App\Filament\Operations\Resources\OperationServiceOrders\Schemas;
 
+use App\Filament\Operations\Resources\TelemedicineCases\TelemedicineCaseResource;
+use App\Models\OperationCoordinationService;
 use App\Models\OperationServiceOrder;
 use App\Support\Operations\OperationServiceOrderInternalPricingNote;
 use App\Support\Operations\OperationServiceOrderListDisplay;
@@ -10,6 +12,7 @@ use App\Support\Operations\OperationServiceOrderValidity;
 use App\Support\Operations\OperationServiceOrderViewActions;
 use App\Support\Operations\PatientWhatsApp\ServiceOrderPatientNotificationSection;
 use App\Support\Operations\RetailServiceRegistration;
+use App\Support\Operations\ServiceOrderExpirationExtension;
 use App\Support\Operations\ServiceOrderFlowTrace;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -20,6 +23,7 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Alignment;
+use Filament\Support\Enums\FontWeight;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
@@ -31,6 +35,88 @@ class OperationServiceOrderInfolist
     private const TABS_CONTAINER = 'rounded-[1.75rem] border border-slate-200/85 bg-gradient-to-br from-white via-slate-50/90 to-white p-2 shadow-[0_24px_60px_-26px_rgba(15,23,42,0.2)] ring-1 ring-slate-200/55 dark:border-white/10 dark:from-slate-900/95 dark:via-slate-950/95 dark:to-slate-900/95 dark:ring-white/10 dark:shadow-[0_24px_60px_-24px_rgba(0,0,0,0.55)]';
 
     private const SECTION_CARD = 'rounded-[1.5rem] border border-slate-200/90 bg-gradient-to-b from-white to-slate-50/95 shadow-[0_12px_40px_-12px_rgba(15,23,42,0.12)] dark:from-gray-900/90 dark:to-slate-950/95 dark:border-white/10 dark:shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)]';
+
+    /**
+     * Encabezado fijo (sobre las pestañas): referencia, caso con enlace a su ficha, paciente y cédula.
+     */
+    private static function identityHeader(): Section
+    {
+        return Section::make()
+            ->compact()
+            ->extraAttributes(['class' => self::SECTION_CARD])
+            ->columnSpanFull()
+            ->columns(['default' => 1, 'sm' => 2, 'lg' => 4])
+            ->schema([
+                TextEntry::make('header_reference_number')
+                    ->label('Nº de referencia')
+                    ->icon(Heroicon::OutlinedHashtag)
+                    ->state(fn (OperationServiceOrder $record): ?string => self::coordination($record)?->reference_number ?: null)
+                    ->badge()
+                    ->color('gray')
+                    ->copyable()
+                    ->copyMessage('Referencia copiada')
+                    ->placeholder('—'),
+                TextEntry::make('header_case_code')
+                    ->label('Nº de caso')
+                    ->icon(Heroicon::OutlinedClipboardDocumentList)
+                    ->state(fn (OperationServiceOrder $record): ?string => self::coordination($record)?->telemedicineCase?->code ?: null)
+                    ->badge()
+                    ->color('info')
+                    ->url(fn (OperationServiceOrder $record): ?string => self::caseUrl($record))
+                    ->tooltip(fn (OperationServiceOrder $record): ?string => self::caseUrl($record) !== null ? 'Abrir la ficha del caso' : null)
+                    ->placeholder('—'),
+                TextEntry::make('header_patient_name')
+                    ->label('Paciente')
+                    ->icon(Heroicon::OutlinedUser)
+                    ->weight(FontWeight::SemiBold)
+                    ->state(function (OperationServiceOrder $record): ?string {
+                        $coordination = self::coordination($record);
+                        $name = trim((string) ($coordination?->patient ?: $coordination?->telemedicinePatient?->full_name));
+
+                        return $name !== '' ? $name : null;
+                    })
+                    ->placeholder('—'),
+                TextEntry::make('header_patient_identification')
+                    ->label('Cédula de identidad')
+                    ->icon(Heroicon::OutlinedIdentification)
+                    ->state(function (OperationServiceOrder $record): ?string {
+                        $coordination = self::coordination($record);
+                        $identification = trim((string) ($coordination?->ci_patient ?: $coordination?->telemedicinePatient?->nro_identificacion));
+
+                        return $identification !== '' ? $identification : null;
+                    })
+                    ->copyable()
+                    ->copyMessage('Cédula copiada')
+                    ->placeholder('—'),
+            ]);
+    }
+
+    private static function coordination(OperationServiceOrder $record): ?OperationCoordinationService
+    {
+        $record->loadMissing([
+            'operationCoordinationService',
+            'operationCoordinationService.telemedicineCase:id,code',
+            'operationCoordinationService.telemedicinePatient:id,full_name,nro_identificacion',
+        ]);
+
+        $coordination = $record->operationCoordinationService;
+
+        return $coordination instanceof OperationCoordinationService ? $coordination : null;
+    }
+
+    /**
+     * Enlace a la ficha del caso, solo si existe y el analista puede ver casos.
+     */
+    private static function caseUrl(OperationServiceOrder $record): ?string
+    {
+        $case = self::coordination($record)?->telemedicineCase;
+
+        if ($case === null || ! TelemedicineCaseResource::canViewAny()) {
+            return null;
+        }
+
+        return TelemedicineCaseResource::getUrl('view', ['record' => $case->getKey()]);
+    }
 
     public static function configure(Schema $schema): Schema
     {
@@ -47,6 +133,7 @@ class OperationServiceOrderInfolist
                             ->hiddenLabel()
                             ->state('Revísela con el proveedor. Si el servicio todavía no se prestó o debe cobrarse, use «Anular por error» (libera los ítems y pide motivo) y vuelva a gestionarlo desde la coordinación: «Gestionar servicio» → Cotización → aprobar → orden. Si ya se prestó y se cobró por otra vía, déjela como está y registre la explicación en sus observaciones.'),
                     ]),
+                self::identityHeader(),
                 Tabs::make('operationServiceOrderInfolistTabs')
                     ->columnSpanFull()
                     ->persistTab()
@@ -93,7 +180,7 @@ class OperationServiceOrderInfolist
                                                     ->color(fn (?string $state): string => match (mb_strtoupper(trim((string) $state))) {
                                                         'FINALIZADO' => 'success',
                                                         'CADUCADA' => 'danger',
-                                                        'CANCELADA', 'CANCELADO' => 'gray',
+                                                        'CANCELADA', 'CANCELADO', 'ANULADA' => 'gray',
                                                         default => 'warning',
                                                     })
                                                     ->placeholder('-'),
@@ -133,6 +220,7 @@ class OperationServiceOrderInfolist
                                             ->columns(2),
                                     ])
                                     ->footerActions([
+                                        ServiceOrderExpirationExtension::makeAction('extendServiceOrderValidityFromSummary'),
                                         OperationServiceOrderViewActions::makeVoidForRegenerationAction(),
                                         OperationServiceOrderViewActions::makeCancelAction(),
                                     ])
@@ -415,9 +503,9 @@ class OperationServiceOrderInfolist
                 'Aprobada el %s · fecha límite %s · vigencia de %d días',
                 $approvedAt->format('d/m/Y'),
                 $expiresAt->format('d/m/Y'),
-                OperationServiceOrderValidity::VALIDITY_DAYS
+                OperationServiceOrderValidity::orderValidityDays($record)
             )
-            : sprintf('Vigencia de %d días desde la fecha de aprobación', OperationServiceOrderValidity::VALIDITY_DAYS);
+            : sprintf('Vigencia de %d días desde la fecha de aprobación', OperationServiceOrderValidity::orderValidityDays($record));
 
         return '<div class="rounded-2xl border-2 p-4 '.$styles['shell'].'">'
             .'<div class="flex flex-wrap items-center gap-4">'

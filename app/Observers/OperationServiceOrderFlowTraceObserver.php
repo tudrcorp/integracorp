@@ -7,6 +7,8 @@ namespace App\Observers;
 use App\Models\OperationServiceOrder;
 use App\Support\Operations\OperationServiceOrderListDisplay;
 use App\Support\Operations\OperationServiceOrderValidity;
+use App\Support\Operations\ServiceOrderAnnulment;
+use App\Support\Operations\ServiceOrderExpirationExtension;
 use App\Support\Operations\ServiceOrderFlowTrace;
 
 /**
@@ -90,6 +92,25 @@ class OperationServiceOrderFlowTraceObserver
                 ServiceOrderFlowTrace::ORDER_CANCELLED,
                 sprintf('Se canceló la orden %s (%s → %s). El servicio no se prestará.', $label, $from, $to),
             ],
+            $to === ServiceOrderAnnulment::STATUS_ANNULLED => [
+                ServiceOrderFlowTrace::ORDER_ANNULLED,
+                sprintf('Se anuló la orden %s (%s → %s). Se puede revertir con «Revertir anulación».', $label, $from !== '' ? $from : '—', $to),
+            ],
+            $from === ServiceOrderAnnulment::STATUS_ANNULLED && $action === ServiceOrderAnnulment::CONTEXT_REVERSE => [
+                ServiceOrderFlowTrace::ORDER_ANNULMENT_REVERSED,
+                sprintf('Se revirtió la anulación de la orden %s (%s → %s): la orden, sus ítems y sus cuentas por cobrar volvieron a su estado anterior.', $label, $from, $to),
+            ],
+            $from === OperationServiceOrderValidity::STATUS_EXPIRED && $action === ServiceOrderExpirationExtension::CONTEXT_ACTION => [
+                ServiceOrderFlowTrace::ORDER_EXPIRATION_EXTENDED,
+                sprintf(
+                    'Se extendió la vigencia de la orden %s por %s días; nueva fecha límite %s (%s → %s).',
+                    $label,
+                    (string) (ServiceOrderFlowTrace::context()['extension_days'] ?? '—'),
+                    (string) (ServiceOrderFlowTrace::context()['extension_deadline'] ?? '—'),
+                    $from,
+                    $to,
+                ),
+            ],
             $to === OperationServiceOrderValidity::STATUS_EXPIRED => [
                 ServiceOrderFlowTrace::ORDER_EXPIRED,
                 sprintf('La orden %s caducó al vencer su vigencia (%s → %s).', $label, $from, $to),
@@ -104,11 +125,11 @@ class OperationServiceOrderFlowTraceObserver
             ],
         };
 
-        ServiceOrderFlowTrace::record($event, $description, ['order' => $order], changes: $this->diff($order, ['status']));
+        ServiceOrderFlowTrace::record($event, $description, ['order' => $order], changes: $this->diff($order, ['status', 'validity_days']));
 
         // El PDF guardado de una orden anulada o caducada se descarta para que se vuelva
         // a generar con la marca de anulación y nadie reenvíe la versión vigente.
-        if (in_array($to, ['CANCELADA', 'CANCELADO', OperationServiceOrderValidity::STATUS_EXPIRED], true)
+        if (in_array($to, ['CANCELADA', 'CANCELADO', OperationServiceOrderValidity::STATUS_EXPIRED, ServiceOrderAnnulment::STATUS_ANNULLED], true)
             && filled($order->service_order_pdf_path)) {
             $order->service_order_pdf_path = null;
             $order->saveQuietly();

@@ -19,6 +19,7 @@ class OperationServiceOrderSetting extends Model
     protected $fillable = [
         'expiration_enabled',
         'validity_days',
+        'medication_validity_days',
         'updated_by',
     ];
 
@@ -30,6 +31,7 @@ class OperationServiceOrderSetting extends Model
         return [
             'expiration_enabled' => 'boolean',
             'validity_days' => 'integer',
+            'medication_validity_days' => 'integer',
         ];
     }
 
@@ -40,6 +42,7 @@ class OperationServiceOrderSetting extends Model
             [
                 'expiration_enabled' => true,
                 'validity_days' => OperationServiceOrderValidity::DEFAULT_VALIDITY_DAYS,
+                'medication_validity_days' => OperationServiceOrderValidity::DEFAULT_MEDICATION_VALIDITY_DAYS,
             ],
         );
     }
@@ -47,5 +50,12 @@ class OperationServiceOrderSetting extends Model
     public function validityDays(): int
     {
         return OperationServiceOrderValidity::clampDays((int) $this->validity_days);
+    }
+
+    public function medicationValidityDays(): int
+    {
+        $days = $this->getAttributes()['medication_validity_days'] ?? null;
+
+        return OperationServiceOrderValidity::clampDays(is_numeric($days) ? (int) $days : OperationServiceOrderValidity::DEFAULT_MEDICATION_VALIDITY_DAYS);
     }
 }

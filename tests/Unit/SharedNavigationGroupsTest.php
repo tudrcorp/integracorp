@@ -67,13 +67,23 @@ it('en Negocios DEL USUARIO va arriba y abierto, y MONITOREO Y SEGURIDAD al fina
 });
 
 it('el acordeón del menú deja DEL USUARIO fuera: no lo pliega al entrar ni al abrir otro grupo', function (): void {
-    $html = view('filament.business.partials.sidebar-navigation-accordion-script')->render();
+    $html = view('filament.panels.partials.sidebar-navigation-accordion-script')->render();
 
     expect($html)
         ->toContain('const alwaysOpenGroupLabels = JSON.parse(')
         ->toContain('DEL USUARIO')
-        ->toContain('navigationGroupLabels.filter(isAccordionGroup)')
+        ->toContain('panelLabels.filter(isAccordionGroup)')
         ->toContain('label !== group && isAccordionGroup(label)');
+});
+
+it('el menú arranca cerrado en cada inicio de sesión y solo viaja una huella de la sesión', function (): void {
+    $html = view('filament.panels.partials.sidebar-navigation-accordion-script')->render();
+    $sessionId = session()->getId();
+
+    expect($html)
+        ->toContain('navigationAccordionSession.')
+        ->toContain(substr(hash('sha256', $sessionId.'|sidebar-navigation'), 0, 20))
+        ->not->toContain($sessionId);
 });
 
 it('Indicadores de desempeño de Operaciones va en DEL USUARIO, después de Calendarios TDG', function (): void {

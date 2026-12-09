@@ -152,6 +152,11 @@ return [
          * permiso «inventario-mene-grande» y limitado a la IP de IntegraCorp.
          */
         'mene_grande_token' => env('FARMADOC_MENE_GRANDE_TOKEN'),
+        /*
+         * Cola de los envíos a Farmadoc (descuentos, fallas, refresco de inventario). «default» hasta
+         * que exista un worker dedicado; con él: FARMADOC_QUEUE=farmadoc.
+         */
+        'queue' => env('FARMADOC_QUEUE', 'default'),
     ],
 
     /*

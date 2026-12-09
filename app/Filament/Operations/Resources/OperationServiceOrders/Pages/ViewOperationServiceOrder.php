@@ -10,6 +10,7 @@ use App\Support\Operations\OperationServiceOrderDocuments;
 use App\Support\Operations\OperationServiceOrderFinalizationException;
 use App\Support\Operations\OperationServiceOrderValidity;
 use App\Support\Operations\OperationServiceOrderViewActions;
+use App\Support\Operations\ServiceOrderExpirationExtension;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
@@ -73,6 +74,8 @@ class ViewOperationServiceOrder extends ViewRecord
                     'class' => self::IOS_GRAY_BUTTON_CLASS,
                 ])
                 ->url(OperationServiceOrderResource::getUrl()),
+
+            ServiceOrderExpirationExtension::makeAction(),
 
             // $this->configureOrderDocumentsModalAction(
             //     Action::make('finalize_service_order')
@@ -378,7 +381,7 @@ class ViewOperationServiceOrder extends ViewRecord
                 'bg' => '#ff3b30',
                 'shadow' => '0 4px 12px rgba(255, 59, 48, 0.35)',
             ],
-            'CADUCADA' => [
+            'CADUCADA', 'ANULADA' => [
                 'bg' => '#ff3b30',
                 'shadow' => '0 4px 12px rgba(255, 59, 48, 0.35)',
             ],

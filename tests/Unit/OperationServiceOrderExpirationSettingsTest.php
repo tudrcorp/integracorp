@@ -166,10 +166,10 @@ it('ya no quedan 10 días fijos en la finalización ni en la tabla de órdenes',
     $documents = file_get_contents(dirname(__DIR__, 2).'/app/Support/Operations/OperationServiceOrderDocuments.php');
     $table = file_get_contents(dirname(__DIR__, 2).'/app/Filament/Operations/Resources/OperationServiceOrders/Tables/OperationServiceOrdersTable.php');
 
-    expect($documents)->toContain('OperationServiceOrderValidity::validityDays()')
+    expect($documents)->toContain('OperationServiceOrderValidity::orderValidityDays($order)')
         ->not->toContain('VALIDITY_DAYS');
 
-    expect($table)->toContain('OperationServiceOrderValidity::validityDays()')
+    expect($table)->toContain('OperationServiceOrderValidity::rulesSummary()')
         ->not->toContain('Vigencia de 10 días');
 });
 

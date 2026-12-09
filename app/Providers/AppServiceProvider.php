@@ -133,6 +133,8 @@ class AppServiceProvider extends ServiceProvider
         /** Tema Integracorp: capa opcional sobre los paneles internos; el administrador la activa en «Tema». */
         FilamentView::registerRenderHook(PanelsRenderHook::HEAD_END, fn (): HtmlString => IntegracorpTheme::stylesheet());
         FilamentView::registerRenderHook(PanelsRenderHook::BODY_START, fn (): HtmlString => IntegracorpTheme::previewBanner());
+        // Menú lateral en acordeón en todos los paneles: cerrado al iniciar sesión, un grupo abierto a la vez.
+        FilamentView::registerRenderHook(PanelsRenderHook::SIDEBAR_NAV_END, fn (): string => view('filament.panels.partials.sidebar-navigation-accordion-script')->render());
 
         /** Toggle lista / vista previa junto al buscador en Zona de descarga (todos los paneles). */
         FilamentView::registerRenderHook(

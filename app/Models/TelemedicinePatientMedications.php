@@ -36,6 +36,10 @@ class TelemedicinePatientMedications extends Model
         'inventory_dispatch_order_id',
         'is_covered',
         'operation_coordination_service_id',
+        'farmadoc_branch_id',
+        'farmadoc_branch_name',
+        'farmadoc_inventory_id',
+        'farmadoc_product_id',
     ];
 
     /**

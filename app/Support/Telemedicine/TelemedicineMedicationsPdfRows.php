@@ -13,14 +13,19 @@ final class TelemedicineMedicationsPdfRows
      * (el campo manual `medicines` queda vacío) para que el recipe/PDF lo muestre.
      *
      * @param  array<int, mixed>  $medications
-     * @return array<int, array{medicines: string, indications: string, duration: string, quantity: int|null, operation_inventory_id: int|string|null, covered_medicines: string, coverage: string}>
+     * @return array<int, array{medicines: string, indications: string, duration: string, quantity: int|null, operation_inventory_id: int|string|null, covered_medicines: string, farmadoc_inventory_id: int|null, farmadoc_product_id: int|null, coverage: string}>
      */
     public static function normalize(array $medications): array
     {
+        $medications = array_map(
+            static fn (mixed $row): mixed => is_array($row) ? TelemedicineMedicationCoverage::canonicalRow($row) : $row,
+            $medications,
+        );
+
         $inventoryIds = [];
 
         foreach ($medications as $row) {
-            if (! is_array($row) || ! filled($row['operation_inventory_id'] ?? null)) {
+            if (! is_array($row) || ! TelemedicineMedicationCoverage::rowHasInventory($row)) {
                 continue;
             }
 
@@ -47,7 +52,7 @@ final class TelemedicineMedicationsPdfRows
                 $medicines = trim((string) ($row['covered_medicines'] ?? ''));
             }
 
-            $inventoryId = filled($row['operation_inventory_id'] ?? null) ? (int) $row['operation_inventory_id'] : null;
+            $inventoryId = TelemedicineMedicationCoverage::rowHasInventory($row) ? (int) $row['operation_inventory_id'] : null;
             $inventory = ($inventoryId !== null && $inventoriesById !== null)
                 ? $inventoriesById->get($inventoryId)
                 : null;
@@ -65,6 +70,7 @@ final class TelemedicineMedicationsPdfRows
                 'quantity' => self::quantityFromRow($row),
                 'operation_inventory_id' => $row['operation_inventory_id'] ?? null,
                 'covered_medicines' => (string) ($row['covered_medicines'] ?? ''),
+                ...TelemedicineMedicationCoverage::farmadocIdsFromRow($row),
                 'coverage' => TelemedicineMedicationCoverage::pdfCoverageLabelFromRow($row, $inventoryIsCovered),
             ];
         }

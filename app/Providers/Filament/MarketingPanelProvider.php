@@ -112,10 +112,6 @@ class MarketingPanelProvider extends PanelProvider
                 fn () => view('filament.panels.internal-quick-nav')
             )
             ->renderHook(
-                PanelsRenderHook::SIDEBAR_NAV_END,
-                fn () => view('filament.marketing.partials.sidebar-navigation-accordion-script')
-            )
-            ->renderHook(
                 PanelsRenderHook::CONTENT_START,
                 fn () => view('filament.hooks.business-helpdesk-tickets-ticker-wrapper', [
                     'fullWidth' => true,

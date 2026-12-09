@@ -12,6 +12,7 @@ use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
 use App\Support\Filament\Operations\OperationsSupplierScope;
 use App\Support\Operations\OperationServiceOrderListDisplay;
+use App\Support\Operations\ServiceOrderAnnulment;
 use App\Support\Operations\ServiceOrderBulkInvoice;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
@@ -63,6 +64,7 @@ final class ServiceOrderStatusReportBuilder
             self::STATUS_FINALIZED => 'Finalizado',
             self::STATUS_EXPIRED => 'Caducada',
             self::STATUS_CANCELLED => 'Cancelada',
+            ServiceOrderAnnulment::STATUS_ANNULLED => 'Anulada',
         ];
     }
 

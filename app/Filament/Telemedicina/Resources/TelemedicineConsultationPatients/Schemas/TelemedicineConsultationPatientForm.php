@@ -4,6 +4,7 @@ namespace App\Filament\Telemedicina\Resources\TelemedicineConsultationPatients\S
 
 use App\Enums\ClinicalServiceChannel;
 use App\Models\NoPathologicalHistory;
+use App\Models\OperationDocumentList;
 use App\Models\OperationInventory;
 use App\Models\TelemedicineCase;
 use App\Models\TelemedicineConsultationPatient;
@@ -27,12 +28,17 @@ use App\Support\Telemedicine\TelemedicineCaseTdgReassignmentCoordination;
 use App\Support\Telemedicine\TelemedicineConsultationReference;
 use App\Support\Telemedicine\TelemedicineConsultationSigningDoctor;
 use App\Support\Telemedicine\TelemedicineConsultationWizardSteps;
+use App\Support\Telemedicine\TelemedicineDirectMedicationDelivery;
 use App\Support\Telemedicine\TelemedicineInitialDiagnosisUpdater;
 use App\Support\Telemedicine\TelemedicineMedicationCoverage;
+use App\Support\Telemedicine\TelemedicineFarmadocMedicationPicker;
 use App\Support\Telemedicine\TelemedicineMedicationInventoryOptions;
+use App\Support\Telemedicine\TelemedicineMedicationPicker;
 use App\Support\Telemedicine\TelemedicineSupplyInventoryOptions;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\LivewireField;
 use Filament\Forms\Components\Placeholder;
@@ -387,7 +393,7 @@ class TelemedicineConsultationPatientForm
         $providerCoverage = TelemedicineMedicationInventoryOptions::prescriberUsesProviderCoverage($prescriber);
         $coveredColumnLabel = $providerCoverage
             ? TelemedicineMedicationInventoryOptions::providerCoverageLabel($prescriber)
-            : 'Cubierto (Operaciones)';
+            : 'Cubierto';
         /*
          * Con el cupo de medicamentos cubierto no hay OTP: el listado pierde las
          * columnas de inventario y cubierto y solo admite medicamentos no cubiertos.
@@ -399,6 +405,40 @@ class TelemedicineConsultationPatientForm
             ? ClinicalQuotaFormGuard::uncoveredOnlyNotice($schema->getLivewire(), ClinicalServiceChannel::Medication)
             : null;
         $showMedicationInventory = ! $providerCoverage && ! $medicationUncoveredOnly;
+        /*
+         * Con inventario TDC no hay columna de cubierto escrito a mano: lo que no está en la
+         * lista se agrega desde el mismo selector («➕ Agregar») y queda como falla de inventario.
+         * El médico de un proveedor conserva su columna «Cubierto por …».
+         */
+        $showCoveredText = $providerCoverage && ! $medicationUncoveredOnly;
+        $medicationWarehouse = TelemedicineMedicationPicker::warehouseFor(self::caseWithDoctor($case));
+        /*
+         * Médico de TDG (no de proveedor): los medicamentos salen del Inventario TDG (Farmadoc) de la
+         * sucursal que indique primero. Sin sucursales disponibles (Farmadoc no responde) no se
+         * exige: puede recetar agregando a mano y queda como falla.
+         */
+        $usesFarmadocBranch = ! $providerCoverage;
+        $branchRequired = fn (): bool => $usesFarmadocBranch && TelemedicineFarmadocMedicationPicker::branchOptions() !== [];
+        $rowBranch = fn (Get $get): mixed => $get('../../farmadoc_branch_id');
+        $rowLocked = fn (Get $get): bool => $branchRequired() && blank($get('../../farmadoc_branch_id'));
+        // Gestión directa: un bloque de comprobante por fila marcada (ver TelemedicineDirectMedicationDelivery).
+        // No cubiertos en gestión directa: solo si el paciente tiene grupo corporativo al que facturar.
+        $directPatientId = $patient?->getKey() ?? $case?->telemedicine_patient_id;
+        $corporatePayerAvailable = fn (): bool => TelemedicineDirectMedicationDelivery::corporatePayerAvailable(filled($directPatientId) ? (int) $directPatientId : null);
+        $syncDirectDeliveries = function (Get $get, Set $set, string $prefix) use ($usesFarmadocBranch): void {
+            if (! $usesFarmadocBranch) {
+                return;
+            }
+
+            $rows = $get($prefix.'medications');
+            $current = $get($prefix.TelemedicineDirectMedicationDelivery::FORM_FIELD);
+
+            $set($prefix.TelemedicineDirectMedicationDelivery::FORM_FIELD, TelemedicineDirectMedicationDelivery::formEntries(
+                is_array($rows) ? $rows : [],
+                is_array($current) ? $current : [],
+                $get($prefix.'farmadoc_branch_id'),
+            ));
+        };
 
         return $schema
             ->components([
@@ -1065,7 +1105,7 @@ class TelemedicineConsultationPatientForm
                         ->description(match (true) {
                             $medicationUncoveredOnly => 'Cupo cubierto: solo medicamentos no cubiertos.',
                             $providerCoverage => $coveredColumnLabel.' o no cubierto.',
-                            default => 'Inventario TDC, cubierto sin inventario (Operaciones) o no cubierto.',
+                            default => 'Inventario TDC (cubierto) o no cubierto. Si no está en la lista, escríbalo y elija «Agregar».',
                         })
                         ->icon(Heroicon::OutlinedBeaker)
                         ->hidden(fn (Get $get) => $get('feedbackOne') == true || ! in_array(1, $get('complements')))
@@ -1081,29 +1121,103 @@ class TelemedicineConsultationPatientForm
                                 ->content($medicationUncoveredNotice)
                                 ->visible($medicationUncoveredOnly)
                                 ->columnSpanFull(),
+                            ...(! $usesFarmadocBranch ? [] : [
+                                Select::make('farmadoc_branch_id')
+                                    ->label('¿Desde qué sucursal se entregarán los medicamentos?')
+                                    ->placeholder('Elija la sucursal donde está ubicado')
+                                    ->helperText('Primero indique la sucursal: la lista muestra el inventario de esa sucursal y Operaciones descontará de ahí al entregar.')
+                                    ->prefixIcon(Heroicon::OutlinedBuildingStorefront)
+                                    ->options(fn (): array => TelemedicineFarmadocMedicationPicker::branchOptions())
+                                    ->required($branchRequired)
+                                    ->in(fn (): array => array_keys(TelemedicineFarmadocMedicationPicker::branchOptions()))
+                                    ->validationAttribute('sucursal')
+                                    ->validationMessages(['required' => 'Indique la sucursal desde la que se entregarán los medicamentos.'])
+                                    ->dehydrated(false)
+                                    ->live()
+                                    ->afterStateUpdated(function (Get $get, Set $set) use ($syncDirectDeliveries): void {
+                                        $rows = $get('medications');
+
+                                        if (! is_array($rows)) {
+                                            return;
+                                        }
+
+                                        $cleared = 0;
+
+                                        foreach ($rows as $key => $row) {
+                                            if (! is_array($row)) {
+                                                continue;
+                                            }
+
+                                            $rows[$key][TelemedicineDirectMedicationDelivery::ROW_FLAG] = false;
+
+                                            foreach (['operation_inventory_id', 'medicines'] as $field) {
+                                                if (TelemedicineMedicationCoverage::farmadocPickFromValue($row[$field] ?? null) !== null) {
+                                                    $rows[$key][$field] = null;
+                                                    $cleared++;
+                                                }
+                                            }
+                                        }
+
+                                        $set('medications', $rows);
+                                        $syncDirectDeliveries($get, $set, '');
+
+                                        if ($cleared > 0) {
+
+                                            Notification::make()
+                                                ->title('Cambió la sucursal')
+                                                ->body('Se quitaron '.$cleared.' medicamento(s) elegidos de la sucursal anterior. Vuelva a elegirlos de la lista de esta sucursal.')
+                                                ->warning()
+                                                ->send();
+                                        }
+                                    })
+                                    ->columnSpanFull(),
+                                Placeholder::make('farmadoc_inventory_notice')
+                                    ->hiddenLabel()
+                                    ->content(fn (Get $get): ?string => TelemedicineFarmadocMedicationPicker::notice($get('farmadoc_branch_id')))
+                                    ->visible(fn (Get $get): bool => TelemedicineFarmadocMedicationPicker::notice($get('farmadoc_branch_id')) !== null)
+                                    ->columnSpanFull(),
+                            ]),
+                            Placeholder::make('medication_inventory_shortage_notice')
+                                ->hiddenLabel()
+                                ->content(fn (Get $get): HtmlString => new HtmlString(
+                                    '<span class="text-sm text-gray-600 dark:text-gray-300">'
+                                    .($usesFarmadocBranch && $branchRequired() && blank($get('farmadoc_branch_id'))
+                                        ? '<strong>Primero elija la sucursal</strong> para ver su inventario. '
+                                        : '')
+                                    .'Busque el medicamento por su nombre. Si no está en la lista, escríbalo completo y elija <strong>«➕ Agregar»</strong>. '
+                                    .($usesFarmadocBranch || $medicationWarehouse !== null
+                                        ? 'Los agregados a mano y los que están sin existencia se pueden recetar y quedan registrados en <strong>Fallas de inventario</strong>.'
+                                        : 'Los agregados a mano quedan registrados en <strong>Fallas de inventario</strong>.')
+                                    .'</span>'
+                                ))
+                                ->columnSpanFull(),
                             Repeater::make('medications')
                                 ->table(array_values(array_filter([
-                                    $showMedicationInventory ? TableColumn::make('Inventario TDC')->width('16%') : null,
-                                    $medicationUncoveredOnly ? null : TableColumn::make($coveredColumnLabel)->width($providerCoverage ? '22%' : '16%'),
+                                    $showMedicationInventory ? TableColumn::make('Inventario TDC (cubierto)')->width('26%') : null,
+                                    $showCoveredText ? TableColumn::make($coveredColumnLabel)->width('22%') : null,
                                     TableColumn::make('No cubierto')
                                         ->width(match (true) {
-                                            $medicationUncoveredOnly => '40%',
+                                            $medicationUncoveredOnly => '36%',
                                             $providerCoverage => '22%',
-                                            default => '16%',
+                                            default => '26%',
                                         })
                                         ->markAsRequired($medicationUncoveredOnly),
                                     TableColumn::make('Indicaciones y Duración en días')
                                         ->width(match (true) {
-                                            $medicationUncoveredOnly => '48%',
+                                            $medicationUncoveredOnly => '42%',
                                             $providerCoverage => '44%',
-                                            default => '40%',
+                                            $showMedicationInventory => '28%',
+                                            default => '36%',
                                         })
                                         ->markAsRequired(),
-                                    TableColumn::make('Cantidad')->width('12%'),
+                                    TableColumn::make('Cantidad')->width($showMedicationInventory ? '10%' : '12%'),
+                                    $usesFarmadocBranch ? TableColumn::make('Gestión directa')->width('10%') : null,
                                 ])))
                                 ->rules([
-                                    function () use ($providerCoverage, $coveredColumnLabel, $medicationUncoveredOnly): \Closure {
-                                        return function (string $attribute, mixed $value, \Closure $fail) use ($providerCoverage, $coveredColumnLabel, $medicationUncoveredOnly): void {
+                                    function (Get $get) use ($providerCoverage, $coveredColumnLabel, $medicationUncoveredOnly, $usesFarmadocBranch): \Closure {
+                                        $branchId = $usesFarmadocBranch ? $get('farmadoc_branch_id') : null;
+
+                                        return function (string $attribute, mixed $value, \Closure $fail) use ($providerCoverage, $coveredColumnLabel, $medicationUncoveredOnly, $branchId): void {
                                             if (! is_array($value)) {
                                                 return;
                                             }
@@ -1123,7 +1237,12 @@ class TelemedicineConsultationPatientForm
                                                         $fail(TelemedicineMedicationCoverage::providerInventoryError($rowNumber, $coveredColumnLabel));
                                                     }
 
-                                                    $hasInventory = TelemedicineMedicationCoverage::rowHasInventory($row);
+                                                    if ($branchId !== null && ($branchError = TelemedicineFarmadocMedicationPicker::rowBranchError($row, $branchId, $rowNumber)) !== null) {
+                                                        $fail($branchError);
+                                                    }
+
+                                                    $hasInventory = TelemedicineMedicationCoverage::rowHasInventory($row)
+                                                        || TelemedicineMedicationCoverage::farmadocPickFromValue($row['operation_inventory_id'] ?? null) !== null;
                                                     if ($hasInventory && (! filled($row['quantity'] ?? null) || (int) $row['quantity'] < 1)) {
                                                         $fail(__('En la fila :n debe indicar la cantidad a entregar (mínimo 1) cuando selecciona inventario TDC.', ['n' => $rowNumber]));
                                                     }
@@ -1133,73 +1252,37 @@ class TelemedicineConsultationPatientForm
                                         };
                                     },
                                 ])
+                                // Al quitar una fila, su comprobante de gestión directa también sale.
+                                ->afterStateUpdated(fn (Get $get, Set $set) => $syncDirectDeliveries($get, $set, ''))
                                 ->schema([
                                     ...(! $showMedicationInventory ? [] : [
                                         Select::make('operation_inventory_id')
-                                            ->options(function () use ($case): array {
-                                                $caseModel = self::caseWithDoctor($case);
-
-                                                return TelemedicineMedicationInventoryOptions::optionsForCase(
-                                                    $caseModel,
-                                                    $caseModel?->telemedicineDoctor,
-                                                );
-                                            })
-                                            ->getSearchResultsUsing(function (string $search) use ($case): array {
-                                                $caseModel = self::caseWithDoctor($case);
-
-                                                return TelemedicineMedicationInventoryOptions::searchOptionsForCase(
-                                                    $caseModel,
-                                                    $search,
-                                                    $caseModel?->telemedicineDoctor,
-                                                );
-                                            })
-                                            ->getOptionLabelUsing(function ($value): ?string {
-                                                if (! filled($value)) {
-                                                    return null;
-                                                }
-
-                                                $name = OperationInventory::query()->whereKey($value)->value('name');
-
-                                                return filled($name) ? (string) $name : null;
-                                            })
+                                            ->placeholder(fn (Get $get): string => $rowLocked($get) ? 'Primero elija la sucursal' : 'Buscar en el inventario…')
+                                            ->disabled($rowLocked)
+                                            ->options(fn (Get $get): array => TelemedicineFarmadocMedicationPicker::coveredOptions($rowBranch($get)))
+                                            ->getSearchResultsUsing(fn (string $search, Get $get): array => TelemedicineFarmadocMedicationPicker::coveredSearch($rowBranch($get), $search))
+                                            ->getOptionLabelUsing(fn (mixed $value, Get $get): ?string => TelemedicineFarmadocMedicationPicker::label($rowBranch($get), $value))
                                             ->searchable()
                                             ->preload()
+                                            ->searchPrompt('Escriba el nombre o el principio activo')
+                                            ->noSearchResultsMessage('Escriba al menos 3 letras para agregarlo a mano.')
+                                            ->validationAttribute('medicamento del inventario')
                                             ->live(onBlur: false)
-                                            // ->helperText(function () use ($case): ?string {
-                                            //     if ($case === null) {
-                                            //         return null;
-                                            //     }
-
-                                            //     $case->loadMissing('telemedicineDoctor');
-
-                                            //     if (TelemedicineMedicationInventoryOptions::shouldDeductInventory(
-                                            //         $case->telemedicineDoctor,
-                                            //         $case,
-                                            //     )) {
-                                            //         $warehouse = TelemedicineMedicationInventoryOptions::warehouseNameForBelongsTo($case->belongs_to);
-
-                                            //         return filled($warehouse)
-                                            //             ? "Inventario del almacén {$warehouse} (categoría Medicamento, existencia > 0)."
-                                            //             : null;
-                                            //     }
-
-                                            //     if (TelemedicineMedicationInventoryOptions::doctorBelongsToProvider($case->telemedicineDoctor)) {
-                                            //         return 'Catálogo de medicamentos (sin duplicados). No descuenta inventario.';
-                                            //     }
-
-                                            //     return null;
-                                            // })
-                                            ->afterStateUpdated(function ($state, Set $set): void {
+                                            ->afterStateUpdated(function ($state, Get $get, Set $set) use ($syncDirectDeliveries): void {
                                                 if (filled($state)) {
                                                     $set('covered_medicines', null);
                                                     $set('medicines', null);
                                                     $set('quantity', 1);
                                                 }
+
+                                                $set(TelemedicineDirectMedicationDelivery::ROW_FLAG, false);
+                                                $syncDirectDeliveries($get, $set, '../../');
                                             }),
                                     ]),
-                                    ...($medicationUncoveredOnly ? [] : [
+                                    ...(! $showCoveredText ? [] : [
                                         TextInput::make('covered_medicines')
-                                            ->placeholder($providerCoverage ? $coveredColumnLabel : 'Cubierto, sin inventario')
+                                            ->placeholder($coveredColumnLabel)
+                                            ->maxLength(TelemedicineMedicationCoverage::MANUAL_NAME_MAX_LENGTH)
                                             ->live(onBlur: false)
                                             ->afterStateUpdated(function ($state, Set $set): void {
                                                 if (filled($state)) {
@@ -1211,20 +1294,35 @@ class TelemedicineConsultationPatientForm
                                             $set('covered_medicines', $state.toUpperCase());
                                         JS),
                                     ]),
-                                    TextInput::make('medicines')
-                                        ->placeholder('No cubierto')
+                                    Select::make('medicines')
+                                        ->placeholder(fn (Get $get): string => $usesFarmadocBranch && $rowLocked($get) ? 'Primero elija la sucursal' : 'Buscar no cubierto…')
+                                        ->disabled(fn (Get $get): bool => $usesFarmadocBranch && $rowLocked($get))
+                                        ->options(fn (Get $get): array => $usesFarmadocBranch
+                                            ? TelemedicineFarmadocMedicationPicker::uncoveredOptions($rowBranch($get))
+                                            : TelemedicineMedicationPicker::uncoveredOptions($medicationWarehouse))
+                                        ->getSearchResultsUsing(fn (string $search, Get $get): array => $usesFarmadocBranch
+                                            ? TelemedicineFarmadocMedicationPicker::uncoveredSearch($rowBranch($get), $search)
+                                            : TelemedicineMedicationPicker::uncoveredSearch($medicationWarehouse, $search))
+                                        ->getOptionLabelUsing(fn (mixed $value, Get $get): ?string => $usesFarmadocBranch
+                                            ? TelemedicineFarmadocMedicationPicker::label($rowBranch($get), $value)
+                                            : TelemedicineMedicationPicker::uncoveredLabel($medicationWarehouse, $value))
+                                        ->searchable()
+                                        ->preload()
+                                        ->searchPrompt('Escriba el nombre o el principio activo')
+                                        ->noSearchResultsMessage('Escriba al menos 3 letras para agregarlo a mano.')
                                         ->required($medicationUncoveredOnly)
                                         ->validationAttribute('medicamento no cubierto')
+                                        ->rule('max:'.TelemedicineMedicationCoverage::MANUAL_NAME_MAX_LENGTH)
                                         ->live(onBlur: false)
-                                        ->afterStateUpdated(function ($state, Set $set): void {
+                                        ->afterStateUpdated(function ($state, Get $get, Set $set) use ($syncDirectDeliveries): void {
                                             if (filled($state)) {
                                                 $set('operation_inventory_id', null);
                                                 $set('covered_medicines', null);
                                             }
-                                        })
-                                        ->afterStateUpdatedJs(<<<'JS'
-                                        $set('medicines', $state.toUpperCase());
-                                    JS),
+
+                                            $set(TelemedicineDirectMedicationDelivery::ROW_FLAG, false);
+                                            $syncDirectDeliveries($get, $set, '../../');
+                                        }),
                                     TextInput::make('indications')
                                         ->placeholder('Ej.: 1 TABLETA CADA 8 HORAS POR 5 DÍAS')
                                         ->required()
@@ -1237,72 +1335,119 @@ class TelemedicineConsultationPatientForm
                                         ->numeric()
                                         ->integer()
                                         ->minValue(1)
+                                        ->maxValue(9999)
                                         ->default(1)
-                                        ->live(onBlur: false)
-                                        ->required(fn (Get $get): bool => filled($get('operation_inventory_id')))
-                                        // ->helperText(function (Get $get) use ($case): ?string {
-                                        //     if (! filled($get('operation_inventory_id'))) {
-                                        //         return 'Opcional. Medicamento manual/no cubierto: no descuenta inventario.';
-                                        //     }
-
-                                        //     if ($case === null) {
-                                        //         return 'Cantidad a entregar al paciente (se descuenta de existencia).';
-                                        //     }
-
-                                        //     $case->loadMissing('telemedicineDoctor');
-
-                                        //     if (! TelemedicineMedicationInventoryOptions::shouldDeductInventory(
-                                        //         $case->telemedicineDoctor,
-                                        //         $case,
-                                        //     )) {
-                                        //         return 'Cantidad a entregar (catálogo proveedor; no descuenta inventario).';
-                                        //     }
-
-                                        //     $existence = (int) (OperationInventory::query()
-                                        //         ->whereKey($get('operation_inventory_id'))
-                                        //         ->value('existence') ?? 0);
-
-                                        //     return $existence > 0
-                                        //         ? "Disponible: {$existence}. Esta cantidad se restará de la existencia."
-                                        //         : 'Cantidad a entregar al paciente (se descuenta de existencia).';
-                                        // })
-                                        ->rule(function (Get $get) use ($case): \Closure {
-                                            return function (string $attribute, mixed $value, \Closure $fail) use ($get, $case): void {
-                                                if (! filled($get('operation_inventory_id'))) {
+                                        ->live(onBlur: true)
+                                        ->required(fn (Get $get): bool => TelemedicineMedicationCoverage::rowHasInventory(['operation_inventory_id' => $get('operation_inventory_id')])
+                                            || TelemedicineMedicationCoverage::farmadocPickFromValue($get('operation_inventory_id')) !== null)
+                                        ->validationAttribute('cantidad')
+                                        // Si supera la existencia se permite: queda como falla de inventario al guardar.
+                                        ->rule(function (Get $get): \Closure {
+                                            return function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                                                if (! TelemedicineMedicationCoverage::rowHasInventory(['operation_inventory_id' => $get('operation_inventory_id')])
+                                                    && TelemedicineMedicationCoverage::farmadocPickFromValue($get('operation_inventory_id')) === null) {
                                                     return;
                                                 }
 
-                                                $qty = (int) $value;
-
-                                                if ($qty < 1) {
+                                                if ((int) $value < 1) {
                                                     $fail('Debe indicar la cantidad a entregar (mínimo 1).');
-
-                                                    return;
-                                                }
-
-                                                if ($case === null) {
-                                                    return;
-                                                }
-
-                                                $case->loadMissing('telemedicineDoctor');
-
-                                                if (! TelemedicineMedicationInventoryOptions::shouldDeductInventory(
-                                                    $case->telemedicineDoctor,
-                                                    $case,
-                                                )) {
-                                                    return;
-                                                }
-
-                                                $existence = (int) (OperationInventory::query()
-                                                    ->whereKey($get('operation_inventory_id'))
-                                                    ->value('existence') ?? 0);
-
-                                                if ($existence > 0 && $qty > $existence) {
-                                                    $fail("La cantidad no puede superar la existencia en inventario (máximo {$existence} unidades).");
                                                 }
                                             };
-                                        }),
+                                        })
+                                        ->afterStateUpdated(fn (Get $get, Set $set) => $syncDirectDeliveries($get, $set, '../../')),
+                                    ...(! $usesFarmadocBranch ? [] : [
+                                        Checkbox::make(TelemedicineDirectMedicationDelivery::ROW_FLAG)
+                                            ->label('Entregar ahora')
+                                            ->default(false)
+                                            ->visible(fn (Get $get): bool => TelemedicineDirectMedicationDelivery::rowIsEligible(
+                                                ['operation_inventory_id' => $get('operation_inventory_id'), 'medicines' => $get('medicines')],
+                                                $get('../../farmadoc_branch_id'),
+                                                $corporatePayerAvailable(),
+                                            ))
+                                            ->extraFieldWrapperAttributes(['title' => 'Márquelo si usted entrega el medicamento al paciente ahora. Deberá cargar el comprobante y el ítem queda finalizado al registrar la consulta.'])
+                                            ->live()
+                                            ->afterStateUpdated(fn (Get $get, Set $set) => $syncDirectDeliveries($get, $set, '../../')),
+                                    ]),
                                 ]),
+                            ...(! $usesFarmadocBranch ? [] : [
+                                Placeholder::make('direct_delivery_corporate_notice')
+                                    ->hiddenLabel()
+                                    ->content(new HtmlString('<span class="text-sm text-amber-700 dark:text-amber-300">Paciente sin grupo corporativo: los no cubiertos los gestiona Operaciones (no aplica la gestión directa).</span>'))
+                                    ->visible(function (Get $get) use ($corporatePayerAvailable): bool {
+                                        $rows = $get('medications');
+
+                                        if (! is_array($rows) || $corporatePayerAvailable()) {
+                                            return false;
+                                        }
+
+                                        foreach ($rows as $row) {
+                                            if (is_array($row) && TelemedicineDirectMedicationDelivery::rowNeedsCorporatePayer($row, $get('farmadoc_branch_id'), false)) {
+                                                return true;
+                                            }
+                                        }
+
+                                        return false;
+                                    })
+                                    ->columnSpanFull(),
+                                Repeater::make(TelemedicineDirectMedicationDelivery::FORM_FIELD)
+                                    ->label('Comprobante de gestión directa')
+                                    ->helperText('Cargue la imagen o el documento de la entrega de cada medicamento marcado en «Gestión directa». Al registrar la consulta se generan la cotización y la orden de servicio con TU DOCTOR EN CASA, C.A. (los no cubiertos, con su factura al grupo corporativo del paciente); lo entregado queda finalizado y se descuenta de la sucursal.')
+                                    ->addable(false)
+                                    ->deletable(false)
+                                    ->reorderable(false)
+                                    ->defaultItems(0)
+                                    ->visible(fn (Get $get): bool => filled($get(TelemedicineDirectMedicationDelivery::FORM_FIELD)))
+                                    ->itemLabel(fn (array $state): string => (string) ($state['medicine'] ?? 'Medicamento'))
+                                    ->schema([
+                                        Hidden::make('row_key'),
+                                        Hidden::make('medicine'),
+                                        Hidden::make('covered'),
+                                        Hidden::make('quantity'),
+                                        Hidden::make('available'),
+                                        Placeholder::make('direct_delivery_summary')
+                                            ->hiddenLabel()
+                                            ->content(function (Get $get): HtmlString {
+                                                $quantity = max(1, (int) $get('quantity'));
+                                                $available = $get('available');
+                                                $delivered = is_numeric($available) ? min($quantity, (int) $available) : $quantity;
+                                                $text = 'Entrega ahora: <strong>'.$delivered.'</strong>'.(is_numeric($available) ? ' (existencia en la sucursal: '.(int) $available.')' : '').'.';
+
+                                                if ($delivered < $quantity) {
+                                                    $text .= ' Los <strong>'.($quantity - $delivered).'</strong> restantes quedan pendientes para que Operaciones los gestione.';
+                                                }
+
+                                                if ($get('covered') === false || $get('covered') === '0' || $get('covered') === 0) {
+                                                    $text .= ' No cubierto: se factura al grupo corporativo del paciente.';
+                                                }
+
+                                                return new HtmlString('<span class="text-sm text-gray-600 dark:text-gray-300">'.$text.'</span>');
+                                            })
+                                            ->columnSpanFull(),
+                                        Select::make('document_type_ids')
+                                            ->label('Tipo(s) de documento')
+                                            ->helperText('Seleccione uno o varios tipos según la información del archivo.')
+                                            ->options(fn (): array => OperationDocumentList::query()->orderBy('name')->pluck('name', 'id')->all())
+                                            ->multiple()
+                                            ->searchable()
+                                            ->preload()
+                                            ->required()
+                                            ->validationMessages(['required' => 'Indique al menos un tipo de documento.']),
+                                        FileUpload::make('document_file')
+                                            ->label('Imagen o documento')
+                                            ->disk('public')
+                                            ->directory(TelemedicineDirectMedicationDelivery::DIRECTORY.'/'.now()->format('Y/m'))
+                                            ->acceptedFileTypes(['image/*', 'application/pdf'])
+                                            ->maxSize(TelemedicineDirectMedicationDelivery::MAX_FILE_KB)
+                                            ->required()
+                                            ->helperText('Foto o PDF del comprobante. Máximo 10 MB.')
+                                            ->validationMessages([
+                                                'required' => 'Cargue la imagen o el documento de la entrega.',
+                                                'max' => 'El archivo no puede superar los 10 MB.',
+                                            ]),
+                                    ])
+                                    ->columns(2)
+                                    ->columnSpanFull(),
+                            ]),
                         ]),
 
                     Step::make('Laboratorios y Estudios de Imagenología')

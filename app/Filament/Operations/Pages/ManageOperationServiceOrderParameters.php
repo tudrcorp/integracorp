@@ -17,6 +17,7 @@ use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
@@ -30,8 +31,9 @@ use Throwable;
 use UnitEnum;
 
 /**
- * Decide si las órdenes de servicio caducan y en cuántos días. Reemplaza la
- * regla fija de 10 días que vivía en OperationServiceOrderValidity.
+ * Decide si las órdenes de servicio caducan y en cuántos días: un plazo para
+ * medicamentos y otro para laboratorios, estudios y especialistas. Cada orden fija
+ * su plazo al crearse, así que un cambio aquí solo afecta a las órdenes nuevas.
  */
 class ManageOperationServiceOrderParameters extends Page
 {
@@ -66,7 +68,7 @@ class ManageOperationServiceOrderParameters extends Page
 
     public function getSubheading(): ?string
     {
-        return 'Defina si las órdenes de servicio abiertas caducan solas y cuántos días tienen de vigencia desde su aprobación.';
+        return 'Defina si las órdenes de servicio abiertas caducan solas y cuántos días tienen de vigencia desde su aprobación, según el tipo de servicio.';
     }
 
     public function form(Schema $schema): Schema
@@ -84,22 +86,25 @@ class ManageOperationServiceOrderParameters extends Page
                                 : 'Desactivado: ninguna orden abierta caduca ni muestra cuenta regresiva. Las que ya están CADUCADAS se mantienen así.')
                             ->onColor('success')
                             ->live(),
-                        TextInput::make('validity_days')
-                            ->label('Días de vigencia')
-                            ->helperText('Se cuentan desde la aprobación de la orden (o desde su creación si no tiene fecha de aprobación). La orden vence al terminar el último día.')
-                            ->numeric()
-                            ->integer()
-                            ->minValue(OperationServiceOrderValidity::MIN_VALIDITY_DAYS)
-                            ->maxValue(OperationServiceOrderValidity::MAX_VALIDITY_DAYS)
-                            ->suffix('días')
-                            ->prefixIcon(Heroicon::OutlinedCalendarDays)
-                            ->required(fn (Get $get): bool => (bool) $get('expiration_enabled'))
+                        Text::make('Cada orden guarda el plazo vigente el día que se crea: si cambia estos días, el nuevo plazo aplica solo a las órdenes que se creen después.')
+                            ->color('gray')
+                            ->visible(fn (Get $get): bool => (bool) $get('expiration_enabled')),
+                        Grid::make(['default' => 1, 'md' => 2])
                             ->visible(fn (Get $get): bool => (bool) $get('expiration_enabled'))
-                            ->live(onBlur: true)
-                            ->validationMessages([
-                                'min' => 'La vigencia debe ser de al menos :min día.',
-                                'max' => 'La vigencia no puede pasar de :max días.',
+                            ->schema([
+                                self::daysInput('medication_validity_days')
+                                    ->label('Medicamentos')
+                                    ->helperText('Órdenes de servicio de medicamentos.')
+                                    ->prefixIcon(Heroicon::OutlinedBeaker),
+                                self::daysInput('validity_days')
+                                    ->label('Laboratorios, estudios y especialistas')
+                                    ->helperText('También rige para las órdenes creadas antes de existir el plazo por tipo.')
+                                    ->prefixIcon(Heroicon::OutlinedCalendarDays)
+                                    ->live(onBlur: true),
                             ]),
+                        Text::make('Los días se cuentan desde la aprobación de la orden (o desde su creación si no tiene fecha de aprobación). La orden vence al terminar el último día.')
+                            ->color('gray')
+                            ->visible(fn (Get $get): bool => (bool) $get('expiration_enabled')),
                         Text::make(fn (): string => $this->overduePreviewText())
                             ->color('warning')
                             ->icon(Heroicon::OutlinedExclamationTriangle)
@@ -107,6 +112,21 @@ class ManageOperationServiceOrderParameters extends Page
                     ]),
                 Text::make(fn (): string => $this->lastChangeText())
                     ->color('gray'),
+            ]);
+    }
+
+    private static function daysInput(string $name): TextInput
+    {
+        return TextInput::make($name)
+            ->numeric()
+            ->integer()
+            ->minValue(OperationServiceOrderValidity::MIN_VALIDITY_DAYS)
+            ->maxValue(OperationServiceOrderValidity::MAX_VALIDITY_DAYS)
+            ->suffix('días')
+            ->required(fn (Get $get): bool => (bool) $get('expiration_enabled'))
+            ->validationMessages([
+                'min' => 'La vigencia debe ser de al menos :min día.',
+                'max' => 'La vigencia no puede pasar de :max días.',
             ]);
     }
 
@@ -185,14 +205,18 @@ class ManageOperationServiceOrderParameters extends Page
         $days = array_key_exists('validity_days', $data) && $data['validity_days'] !== null
             ? OperationServiceOrderValidity::clampDays((int) $data['validity_days'])
             : $previous->validityDays();
+        $medicationDays = array_key_exists('medication_validity_days', $data) && $data['medication_validity_days'] !== null
+            ? OperationServiceOrderValidity::clampDays((int) $data['medication_validity_days'])
+            : $previous->medicationValidityDays();
 
-        $settings = DB::transaction(function () use ($days, $enabled, $user): OperationServiceOrderSetting {
+        $settings = DB::transaction(function () use ($days, $medicationDays, $enabled, $user): OperationServiceOrderSetting {
             $settings = OperationServiceOrderSetting::query()->orderBy('id')->lockForUpdate()->first()
                 ?? OperationServiceOrderSetting::current();
 
             $settings->update([
                 'expiration_enabled' => $enabled,
                 'validity_days' => $days,
+                'medication_validity_days' => $medicationDays,
                 'updated_by' => $user->name,
             ]);
 
@@ -232,8 +256,8 @@ class ManageOperationServiceOrderParameters extends Page
             ->title('Parámetros guardados')
             ->body(match (true) {
                 ! $enabled => 'La caducidad quedó desactivada: ninguna orden abierta caducará.',
-                $expired > 0 => "Las órdenes caducan a los {$days} día(s). Se caducaron {$expired} orden(es) que ya superaban ese plazo.",
-                default => "Las órdenes caducan a los {$days} día(s) desde su aprobación.",
+                $expired > 0 => "Vigencia de las órdenes nuevas: medicamentos {$medicationDays} día(s); laboratorios, estudios y especialistas {$days} día(s). Se caducaron {$expired} orden(es) que ya superaban su plazo.",
+                default => "Vigencia de las órdenes nuevas: medicamentos {$medicationDays} día(s); laboratorios, estudios y especialistas {$days} día(s), desde su aprobación.",
             })
             ->success()
             ->send();
@@ -264,8 +288,8 @@ class ManageOperationServiceOrderParameters extends Page
         $count = $this->pendingExpirationCount();
 
         return $count === 1
-            ? 'Al guardar, 1 orden abierta quedará CADUCADA porque ya superó ese plazo.'
-            : "Al guardar, {$count} órdenes abiertas quedarán CADUCADAS porque ya superaron ese plazo.";
+            ? 'Al guardar, 1 orden abierta quedará CADUCADA porque ya superó su plazo.'
+            : "Al guardar, {$count} órdenes abiertas quedarán CADUCADAS porque ya superaron su plazo.";
     }
 
     private function lastChangeText(): string
@@ -273,7 +297,7 @@ class ManageOperationServiceOrderParameters extends Page
         $settings = OperationServiceOrderSetting::current();
 
         if (blank($settings->updated_by)) {
-            return 'Configuración inicial: activada con '.OperationServiceOrderValidity::DEFAULT_VALIDITY_DAYS.' días, la regla que el sistema usaba antes.';
+            return 'Configuración inicial: activada con '.OperationServiceOrderValidity::DEFAULT_MEDICATION_VALIDITY_DAYS.' días para medicamentos y '.OperationServiceOrderValidity::DEFAULT_VALIDITY_DAYS.' días para el resto.';
         }
 
         return 'Último cambio: '.$settings->updated_by.' · '.$settings->updated_at?->format('d/m/Y h:i A');
@@ -284,6 +308,7 @@ class ManageOperationServiceOrderParameters extends Page
         $this->form->fill([
             'expiration_enabled' => (bool) $settings->expiration_enabled,
             'validity_days' => $settings->validityDays(),
+            'medication_validity_days' => $settings->medicationValidityDays(),
         ]);
     }
 }

@@ -8,6 +8,7 @@ use App\Filament\Operations\Resources\OperationCoordinationServices\Pages\Manage
 use App\Filament\Operations\Resources\OperationCoordinationServices\Tables\OperationCoordinationServicesTable;
 use App\Http\Controllers\OperationServiceOrderController;
 use App\Models\OperationCoordinationService;
+use App\Models\OperationMedicationInvoice;
 use App\Models\OperationQuoteGenerator;
 use App\Models\OperationServiceOrder;
 use App\Models\TelemedicinePatientMedications;
@@ -27,6 +28,9 @@ final class CoordinationServiceQuoteManager
 {
     /** @var list<string> Facturas emitidas en el guardado en curso (para el aviso final). */
     private static array $issuedInvoiceNumbers = [];
+
+    /** @var list<OperationMedicationInvoice> facturas emitidas en esta gestión (para avisar si falta el siniestro) */
+    private static array $issuedInvoices = [];
 
     /** @var list<array{quote_id: int, items_reverted: int, coordination_reopened: bool, is_courtesy: bool}> Anulaciones del guardado en curso (para el aviso final). */
     private static array $annulmentOutcomes = [];
@@ -1070,6 +1074,7 @@ final class CoordinationServiceQuoteManager
         }
 
         self::$issuedInvoiceNumbers = [];
+        self::$issuedInvoices = [];
         self::$annulmentOutcomes = [];
         $ordersCreated = 0;
         $createdOrderId = 0;
@@ -1355,6 +1360,7 @@ final class CoordinationServiceQuoteManager
 
                 if ($invoice !== null) {
                     self::$issuedInvoiceNumbers[] = (string) $invoice->invoice_number;
+                    self::$issuedInvoices[] = $invoice;
                 }
 
                 $ordersCreated++;
@@ -1401,6 +1407,8 @@ final class CoordinationServiceQuoteManager
             ->body($body)
             ->success()
             ->send();
+
+        TelemedicineCaseClaimNumber::notifyMissing(self::$issuedInvoices);
 
         return $createdOrderId > 0 ? $createdOrderId : 0;
     }

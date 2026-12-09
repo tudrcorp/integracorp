@@ -11,6 +11,131 @@ use Illuminate\Database\Eloquent\Builder;
 final class TelemedicineMedicationCoverage
 {
     /**
+     * Valor del selector «Inventario TDC» cuando el médico agrega a mano un medicamento
+     * que no está en la lista: se guarda como cubierto sin inventario (y queda como falla).
+     */
+    public const MANUAL_OPTION_PREFIX = 'manual:';
+
+    public const MANUAL_NAME_MAX_LENGTH = 255;
+
+    /**
+     * Valor de los selectores cuando el médico elige un producto del Inventario TDG (Farmadoc):
+     * `fd:{id de inventario}:{id de producto}:{NOMBRE}`. Lleva el nombre para que la receta, la
+     * revisión y el cupo no dependan de volver a consultar a Farmadoc; al guardar se verifica
+     * contra la sucursal.
+     */
+    public const FARMADOC_OPTION_PREFIX = 'fd:';
+
+    public static function farmadocOptionValue(int $inventoryId, ?int $productId, string $name): string
+    {
+        return self::FARMADOC_OPTION_PREFIX.$inventoryId.':'.($productId ?? 0).':'.self::normalizeManualName($name);
+    }
+
+    /**
+     * @return array{inventory_id: int, product_id: int|null, name: string}|null
+     */
+    public static function farmadocPickFromValue(mixed $value): ?array
+    {
+        if (! is_string($value) || ! str_starts_with($value, self::FARMADOC_OPTION_PREFIX)) {
+            return null;
+        }
+
+        $parts = explode(':', substr($value, strlen(self::FARMADOC_OPTION_PREFIX)), 3);
+
+        if (count($parts) !== 3 || ! ctype_digit($parts[0]) || (int) $parts[0] <= 0 || ! ctype_digit($parts[1])) {
+            return null;
+        }
+
+        $name = self::normalizeManualName($parts[2]);
+
+        if ($name === '') {
+            return null;
+        }
+
+        return [
+            'inventory_id' => (int) $parts[0],
+            'product_id' => (int) $parts[1] > 0 ? (int) $parts[1] : null,
+            'name' => $name,
+        ];
+    }
+
+    /**
+     * Nombre escrito a mano: mayúsculas, sin espacios repetidos y con el largo de la columna.
+     */
+    public static function normalizeManualName(mixed $name): string
+    {
+        $normalized = mb_strtoupper(trim((string) preg_replace('/\s+/u', ' ', (string) $name)));
+
+        return mb_substr($normalized, 0, self::MANUAL_NAME_MAX_LENGTH);
+    }
+
+    public static function manualOptionValue(string $name): string
+    {
+        return self::MANUAL_OPTION_PREFIX.self::normalizeManualName($name);
+    }
+
+    /**
+     * Nombre del medicamento agregado a mano en el selector de inventario, o null si el
+     * valor es un ítem de inventario (o está vacío).
+     */
+    public static function manualNameFromOption(mixed $value): ?string
+    {
+        if (! is_string($value) || ! str_starts_with($value, self::MANUAL_OPTION_PREFIX)) {
+            return null;
+        }
+
+        $name = self::normalizeManualName(substr($value, strlen(self::MANUAL_OPTION_PREFIX)));
+
+        return $name !== '' ? $name : null;
+    }
+
+    /**
+     * Fila en su forma guardable: el «agregado a mano» del selector de inventario pasa a
+     * `covered_medicines` y `operation_inventory_id` queda solo con un id válido.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    public static function canonicalRow(array $row): array
+    {
+        $coveredPick = self::farmadocPickFromValue($row['operation_inventory_id'] ?? null);
+
+        if ($coveredPick !== null) {
+            $row['covered_medicines'] = $coveredPick['name'];
+            $row['operation_inventory_id'] = null;
+            $row['farmadoc_inventory_id'] = $coveredPick['inventory_id'];
+            $row['farmadoc_product_id'] = $coveredPick['product_id'];
+
+            return $row;
+        }
+
+        $uncoveredPick = self::farmadocPickFromValue($row['medicines'] ?? null);
+
+        if ($uncoveredPick !== null) {
+            $row['medicines'] = $uncoveredPick['name'];
+            $row['farmadoc_inventory_id'] = $uncoveredPick['inventory_id'];
+            $row['farmadoc_product_id'] = $uncoveredPick['product_id'];
+        }
+
+        $manual = self::manualNameFromOption($row['operation_inventory_id'] ?? null);
+
+        if ($manual !== null) {
+            if (trim((string) ($row['covered_medicines'] ?? '')) === '') {
+                $row['covered_medicines'] = $manual;
+            }
+            $row['operation_inventory_id'] = null;
+
+            return $row;
+        }
+
+        if (array_key_exists('operation_inventory_id', $row) && ! self::rowHasInventory($row)) {
+            $row['operation_inventory_id'] = null;
+        }
+
+        return $row;
+    }
+
+    /**
      * Si hay ítem de inventario, la cobertura proviene del inventario.
      * Sin inventario: respeta `is_covered` (cubierto de gestión Operaciones vs. no cubierto).
      */
@@ -172,7 +297,15 @@ final class TelemedicineMedicationCoverage
      */
     public static function rowHasInventory(array $row): bool
     {
-        return trim((string) ($row['operation_inventory_id'] ?? '')) !== '';
+        $value = $row['operation_inventory_id'] ?? null;
+
+        if (is_int($value)) {
+            return $value > 0;
+        }
+
+        $value = trim((string) $value);
+
+        return $value !== '' && ctype_digit($value) && (int) $value > 0;
     }
 
     /**
@@ -180,7 +313,9 @@ final class TelemedicineMedicationCoverage
      */
     public static function rowHasCoveredWithoutInventory(array $row): bool
     {
-        return trim((string) ($row['covered_medicines'] ?? '')) !== '';
+        return trim((string) ($row['covered_medicines'] ?? '')) !== ''
+            || self::manualNameFromOption($row['operation_inventory_id'] ?? null) !== null
+            || self::farmadocPickFromValue($row['operation_inventory_id'] ?? null) !== null;
     }
 
     /**
@@ -232,7 +367,13 @@ final class TelemedicineMedicationCoverage
             return $covered;
         }
 
-        return trim((string) ($row['medicines'] ?? ''));
+        $manual = self::manualNameFromOption($row['operation_inventory_id'] ?? null)
+            ?? self::farmadocPickFromValue($row['operation_inventory_id'] ?? null)['name'] ?? null;
+        if ($manual !== null) {
+            return $manual;
+        }
+
+        return self::farmadocPickFromValue($row['medicines'] ?? null)['name'] ?? trim((string) ($row['medicines'] ?? ''));
     }
 
     /**
@@ -241,6 +382,7 @@ final class TelemedicineMedicationCoverage
      */
     public static function persistPayloadFromRow(array $row): ?array
     {
+        $row = self::canonicalRow($row);
         $coveredWithoutInventory = self::rowHasCoveredWithoutInventory($row);
         $inventoryId = (! $coveredWithoutInventory && self::rowHasInventory($row))
             ? (int) $row['operation_inventory_id']
@@ -260,6 +402,24 @@ final class TelemedicineMedicationCoverage
             'medicine' => $medicine,
             'is_covered' => self::coverageForPersist($inventoryId, $coveredWithoutInventory),
             'should_deduct_inventory' => $inventoryId !== null,
+        ];
+    }
+
+    /**
+     * Producto del Inventario TDG (Farmadoc) que eligió el médico en la fila, si eligió uno.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array{farmadoc_inventory_id: int|null, farmadoc_product_id: int|null}
+     */
+    public static function farmadocIdsFromRow(array $row): array
+    {
+        $row = self::canonicalRow($row);
+        $inventoryId = (int) ($row['farmadoc_inventory_id'] ?? 0);
+        $productId = (int) ($row['farmadoc_product_id'] ?? 0);
+
+        return [
+            'farmadoc_inventory_id' => $inventoryId > 0 ? $inventoryId : null,
+            'farmadoc_product_id' => $inventoryId > 0 && $productId > 0 ? $productId : null,
         ];
     }
 }

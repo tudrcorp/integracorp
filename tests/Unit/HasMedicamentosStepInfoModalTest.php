@@ -13,12 +13,14 @@ test('Create and Edit consultation patient pages use medicamentos step info moda
         ->toHaveKey(HasMedicamentosStepInfoModal::class);
 });
 
-test('el modal del paso medicamentos explica inventario, cubierto sin stock y no cubierto', function (): void {
+test('el modal del paso medicamentos explica inventario, agregar a mano, fallas y no cubierto', function (): void {
     $modal = file_get_contents(dirname(__DIR__, 2).'/resources/views/filament/modals/medicamentos-step-info.blade.php');
 
     expect($modal)
-        ->toContain('Cubierto (Operaciones)')
-        ->toContain('no está en inventario')
+        ->toContain('Inventario TDC (cubierto)')
+        ->toContain('«➕ Agregar»')
+        ->toContain('sin existencia')
+        ->toContain('Fallas de inventario')
         ->toContain('No cubierto')
         ->toContain('una sola fuente');
 });

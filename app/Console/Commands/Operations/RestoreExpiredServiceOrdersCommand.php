@@ -62,7 +62,7 @@ class RestoreExpiredServiceOrdersCommand extends Command
         $this->renderSummary($summary, $apply, $withPdf);
 
         if ($summary['would_expire_again'] > 0) {
-            $rule = 'La caducidad está activada con '.OperationServiceOrderValidity::validityDays().' día(s): '
+            $rule = 'La caducidad está activada ('.OperationServiceOrderValidity::rulesSummary().'): '
                 .$summary['would_expire_again'].' de estas órdenes volverían a quedar CADUCADAS en el siguiente barrido.';
 
             if (! (bool) $this->option('force')) {
@@ -213,7 +213,7 @@ class RestoreExpiredServiceOrdersCommand extends Command
         $this->components->twoColumnDetail(
             'Caducidad vigente',
             OperationServiceOrderValidity::expirationEnabled()
-                ? 'activada · '.OperationServiceOrderValidity::validityDays().' día(s)'
+                ? 'activada · '.OperationServiceOrderValidity::rulesSummary()
                 : 'desactivada',
         );
         $this->components->twoColumnDetail('Volverían a caducar', (string) $summary['would_expire_again']);

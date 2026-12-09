@@ -350,7 +350,7 @@ class SupplierServiceOrders extends ManageRelatedRecords
         return match (mb_strtoupper(trim((string) $state))) {
             'EN GESTION', 'EN GESTIÓN' => 'info',
             'FINALIZADO' => 'success',
-            'CADUCADA', 'CANCELADA', 'CANCELADO' => 'danger',
+            'CADUCADA', 'CANCELADA', 'CANCELADO', 'ANULADA' => 'danger',
             default => 'gray',
         };
     }

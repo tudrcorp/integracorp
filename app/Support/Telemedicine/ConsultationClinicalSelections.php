@@ -78,7 +78,10 @@ final class ConsultationClinicalSelections
     public static function fromFormData(array $data): self
     {
         return new self(
-            medications: self::rows($data, 'medications'),
+            medications: array_map(
+                static fn (mixed $row): mixed => is_array($row) ? TelemedicineMedicationCoverage::canonicalRow($row) : $row,
+                self::rows($data, 'medications'),
+            ),
             labs: self::rows($data, 'labs'),
             otherLabs: self::rows($data, 'other_labs'),
             studies: self::rows($data, 'studies'),

@@ -661,13 +661,15 @@ it('el reporte totaliza por estado y las anuladas no suman', function (): void {
 
     expect($rows)->toHaveCount(3)
         ->and($data->totals[0])->toBe('TOTAL (sin anuladas)')
-        ->and($data->totals[7])->toBe('2 facturas')
-        ->and($data->totals[10])->toBe(52.0)
+        ->and($data->totals[11])->toBe('2 facturas')
+        ->and($data->totals[14])->toBe(52.0)
+        ->and($data->leadingSections[0]['title'])->toBe('Resumen por estatus')
+        ->and($data->leadingSections[0]['totals'])->toBe(['TOTAL (sin anuladas)', 2, 2, 4, 52.0, $summary['total_ves']])
         ->and(implode(' ', $data->criteria))->toContain('Facturas seleccionadas en la tabla: 3')->toContain('no suman')
         ->and(array_column($rows, 1))->toBe(['Medicamentos', 'Medicamentos', 'Medicamentos'])
-        ->and(array_column($rows, 7))->toContain('Pendiente por cobrar', 'Cobrada', 'Anulada')
-        ->and(array_column($rows, 8))->toBe([1, 1, 1])
-        ->and(array_column($rows, 9))->toBe([2, 2, 2]);
+        ->and(array_column($rows, 11))->toContain('Pendiente por cobrar', 'Cobrada', 'Anulada')
+        ->and(array_column($rows, 12))->toBe([1, 1, 1])
+        ->and(array_column($rows, 13))->toBe([2, 2, 2]);
 });
 
 it('por periodo filtra por emisión y estado; la selección manda sobre el periodo', function (): void {

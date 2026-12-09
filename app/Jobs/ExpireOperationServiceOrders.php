@@ -35,7 +35,7 @@ class ExpireOperationServiceOrders implements ShouldQueue
                     return;
                 }
 
-                ScheduledTaskRunReport::addExecutionDetail('Acción', 'Marcar como caducadas las órdenes abiertas con más de '.OperationServiceOrderValidity::validityDays().' día(s) desde su aprobación');
+                ScheduledTaskRunReport::addExecutionDetail('Acción', 'Marcar como caducadas las órdenes abiertas que superaron su vigencia desde la aprobación ('.OperationServiceOrderValidity::rulesSummary().'; las órdenes anteriores al plazo por tipo usan '.OperationServiceOrderValidity::validityDays().' día(s))');
 
                 $expiredCount = OperationServiceOrderValidity::expireEligibleOrders('system');
 

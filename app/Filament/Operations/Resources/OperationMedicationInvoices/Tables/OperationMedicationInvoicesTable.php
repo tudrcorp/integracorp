@@ -7,16 +7,20 @@ use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\Change
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ExportMedicationInvoicesBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\MedicationInvoiceActions;
 use App\Models\OperationMedicationInvoice;
+use App\Support\Operations\CoordinationServiceQuoteManager;
 use App\Support\Operations\MedicationInvoiceLifecycle;
 use App\Support\Operations\MedicationInvoicePayerChange;
+use App\Support\Operations\TelemedicineCaseClaimNumber;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Support\Enums\FontWeight;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -28,7 +32,13 @@ class OperationMedicationInvoicesTable
             ->heading('Facturas a pacientes')
             ->description('Lo no cubierto que se factura al paciente: medicamentos del inventario, laboratorios, estudios y consultas con especialista. Factura interna, no fiscal.')
             ->defaultSort('issued_at', 'desc')
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->withCount('items'))
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query
+                ->withCount('items')
+                ->with([
+                    'telemedicineCase:id,code,claim_number,claim_number_set_at,claim_number_set_by_name',
+                    'operationServiceOrder:id,order_number',
+                    'operationCoordinationService:id,reference_number',
+                ]))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->label('N.º factura')
@@ -67,11 +77,39 @@ class OperationMedicationInvoicesTable
                     ->wrap()
                     ->toggleable(),
                 TextColumn::make('case_code')
-                    ->label('Caso')
+                    ->label('N.º de caso')
                     ->badge()
                     ->color('info')
                     ->placeholder('—')
-                    ->searchable(),
+                    ->searchable()
+                    ->copyable(),
+                TextColumn::make('operationCoordinationService.reference_number')
+                    ->label('Referencia del caso')
+                    ->placeholder('—')
+                    ->searchable()
+                    ->copyable()
+                    ->toggleable(),
+                TextColumn::make('operationServiceOrder.order_number')
+                    ->label('N.º orden de servicio')
+                    ->placeholder('—')
+                    ->searchable()
+                    ->copyable()
+                    ->toggleable(),
+                TextColumn::make('operation_quote_generator_id')
+                    ->label('N.º cotización')
+                    ->formatStateUsing(fn (mixed $state): string => filled($state) ? CoordinationServiceQuoteManager::formatCoordinationQuoteNumber((int) $state) : '—')
+                    ->placeholder('—')
+                    ->searchable(query: fn (Builder $query, string $search): Builder => self::searchQuoteNumber($query, $search))
+                    ->copyable()
+                    ->toggleable(),
+                TextColumn::make('claim_number')
+                    ->label('N.º de siniestro')
+                    ->badge()
+                    ->color(fn (OperationMedicationInvoice $record): string => filled($record->claim_number) ? 'gray' : 'warning')
+                    ->state(fn (OperationMedicationInvoice $record): string => filled($record->claim_number) ? (string) $record->claim_number : 'Sin siniestro')
+                    ->icon(fn (OperationMedicationInvoice $record): ?Heroicon => filled($record->claim_number) ? null : Heroicon::OutlinedExclamationTriangle)
+                    ->searchable()
+                    ->toggleable(),
                 TextColumn::make('items_count')
                     ->label('Líneas')
                     ->alignCenter()
@@ -125,6 +163,12 @@ class OperationMedicationInvoicesTable
                         OperationMedicationInvoice::STATUS_PAID => 'Cobrada',
                         OperationMedicationInvoice::STATUS_ANNULLED => 'Anulada',
                     ]),
+                TernaryFilter::make('claim_number')
+                    ->label('N.º de siniestro')
+                    ->placeholder('Todas')
+                    ->trueLabel('Con siniestro')
+                    ->falseLabel('Sin siniestro')
+                    ->nullable(),
                 Filter::make('issued_at')
                     ->label('Fecha de emisión')
                     ->schema([
@@ -142,6 +186,7 @@ class OperationMedicationInvoicesTable
                     MedicationInvoiceActions::emailPdf(),
                     MedicationInvoiceActions::whatsAppPdf(),
                     MedicationInvoiceActions::setNumber(),
+                    TelemedicineCaseClaimNumber::invoiceAction(),
                     MedicationInvoiceActions::changePayer(),
                     MedicationInvoiceActions::markInvoiced(),
                     MedicationInvoiceActions::unmarkInvoiced(),
@@ -158,5 +203,19 @@ class OperationMedicationInvoicesTable
             ])
             ->emptyStateHeading('Aún no hay facturas a pacientes')
             ->emptyStateDescription('Se generan en «Gestionar servicio» al facturar al paciente un ítem no cubierto.');
+    }
+
+    /**
+     * Busca por «COT-000521», «000521» o «521»: la cotización se numera desde su id.
+     */
+    private static function searchQuoteNumber(Builder $query, string $search): Builder
+    {
+        $digits = ltrim((string) preg_replace('/\D+/', '', $search), '0');
+
+        if ($digits === '' || strlen($digits) > 18) {
+            return $query;
+        }
+
+        return $query->orWhere('operation_quote_generator_id', (int) $digits);
     }
 }

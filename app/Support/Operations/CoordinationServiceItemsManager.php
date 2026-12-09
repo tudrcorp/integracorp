@@ -795,7 +795,7 @@ final class CoordinationServiceItemsManager
         $showInventory = MedicationInvoiceWizard::userCanSeeInventoryAvailability();
 
         return self::associatedServiceItemsForManagement($record)
-            ->mapWithKeys(function (array $item) use ($showInventory): array {
+            ->mapWithKeys(function (array $item) use ($showInventory, $record): array {
                 $text = $item['category'].': '.$item['label'].' · '.$item['coverage_label'].' · '.$item['status']
                     .(CoordinationServiceCourtesy::itemIsCourtesy($item['courtesy_status'] ?? null) ? ' · CORTESÍA' : '')
                     .($item['selectable'] ? '' : ' · No disponible para gestión');
@@ -810,7 +810,11 @@ final class CoordinationServiceItemsManager
                     return [$item['key'] => $text];
                 }
 
-                return [$item['key'] => new HtmlString(e($text).' '.MedicationInvoiceWizard::inventoryAvailabilityBadge((string) $item['label']))];
+                // Recetado desde el Inventario TDG: existencia de su sucursal en Farmadoc, no del inventario local.
+                $badge = FarmadocMedicationAvailability::badge($record, MedicationInvoiceWizard::medicationIdFromKey((string) $item['key']))
+                    ?? MedicationInvoiceWizard::inventoryAvailabilityBadge((string) $item['label']);
+
+                return [$item['key'] => new HtmlString(e($text).' '.$badge)];
             })
             ->all();
     }

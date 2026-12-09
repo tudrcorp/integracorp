@@ -64,6 +64,9 @@ use App\Support\Telemedicine\TelemedicineInitialDiagnosisUpdater;
 use App\Support\Telemedicine\TelemedicineMedicalTeam;
 use App\Support\Telemedicine\TelemedicineMedicationCoverage;
 use App\Support\Telemedicine\TelemedicineMedicationInventoryOptions;
+use App\Support\Telemedicine\TelemedicineDirectMedicationDelivery;
+use App\Support\Telemedicine\TelemedicineFarmadocMedicationPicker;
+use App\Support\Telemedicine\TelemedicineInventoryShortageRecorder;
 use App\Support\Telemedicine\TelemedicineMedicationsPdfRows;
 use App\Support\Telemedicine\TelemedicinePatientCareHistory;
 use App\Support\Telemedicine\TelemedicinePatientDeliveryEmail;
@@ -74,6 +77,7 @@ use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Support\Enums\Width;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -130,6 +134,28 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
      * {@see ConsultationClinicalSelections}.
      */
     protected ?ConsultationClinicalSelections $clinicalSelections = null;
+
+    /**
+     * Sucursal del Inventario TDG (Farmadoc) que indicó el médico, validada contra las sucursales
+     * habilitadas. Se guarda en cada medicamento recetado.
+     *
+     * @var array{id: int, name: string}|null
+     */
+    protected ?array $farmadocBranch = null;
+
+    /**
+     * Gestión directa: comprobante por posición de la fila de medicamentos.
+     *
+     * @var array<int, array{document_file: string, document_type_ids: list<int>}>
+     */
+    protected array $directDeliveryPlan = [];
+
+    /**
+     * Gestión directa: comprobante por id del medicamento guardado.
+     *
+     * @var array<int, array{document_file: string, document_type_ids: list<int>}>
+     */
+    protected array $directDeliveryByMedication = [];
 
     public function consultationFormContext(): ConsultationFormContext
     {
@@ -1000,6 +1026,25 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
             $data['telemedicine_service_list_id'] = $consult->telemedicine_service_list_drift_id;
         }
 
+        // El campo no se deshidrata: se toma del estado del formulario y se valida contra Farmadoc.
+        $this->farmadocBranch = TelemedicineFarmadocMedicationPicker::branch($this->data['farmadoc_branch_id'] ?? null);
+
+        // Gestión directa: el comprobante es obligatorio por cada cubierto marcado.
+        $this->directDeliveryPlan = [];
+
+        if (! ($data['feedbackOne'] ?? false)) {
+            $this->runBusinessCheckVisibly(function () use ($data): void {
+                $this->directDeliveryPlan = TelemedicineDirectMedicationDelivery::planFromFormData(
+                    $data,
+                    $this->farmadocBranch,
+                    TelemedicineDirectMedicationDelivery::rowKeys($this->data['medications'] ?? null),
+                    TelemedicineDirectMedicationDelivery::corporatePayerAvailable($this->patient instanceof TelemedicinePatient ? (int) $this->patient->getKey() : null),
+                );
+            });
+        }
+
+        unset($data[TelemedicineDirectMedicationDelivery::FORM_FIELD]);
+
         // Recetas y órdenes viven en la petición (no en sesión global entre pestañas).
         $this->clinicalSelections = ConsultationClinicalSelections::fromFormData($data)
             ->withoutUncontemplatedCovered(
@@ -1540,6 +1585,8 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
                             }
                         }
 
+                        $medicationIdsByRow = [];
+
                         for ($i = 0; $i < count($medicationsArr); $i++) {
                             if (! is_array($medicationsArr[$i] ?? null)) {
                                 continue;
@@ -1563,10 +1610,38 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
                             $medications->telemedicine_priority_id = $record['telemedicine_priority_id'];
                             $medications->operation_inventory_id = $inventoryId;
                             $medications->is_covered = $payload['is_covered'];
+                            $medications->farmadoc_branch_id = $this->farmadocBranch['id'] ?? null;
+                            $medications->farmadoc_branch_name = $this->farmadocBranch['name'] ?? null;
+                            $farmadocIds = TelemedicineMedicationCoverage::farmadocIdsFromRow($medicationsArr[$i]);
+                            $medications->farmadoc_inventory_id = $this->farmadocBranch !== null ? $farmadocIds['farmadoc_inventory_id'] : null;
+                            $medications->farmadoc_product_id = $this->farmadocBranch !== null ? $farmadocIds['farmadoc_product_id'] : null;
                             $medications->assigned_by = Auth::user()->id;
                             // El stock no sale al recetar: Operaciones lo descuenta al entregar (ServiceOrderMedicationInventory).
                             $medications->save();
+                            $medicationIdsByRow[$i] = (int) $medications->id;
+
+                            if (isset($this->directDeliveryPlan[$i]) && $medications->farmadoc_inventory_id !== null) {
+                                $this->directDeliveryByMedication[(int) $medications->id] = $this->directDeliveryPlan[$i];
+                            }
                         }
+
+                        // Agregados a mano y sin existencia: quedan en «Fallas de inventario» con la consulta.
+                        TelemedicineInventoryShortageRecorder::recordForConsultation(
+                            consultationId: (int) $record['id'],
+                            case: TelemedicineCase::query()->with('telemedicineDoctor')->find($record['telemedicine_case_id']),
+                            doctor: $doctorModel,
+                            patient: TelemedicinePatient::query()->find($record['telemedicine_patient_id']),
+                            // Lo de gestión directa no es falla al recetar: lo que no alcance lo gestiona Operaciones.
+                            rows: array_map(
+                                fn (mixed $row, int $index): mixed => isset($this->directDeliveryPlan[$index]) ? null : $row,
+                                $medicationsArr,
+                                array_keys($medicationsArr),
+                            ),
+                            medicationIdsByRow: $medicationIdsByRow,
+                            patientName: $patientDisplayName,
+                            patientIdentification: filled($record['nro_identificacion'] ?? null) ? (string) $record['nro_identificacion'] : null,
+                            farmadocBranch: $this->farmadocBranch,
+                        );
 
                         /**
                          * Informacion para el pdf
@@ -2032,6 +2107,11 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
                         }
 
                         NonCoveredMedicationAlerts::registerForCoordination($operationCoordinationService);
+
+                        // Después de confirmar la consulta, en su propia transacción corta: la consulta nunca
+                        // queda bloqueada esperando la cotización, la orden o a Farmadoc.
+                        $coordinationForDelivery = $operationCoordinationService;
+                        DB::afterCommit(fn () => $this->applyDirectMedicationDeliveries($coordinationForDelivery));
                     }
                     if ($operationCoordinationService->specific_service == 'LABORATORIOS') {
                         $labs = TelemedicinePatientLab::query()
@@ -2080,6 +2160,82 @@ class CreateTelemedicineConsultationPatient extends CreateRecord implements Prov
             throw $th;
         }
 
+    }
+
+    /**
+     * Gestión directa del médico: finaliza lo entregado y lo descuenta de la sucursal. Si falla, la
+     * consulta se guarda igual y esos medicamentos quedan pendientes para Operaciones.
+     */
+    private function applyDirectMedicationDeliveries(OperationCoordinationService $coordination): void
+    {
+        $deliveries = $this->directDeliveryByMedication;
+        $this->directDeliveryByMedication = [];
+
+        if ($deliveries === [] || $this->farmadocBranch === null) {
+            return;
+        }
+
+        $consultation = $this->getRecord();
+
+        if (! $consultation instanceof TelemedicineConsultationPatient) {
+            return;
+        }
+
+        $actor = Auth::user();
+
+        if (! $actor instanceof User) {
+            return;
+        }
+
+        $summary = TelemedicineDirectMedicationDelivery::apply(
+            $consultation,
+            $coordination,
+            $deliveries,
+            $this->farmadocBranch,
+            $actor,
+            (string) (TelemedicineDoctor::query()->whereKey($consultation->telemedicine_doctor_id)->value('full_name') ?: $actor->name ?: 'Médico'),
+        );
+
+        if ($summary['error'] !== null) {
+            Notification::make()
+                ->title('La gestión directa no se pudo registrar')
+                ->body('La consulta se guardó. Los medicamentos marcados quedaron pendientes para que Operaciones los gestione y sus comprobantes están en el servicio. Detalle: '.$summary['error'])
+                ->warning()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        $lines = [];
+
+        if ($summary['delivered'] !== []) {
+            $lines[] = 'Entregado y finalizado: '.implode(', ', $summary['delivered']).'.';
+        }
+
+        if ($summary['orders'] !== []) {
+            $lines[] = 'Cotización(es) '.implode(', ', $summary['quotes']).' aprobada(s) y orden(es) '.implode(', ', $summary['orders']).' finalizada(s).';
+        }
+
+        if ($summary['invoices'] !== []) {
+            $lines[] = 'Factura de los no cubiertos: '.implode(', ', $summary['invoices']).'.';
+        }
+
+        if ($summary['pending'] !== []) {
+            $lines[] = 'Pendiente para Operaciones (no alcanzó la existencia): '.implode(', ', $summary['pending']).'.';
+        }
+
+        if ($summary['without_stock'] !== []) {
+            $lines[] = 'Sin existencia al guardar, queda para Operaciones: '.implode(', ', $summary['without_stock']).'.';
+        }
+
+        Notification::make()
+            ->title('Gestión directa registrada')
+            ->body(implode(' ', $lines))
+            ->color($summary['pending'] === [] && $summary['without_stock'] === [] ? 'success' : 'warning')
+            ->icon(Heroicon::OutlinedCheckBadge)
+            ->persistent()
+            ->send();
     }
 
     private function sendNotifications()

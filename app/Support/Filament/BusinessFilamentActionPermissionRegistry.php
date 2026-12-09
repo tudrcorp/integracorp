@@ -154,6 +154,14 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const MANAGE_MEDICATION_FAILURES = 'gestionar-fallas-medicamentos';
 
+    public const REVIEW_INVENTORY_SHORTAGES = 'revisar-fallas-inventario';
+
+    public const RETRY_INVENTORY_DISPATCHES = 'reintentar-descuentos-inventario-tdg';
+
+    public const ANNUL_SERVICE_ORDERS = 'anular-ordenes-servicio';
+
+    public const REVERSE_SERVICE_ORDER_ANNULMENT = 'revertir-anulacion-ordenes-servicio';
+
     public const VIEW_MENE_GRANDE_COSTS = 'ver-costos-mene-grande';
 
     public const REPORT_MEDICATION_INVOICES = 'reporte-facturas-medicamentos';
@@ -375,6 +383,26 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::MANAGE_MEDICATION_FAILURES => [
                 'name' => 'Fallas de medicamentos: marcar como adquirido o descartado',
+                'group' => 'INVENTARIO DIAGNOMOVIL',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::REVIEW_INVENTORY_SHORTAGES => [
+                'name' => 'Fallas de inventario (recetas de telemedicina): marcar como revisada',
+                'group' => 'INVENTARIO DIAGNOMOVIL',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::ANNUL_SERVICE_ORDERS => [
+                'name' => 'Órdenes de servicio: anular (una o varias, con nota obligatoria; se puede revertir)',
+                'group' => 'COORDINACIÓN DE SERVICIOS',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::REVERSE_SERVICE_ORDER_ANNULMENT => [
+                'name' => 'Órdenes de servicio: revertir una anulación (restaura la orden, sus ítems y cuentas por cobrar)',
+                'group' => 'COORDINACIÓN DE SERVICIOS',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::RETRY_INVENTORY_DISPATCHES => [
+                'name' => 'Descuentos Inventario TDG: reintentar el envío a Farmadoc de un descuento fallido',
                 'group' => 'INVENTARIO DIAGNOMOVIL',
                 'modules' => ['OPERACIONES'],
             ],

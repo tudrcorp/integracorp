@@ -115,7 +115,8 @@ it('registra is_covered al crear medicamentos en telemedicina', function (): voi
 
     expect($form)
         ->toContain("TextInput::make('covered_medicines')")
-        ->toContain("'Cubierto (Operaciones)'")
+        ->toContain('$showCoveredText')
+        ->not->toContain("'Cubierto (Operaciones)'")
         ->toContain('TableColumn::make($coveredColumnLabel)')
         ->toContain('exclusiveSourceError');
 });

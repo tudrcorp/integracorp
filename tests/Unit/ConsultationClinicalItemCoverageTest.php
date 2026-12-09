@@ -183,6 +183,7 @@ it('un medicamento cubierto sigue pidiendo cupo aunque venga junto a uno no cubi
 })->with([
     'inventario TDC' => [['operation_inventory_id' => 15]],
     'cubierto sin inventario' => [['covered_medicines' => 'LOSARTAN']],
+    'agregado a mano en el selector de inventario' => [['operation_inventory_id' => 'manual:LOSARTAN']],
 ]);
 
 it('sin la tilde de medicamentos no pide cupo aunque haya filas cubiertas', function (): void {

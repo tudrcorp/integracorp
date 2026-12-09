@@ -81,6 +81,16 @@ class TelemedicinePatientMedicationsRelationManager extends RelationManager
                         default => 'heroicon-o-check-circle',
                     })
                     ->placeholder('-'),
+                TextColumn::make('farmadoc_branch_name')
+                    ->label('Sucursal de entrega')
+                    ->badge()
+                    ->color('info')
+                    ->icon('heroicon-o-building-storefront')
+                    ->description(fn (TelemedicinePatientMedications $record): ?string => filled($record->farmadoc_branch_name)
+                        ? (filled($record->farmadoc_inventory_id) ? 'Inventario TDG' : 'Agregado a mano por el médico')
+                        : null)
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('is_covered')
                     ->label('Está cubierto?')
                     // ->description('Indica si el medicamento está cubierto por el plan o convenio.')

@@ -42,7 +42,7 @@ final class MedicationDeliveryReportBuilder
     public const STATUS_CANCELLED = 'CANCELADA';
 
     /** @var list<string> */
-    public const EXCLUDED_STATUSES = ['CANCELADA', 'CANCELADO'];
+    public const EXCLUDED_STATUSES = ['CANCELADA', 'CANCELADO', 'ANULADA'];
 
     public const COVERAGE_MIXED = 'Mixta';
 
