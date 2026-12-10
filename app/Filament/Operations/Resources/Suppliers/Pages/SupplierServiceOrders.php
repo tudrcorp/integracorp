@@ -284,6 +284,7 @@ class SupplierServiceOrders extends ManageRelatedRecords
                         $user,
                         OperationServiceOrderDocuments::ORIGIN_SUPPLIER,
                         filled($data[OperationServiceOrderDocuments::INVENTORY_UBICATION_FIELD] ?? null) ? (int) $data[OperationServiceOrderDocuments::INVENTORY_UBICATION_FIELD] : null,
+                        medicationDeliveredOn: OperationServiceOrderDocuments::medicationDeliveryDateFromForm($data),
                     );
                 } catch (OperationServiceOrderFinalizationException $exception) {
                     Notification::make()

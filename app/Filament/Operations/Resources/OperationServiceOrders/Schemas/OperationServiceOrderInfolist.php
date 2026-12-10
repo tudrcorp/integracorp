@@ -203,6 +203,15 @@ class OperationServiceOrderInfolist
                                                     ->label('Fecha de aprobación')
                                                     ->dateTime('d/m/Y H:i')
                                                     ->placeholder('-'),
+                                                TextEntry::make('medication_delivered_on')
+                                                    ->label('Fecha de entrega del medicamento')
+                                                    ->date('d/m/Y')
+                                                    ->icon('heroicon-o-truck')
+                                                    ->color('success')
+                                                    ->helperText(fn (OperationServiceOrder $record): ?string => $record->medication_delivery_registered_at !== null
+                                                        ? 'Registrada el '.$record->medication_delivery_registered_at->format('d/m/Y H:i').($record->medication_delivery_registered_by ? ' por '.$record->medication_delivery_registered_by : '')
+                                                        : null)
+                                                    ->visible(fn (OperationServiceOrder $record): bool => $record->medication_delivered_on !== null),
                                                 TextEntry::make('service_type')
                                                     ->label('Tipo de servicio')
                                                     ->badge()
