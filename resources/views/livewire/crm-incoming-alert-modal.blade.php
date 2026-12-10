@@ -2,6 +2,7 @@
     x-data="{
         now: Math.floor(Date.now() / 1000),
         held: false,
+        closing: false,
         heldSince: 0,
         lastTyping: 0,
         audio: null,
@@ -32,7 +33,7 @@
             this.stopBlink();
         },
         visible() {
-            return this.$root.querySelector('.crm-ia-dialog') !== null && ! this.held;
+            return this.$root.querySelector('.crm-ia-dialog') !== null && ! this.held && ! this.closing;
         },
         editable(el) {
             if (! el) return false;
@@ -46,6 +47,7 @@
             return hasText && Date.now() - this.lastTyping < 6000;
         },
         arrive() {
+            this.closing = false;
             this.held = this.typing();
             this.heldSince = Date.now();
             this.chime();
@@ -126,6 +128,8 @@
     }"
     x-on:{{ $soundEvent }}.window="$nextTick(() => blinkTitle())"
     x-on:keydown.escape.window="if (visible() && ! document.querySelector('.crm-wa-dialog')) { $event.preventDefault(); $wire.remind(); }"
+    x-on:crm-incoming-alert-closed.window="closing = true; stopBlink()"
+    x-on:livewire:navigated.document="if (closing) { $wire.$refresh().finally(() => { closing = false }) }"
     class="crm-ia-root"
 >
     <div wire:init="refresh" wire:poll.keep-alive.{{ $pollSeconds }}s="refresh" hidden></div>
@@ -136,7 +140,7 @@
             class="crm-ia-backdrop"
             x-cloak
             x-init="arrive()"
-            x-show="! held"
+            x-show="! held && ! closing"
         >
             <section
                 class="crm-ia-dialog"
@@ -144,7 +148,7 @@
                 aria-modal="true"
                 aria-labelledby="crm-ia-title"
                 aria-describedby="crm-ia-detail"
-                x-trap.noscroll="! held"
+                x-trap.noscroll="! held && ! closing"
             >
                 <header class="crm-ia-head" :class="'is-' + level({{ (int) $current['since'] }})">
                     <div class="crm-ia-badge" aria-hidden="true">

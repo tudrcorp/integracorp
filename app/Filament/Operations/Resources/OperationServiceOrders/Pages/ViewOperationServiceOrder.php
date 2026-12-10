@@ -45,7 +45,6 @@ class ViewOperationServiceOrder extends ViewRecord
 
     private const IOS_GRAY_BUTTON_CLASS = 'ticket-btn-ios-gray '.self::IOS_BUTTON_TAIL;
 
-    private const IOS_DANGER_BUTTON_CLASS = 'aviso-btn-ios-danger '.self::IOS_BUTTON_TAIL;
 
     public function mount(int|string $record): void
     {
@@ -78,110 +77,98 @@ class ViewOperationServiceOrder extends ViewRecord
                 ])
                 ->url(OperationServiceOrderResource::getUrl()),
 
-            ServiceOrderExpirationExtension::makeAction(),
-
-            TelemedicineReceiptLinkActions::resend(
-                'resendReceiptLink',
-                fn (mixed $record): ?TelemedicineReceiptUploadLink => $record instanceof OperationServiceOrder
-                    ? TelemedicineReceiptUploadLinks::openLinkForOrder($record)
-                    : null,
-            ),
-
-            // $this->configureOrderDocumentsModalAction(
-            //     Action::make('finalize_service_order')
-            //         ->label('Finalizar orden')
-            //         ->icon('heroicon-o-check-badge')
-            //         ->color('danger')
-            //         ->button()
-            //         ->modalIcon('heroicon-o-check-badge')
-            //         ->modalIconColor('danger')
-            //         ->extraAttributes([
-            //             'x-on:click.stop' => '',
-            //             'class' => self::IOS_DANGER_BUTTON_CLASS,
-            //         ])
-            //         ->visible(fn (): bool => OperationServiceOrderViewActions::canFinalize($this->getRecord())),
-            // ),
-
             ActionGroup::make([
-                Action::make('preview_quote_pdf')
-                    ->label('Cotización PDF')
-                    ->icon('heroicon-o-document-text')
-                    ->color('warning')
-                    ->modalHeading('Vista previa de cotización')
-                    ->modalDescription('Visualiza el PDF de la cotización asociada sin salir de la orden.')
-                    ->modalWidth(Width::SevenExtraLarge)
-                    ->modalIcon('heroicon-o-eye')
-                    ->modalContent(function (): ViewContract {
-                        $pdfPath = (string) ($this->getRecord()->associated_quote_pdf_path ?? '');
-                        $previewUrl = URL::to(Storage::url($pdfPath));
+                ActionGroup::make([
+                    $this->configureOrderDocumentsModalAction(
+                        Action::make('upload_order_documents')
+                            ->label('Cargar documentos')
+                            ->icon('heroicon-o-paper-clip')
+                            ->color('warning'),
+                    ),
+                ])->dropdown(false),
 
-                        return View::make('filament.operations.operation-service-orders.pdf-preview', [
-                            'pdfPreviewUrl' => $previewUrl,
-                            'pdfDownloadUrl' => $previewUrl,
-                        ]);
-                    })
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel('Cerrar')
-                    ->visible(fn (): bool => filled($this->getRecord()->associated_quote_pdf_path))
-                    ->action(fn () => null),
+                ActionGroup::make([
+                    Action::make('preview_quote_pdf')
+                        ->label('Cotización PDF')
+                        ->icon('heroicon-o-document-text')
+                        ->color('warning')
+                        ->modalHeading('Vista previa de cotización')
+                        ->modalDescription('Visualiza el PDF de la cotización asociada sin salir de la orden.')
+                        ->modalWidth(Width::SevenExtraLarge)
+                        ->modalIcon('heroicon-o-eye')
+                        ->modalContent(function (): ViewContract {
+                            $pdfPath = (string) ($this->getRecord()->associated_quote_pdf_path ?? '');
+                            $previewUrl = URL::to(Storage::url($pdfPath));
 
-                Action::make('preview_operation_pdf')
-                    ->label('Orden de servicio PDF')
-                    ->icon('heroicon-o-document-magnifying-glass')
-                    ->color('info')
-                    ->modalHeading('Orden de servicio en PDF')
-                    ->modalDescription('Visualice el documento corporativo antes de descargarlo o compartirlo.')
-                    ->modalWidth(Width::SevenExtraLarge)
-                    ->modalIcon('heroicon-o-eye')
-                    ->modalContent(fn (): ViewContract => View::make('filament.operations.operation-service-orders.pdf-preview', [
-                        'pdfPreviewUrl' => route('operations.operation-service-orders.pdf.preview', ['operationServiceOrder' => $this->getRecord()]),
-                        'pdfDownloadUrl' => route('operations.operation-service-orders.pdf', ['operationServiceOrder' => $this->getRecord()]),
-                    ]))
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel('Cerrar')
-                    ->action(fn () => null),
+                            return View::make('filament.operations.operation-service-orders.pdf-preview', [
+                                'pdfPreviewUrl' => $previewUrl,
+                                'pdfDownloadUrl' => $previewUrl,
+                            ]);
+                        })
+                        ->modalSubmitAction(false)
+                        ->modalCancelActionLabel('Cerrar')
+                        ->visible(fn (): bool => filled($this->getRecord()->associated_quote_pdf_path))
+                        ->action(fn () => null),
 
-                Action::make('email_operation_pdf')
-                    ->label('Enviar por correo')
-                    ->icon('heroicon-o-envelope')
-                    ->color('success')
-                    ->form([
-                        TextInput::make('email')
-                            ->label('Correo del destinatario')
-                            ->email()
-                            ->required()
-                            ->maxLength(255),
-                    ])
-                    ->action(function (array $data): void {
-                        Mail::to($data['email'])->send(new OperationServiceOrderPdfMail($this->getRecord()));
+                    Action::make('preview_operation_pdf')
+                        ->label('Orden de servicio PDF')
+                        ->icon('heroicon-o-document-magnifying-glass')
+                        ->color('info')
+                        ->modalHeading('Orden de servicio en PDF')
+                        ->modalDescription('Visualice el documento corporativo antes de descargarlo o compartirlo.')
+                        ->modalWidth(Width::SevenExtraLarge)
+                        ->modalIcon('heroicon-o-eye')
+                        ->modalContent(fn (): ViewContract => View::make('filament.operations.operation-service-orders.pdf-preview', [
+                            'pdfPreviewUrl' => route('operations.operation-service-orders.pdf.preview', ['operationServiceOrder' => $this->getRecord()]),
+                            'pdfDownloadUrl' => route('operations.operation-service-orders.pdf', ['operationServiceOrder' => $this->getRecord()]),
+                        ]))
+                        ->modalSubmitAction(false)
+                        ->modalCancelActionLabel('Cerrar')
+                        ->action(fn () => null),
 
-                        Notification::make()
-                            ->success()
-                            ->title('Correo enviado')
-                            ->body('Se adjuntó el PDF de la orden de servicio al mensaje.')
-                            ->send();
-                    }),
+                    Action::make('email_operation_pdf')
+                        ->label('Enviar por correo')
+                        ->icon('heroicon-o-envelope')
+                        ->color('success')
+                        ->form([
+                            TextInput::make('email')
+                                ->label('Correo del destinatario')
+                                ->email()
+                                ->required()
+                                ->maxLength(255),
+                        ])
+                        ->action(function (array $data): void {
+                            Mail::to($data['email'])->send(new OperationServiceOrderPdfMail($this->getRecord()));
+
+                            Notification::make()
+                                ->success()
+                                ->title('Correo enviado')
+                                ->body('Se adjuntó el PDF de la orden de servicio al mensaje.')
+                                ->send();
+                        }),
+                ])->dropdown(false),
+
+                ActionGroup::make([
+                    ServiceOrderExpirationExtension::makeAction(),
+
+                    TelemedicineReceiptLinkActions::resend(
+                        'resendReceiptLink',
+                        fn (mixed $record): ?TelemedicineReceiptUploadLink => $record instanceof OperationServiceOrder
+                            ? TelemedicineReceiptUploadLinks::openLinkForOrder($record)
+                            : null,
+                    ),
+                ])->dropdown(false),
             ])
-                ->label('PDFs y envío')
-                ->icon('heroicon-o-document-text')
+                ->label('Acciones')
+                ->icon('heroicon-m-ellipsis-vertical')
                 ->color('info')
                 ->button()
+                ->dropdownPlacement('bottom-end')
+                ->dropdownWidth(Width::ExtraSmall)
                 ->extraAttributes([
                     'x-on:click.stop' => '',
                     'class' => self::IOS_INFO_BUTTON_CLASS,
                 ]),
-
-            $this->configureOrderDocumentsModalAction(
-                Action::make('upload_order_documents')
-                    ->label('Cargar documentos')
-                    ->icon('heroicon-o-paper-clip')
-                    ->color('warning')
-                    ->button()
-                    ->extraAttributes([
-                        'x-on:click.stop' => '',
-                        'class' => self::IOS_INFO_BUTTON_CLASS,
-                    ]),
-            ),
         ];
     }
 
@@ -242,6 +229,7 @@ class ViewOperationServiceOrder extends ViewRecord
                     $user,
                     OperationServiceOrderDocuments::ORIGIN_ORDER_VIEW,
                     filled($data[OperationServiceOrderDocuments::INVENTORY_UBICATION_FIELD] ?? null) ? (int) $data[OperationServiceOrderDocuments::INVENTORY_UBICATION_FIELD] : null,
+                    medicationDeliveredOn: OperationServiceOrderDocuments::medicationDeliveryDateFromForm($data),
                 );
                 $this->record = $result['order'];
 

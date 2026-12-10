@@ -26,6 +26,7 @@ use App\Support\CrmInbox\CrmHandoffReply;
 use App\Support\CrmInbox\CrmHandoffTakeover;
 use App\Support\CrmInbox\CrmInboxAreas;
 use App\Support\CrmInbox\CrmInboxClient360;
+use App\Support\CrmInbox\CrmInboxOperationsCases;
 use App\Support\CrmInbox\CrmInboxColleagues;
 use App\Support\CrmInbox\CrmInboxCopilot;
 use App\Support\CrmInbox\CrmInboxDirectory;
@@ -150,6 +151,15 @@ class AtencionWhatsapp extends Page
      */
     #[Locked]
     public array $client360 = [];
+
+    /**
+     * Casos abiertos del cliente en Operaciones (coordinaciones, órdenes, telemedicina). Null si no aplica
+     * a este chat: se muestra en la bandeja de Operaciones y, en las demás, en chats del área de Operaciones.
+     *
+     * @var array{groups: list<array<string, mixed>>, pending: int, managing: int, total: int, can_open: bool}|null
+     */
+    #[Locked]
+    public ?array $operationsCases = null;
 
     /**
      * Conversaciones anteriores del mismo teléfono. Null mientras no se buscan.
@@ -300,7 +310,24 @@ class AtencionWhatsapp extends Page
 
         $this->directory = $card;
         $this->client360 = $match !== null ? CrmInboxClient360::forMatch($match) : [];
+        $this->operationsCases = $this->showsOperationsCases($envelope)
+            ? CrmInboxOperationsCases::forClient(
+                (string) $envelope->phone,
+                $match,
+                ($case ??= $this->openCase()) !== null ? CrmInboxCopilot::detectedDocument($case) : null,
+                Auth::user() instanceof User ? Auth::user() : null,
+            )
+            : null;
         $this->history = CrmInboxHistory::forPhone((string) $envelope->phone, (string) $envelope->handoff_id);
+    }
+
+    /**
+     * Los casos de Operaciones se ven en la bandeja de Operaciones y, en las demás, en chats de sus áreas.
+     */
+    private function showsOperationsCases(CrmHandoffEnvelope $envelope): bool
+    {
+        return $this->panelId() === 'operations'
+            || in_array((string) $envelope->area, CrmInboxAreas::forPanel('operations'), true) && ! CrmInboxAreas::isShared((string) $envelope->area);
     }
 
     /**
@@ -1411,6 +1438,14 @@ class AtencionWhatsapp extends Page
         return $case;
     }
 
+    /**
+     * Pantalla completa: la bandeja no muestra el menú lateral ni la barra superior del panel.
+     */
+    public function getLayout(): string
+    {
+        return 'filament.crm.layout';
+    }
+
     protected function panelId(): string
     {
         return 'business';
@@ -1684,6 +1719,7 @@ class AtencionWhatsapp extends Page
             $this->selectedHandoffId = null;
             $this->directory = null;
             $this->client360 = [];
+            $this->operationsCases = null;
             $this->history = null;
             $this->historyThreads = [];
 
@@ -1696,6 +1732,7 @@ class AtencionWhatsapp extends Page
 
         $this->directory = null;
         $this->client360 = [];
+        $this->operationsCases = null;
         $this->history = null;
         $this->historyThreads = [];
     }

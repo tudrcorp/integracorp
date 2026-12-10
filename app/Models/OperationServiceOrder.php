@@ -68,12 +68,17 @@ class OperationServiceOrder extends Model
         'service_order_pdf_path',
         'associated_quote_pdf_path',
         'uploaded_documents',
+        'medication_delivered_on',
+        'medication_delivery_registered_at',
+        'medication_delivery_registered_by',
     ];
 
     protected function casts(): array
     {
         return [
             'approved_at' => 'datetime',
+            'medication_delivered_on' => 'date',
+            'medication_delivery_registered_at' => 'datetime',
             'validity_days' => 'integer',
             'annulled_at' => 'datetime',
             'annulment_snapshot' => 'array',

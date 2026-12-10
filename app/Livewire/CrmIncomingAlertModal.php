@@ -348,6 +348,12 @@ class CrmIncomingAlertModal extends Component
         $user = $this->user();
         $panel = CrmIncomingAlerts::panelForUser($envelope->area, $user !== null ? CrmIncomingAlerts::panelsFor($user) : [], $this->hostPanel);
 
+        $this->items = [];
+        $this->total = 0;
+
+        // Livewire no repinta un componente que redirige y esta modal persiste entre páginas (@persist):
+        // el navegador la oculta con este evento y la vuelve a pintar ya vacía al terminar la navegación.
+        $this->dispatch('crm-incoming-alert-closed');
         $this->redirect(CrmIncomingAlerts::inboxUrl($panel, (string) $envelope->handoff_id), navigate: $panel === $this->hostPanel);
     }
 

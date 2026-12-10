@@ -2,6 +2,7 @@
     x-data="{
         now: Math.floor(Date.now() / 1000),
         held: false,
+        closing: false,
         heldSince: 0,
         lastTyping: 0,
         audio: null,
@@ -35,7 +36,7 @@
             this.stopBlink();
         },
         visible() {
-            return this.$root.querySelector('.crm-wa-dialog') !== null && ! this.held;
+            return this.$root.querySelector('.crm-wa-dialog') !== null && ! this.held && ! this.closing;
         },
         editable(el) {
             if (! el) return false;
@@ -81,6 +82,7 @@
             this.$nextTick(() => this.$root.querySelector('[data-crm-wa-primary]')?.focus({ preventScroll: true }));
         },
         arrive() {
+            this.closing = false;
             this.dismissing = false;
             this.choice = '';
             this.other = '';
@@ -161,7 +163,8 @@
     }"
     x-on:{{ $soundEvent }}.window="$nextTick(() => blinkTitle())"
     x-on:keydown.escape.window="if (visible()) { $event.preventDefault(); $event.stopImmediatePropagation(); dismissing ? cancelDismiss() : $wire.remind(); }"
-    x-on:crm-waiting-alert-closed.window="dismissing = false; choice = ''; other = ''; stopBlink()"
+    x-on:crm-waiting-alert-closed.window="closing = true; dismissing = false; choice = ''; other = ''; stopBlink()"
+    x-on:livewire:navigated.document="if (closing) { $wire.$refresh().finally(() => { closing = false }) }"
     class="crm-wa-root"
 >
     <div wire:init="refresh(currentCase(), pinnedCase())" wire:poll.keep-alive.{{ $pollSeconds }}s="refresh(currentCase(), pinnedCase())" hidden></div>
@@ -182,7 +185,7 @@
             class="crm-wa-backdrop"
             x-cloak
             x-init="arrive()"
-            x-show="! held"
+            x-show="! held && ! closing"
         >
             <section
                 class="crm-wa-dialog"
@@ -190,7 +193,7 @@
                 aria-modal="true"
                 aria-labelledby="crm-wa-title"
                 aria-describedby="crm-wa-detail"
-                x-trap.noscroll="! held"
+                x-trap.noscroll="! held && ! closing"
             >
                 <header class="crm-wa-head">
                     <div class="crm-wa-badge" aria-hidden="true">

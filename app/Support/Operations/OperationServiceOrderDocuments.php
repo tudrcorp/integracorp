@@ -13,12 +13,15 @@ use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
 use App\Support\Farmadoc\FarmadocServiceOrderDispatch;
 use App\Support\SecurityAudit;
+use Carbon\CarbonInterface;
 use Closure;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -72,6 +75,17 @@ final class OperationServiceOrderDocuments
     public const INVENTORY_UBICATION_FIELD = 'inventory_ubication_id';
 
     /**
+     * Campo del formulario: fecha en que el paciente recibió el medicamento.
+     */
+    public const MEDICATION_DELIVERY_DATE_FIELD = 'medication_delivered_on';
+
+    /**
+     * Orígenes en los que un analista finaliza a mano y debe indicar la fecha de entrega.
+     * Los flujos del sistema (gestión directa, link externo, cubiertos) registran el día del cierre.
+     */
+    private const ORIGINS_REQUIRING_DELIVERY_DATE = [self::ORIGIN_ORDER_VIEW, self::ORIGIN_SUPPLIER];
+
+    /**
      * Permiso granular «Finalizar órdenes de servicio» (SUPERADMIN siempre puede).
      */
     public static function userCanFinalize(): bool
@@ -91,11 +105,11 @@ final class OperationServiceOrderDocuments
      * Se exige al finalizar (no al solo guardar documentos), por eso la validación
      * dura vive en {@see finalize()}.
      *
-     * @return list<Select|Placeholder>
+     * @return list<Select|Placeholder|DatePicker>
      */
     public static function medicationDeliverySchema(OperationServiceOrder $order): array
     {
-        if (mb_strtoupper(trim((string) $order->service_type)) !== 'MEDICAMENTOS') {
+        if (! self::isMedicationOrder($order)) {
             return [];
         }
 
@@ -124,7 +138,89 @@ final class OperationServiceOrderDocuments
                 ->default(fn (): ?int => ServiceOrderMedicationInventory::suggestedUbicationId($order))
                 ->native(false)
                 ->visible($summary !== ''),
+            DatePicker::make(self::MEDICATION_DELIVERY_DATE_FIELD)
+                ->label('Fecha de entrega del medicamento')
+                ->helperText('Día en que el paciente recibió el medicamento. Se exige al finalizar; no puede ser futura ni anterior al '.self::medicationDeliveryMinDate($order)->format('d/m/Y').' (creación de la orden).')
+                ->native(false)
+                ->displayFormat('d/m/Y')
+                ->closeOnDateSelection()
+                ->default(fn (): string => today()->toDateString())
+                ->minDate(fn (): string => self::medicationDeliveryMinDate($order)->toDateString())
+                ->maxDate(fn (): string => today()->toDateString())
+                ->markAsRequired()
+                ->rules(['nullable', 'date'])
+                ->validationMessages([
+                    'after_or_equal' => 'La fecha de entrega no puede ser anterior a la creación de la orden.',
+                    'before_or_equal' => 'La fecha de entrega no puede ser futura.',
+                ])
+                ->visible(fn (): bool => OperationServiceOrderViewActions::canFinalize($order) && self::userCanFinalize()),
         ];
+    }
+
+    public static function isMedicationOrder(OperationServiceOrder $order): bool
+    {
+        return mb_strtoupper(trim((string) $order->service_type)) === 'MEDICAMENTOS';
+    }
+
+    /**
+     * La entrega no puede ser anterior al día en que se creó la orden.
+     */
+    public static function medicationDeliveryMinDate(OperationServiceOrder $order): Carbon
+    {
+        $created = $order->created_at ?? $order->approved_at;
+
+        return $created !== null ? Carbon::parse($created)->startOfDay() : today();
+    }
+
+    /**
+     * Fecha de entrega escrita en el formulario, o null si viene vacía o no es una fecha.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function medicationDeliveryDateFromForm(array $data): ?Carbon
+    {
+        $value = $data[self::MEDICATION_DELIVERY_DATE_FIELD] ?? null;
+
+        if (! filled($value) || ! is_string($value)) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->startOfDay();
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Fecha de entrega con la que se cierra una orden de medicamentos.
+     * El analista debe indicarla; los flujos del sistema usan el día del cierre.
+     *
+     * @throws OperationServiceOrderFinalizationException
+     */
+    public static function resolveMedicationDeliveryDate(OperationServiceOrder $order, ?CarbonInterface $deliveredOn, string $origin): Carbon
+    {
+        if ($deliveredOn === null) {
+            if (in_array($origin, self::ORIGINS_REQUIRING_DELIVERY_DATE, true)) {
+                throw new OperationServiceOrderFinalizationException('Indique la fecha de entrega del medicamento para finalizar la orden.');
+            }
+
+            return today();
+        }
+
+        $date = Carbon::parse($deliveredOn)->startOfDay();
+
+        if ($date->greaterThan(today())) {
+            throw new OperationServiceOrderFinalizationException('La fecha de entrega del medicamento no puede ser futura.');
+        }
+
+        $min = self::medicationDeliveryMinDate($order);
+
+        if ($date->lessThan($min)) {
+            throw new OperationServiceOrderFinalizationException('La fecha de entrega del medicamento no puede ser anterior al '.$min->format('d/m/Y').', día en que se creó la orden.');
+        }
+
+        return $date;
     }
 
     /**
@@ -271,9 +367,12 @@ final class OperationServiceOrderDocuments
      *                                        el sistema en la misma operación (gestión directa del médico o comprobante
      *                                        de cubiertos), ya autorizada por esa acción, y la finaliza en nombre del usuario
      *
+     * @param  CarbonInterface|null  $medicationDeliveredOn  día en que el paciente recibió el medicamento; obligatorio
+     *                                                       cuando un analista finaliza una orden de medicamentos
+     *
      * @throws OperationServiceOrderFinalizationException
      */
-    public static function finalize(OperationServiceOrder $order, array $documents, User $user, string $origin, ?int $inventoryUbicationId = null, bool $authorizedBySystemFlow = false): array
+    public static function finalize(OperationServiceOrder $order, array $documents, User $user, string $origin, ?int $inventoryUbicationId = null, bool $authorizedBySystemFlow = false, ?CarbonInterface $medicationDeliveredOn = null): array
     {
         try {
             // El permiso se exige aquí y no solo en el botón: ninguna vía finaliza sin él.
@@ -289,7 +388,7 @@ final class OperationServiceOrderDocuments
                 throw new OperationServiceOrderFinalizationException('La orden superó su vigencia de '.OperationServiceOrderValidity::orderValidityDays($order).' día(s) y quedó CADUCADA: ya no puede finalizarse.');
             }
 
-            $result = DB::transaction(function () use ($order, $documents, $user, $origin, $inventoryUbicationId): array {
+            $result = DB::transaction(function () use ($order, $documents, $user, $origin, $inventoryUbicationId, $medicationDeliveredOn): array {
                 $locked = self::lock($order);
 
                 if (! OperationServiceOrderViewActions::canFinalize($locked)) {
@@ -300,6 +399,9 @@ final class OperationServiceOrderDocuments
 
                 $mergedDocuments = self::merge($locked, $documents, $user);
                 self::assertMedicationDeliveryReceipt($locked, $mergedDocuments);
+                $deliveryDate = self::isMedicationOrder($locked)
+                    ? self::resolveMedicationDeliveryDate($locked, $medicationDeliveredOn, $origin)
+                    : null;
 
                 $previousStatus = (string) $locked->status;
                 $userName = filled($user->name) ? (string) $user->name : 'SISTEMA';
@@ -307,7 +409,14 @@ final class OperationServiceOrderDocuments
                 $dispatched = ServiceOrderMedicationInventory::dispatch($locked, $inventoryUbicationId, $userName);
                 // Inventario TDG (Farmadoc): se envía en cola al confirmar el cierre; nunca lo bloquea.
                 $dispatched = [...$dispatched, ...FarmadocServiceOrderDispatch::queue($locked, $userName)];
-                $locked->update(['uploaded_documents' => $mergedDocuments]);
+                $locked->update([
+                    'uploaded_documents' => $mergedDocuments,
+                    ...($deliveryDate !== null ? [
+                        'medication_delivered_on' => $deliveryDate->toDateString(),
+                        'medication_delivery_registered_at' => now(),
+                        'medication_delivery_registered_by' => mb_substr($userName, 0, 255),
+                    ] : []),
+                ]);
                 $followUpSuffix = self::registerFollowUp($locked, $documents);
                 $finalized = OperationServiceOrderCoordinationSync::finalizeOrder($locked);
                 $loggedToCase = self::writeBitacora($finalized, $documents, $user, $origin, $dispatched);
@@ -338,6 +447,7 @@ final class OperationServiceOrderDocuments
             'previous_status' => $result['previous_status'],
             'origin' => $origin,
             'inventory_ubication_id' => $finalized->operation_inventory_ubication_id,
+            'medication_delivered_on' => $finalized->medication_delivered_on?->toDateString(),
             'documents' => array_map(static fn (array $document): string => (string) ($document['document_name'] ?? ''), $documents),
         ], $user);
 
@@ -368,6 +478,10 @@ final class OperationServiceOrderDocuments
             ."\n".'Proveedor: '.(filled($order->supplier?->name) ? (string) $order->supplier->name : '—')
             ."\n".'Analista: '.$analystName
             ."\n".'Desde: '.$origin
+            .($order->medication_delivered_on !== null
+                ? "\n".'Fecha de entrega del medicamento: '.$order->medication_delivered_on->format('d/m/Y')
+                    .' (registrada el '.($order->medication_delivery_registered_at ?? now())->format('d/m/Y H:i').')'
+                : '')
             ."\n".'Documentos:'
             ."\n".implode("\n", $lines)
             .($dispatchedMedications !== []
@@ -382,7 +496,7 @@ final class OperationServiceOrderDocuments
      */
     public static function assertMedicationDeliveryReceipt(OperationServiceOrder $order, array $documents): void
     {
-        if (mb_strtoupper(trim((string) $order->service_type)) !== 'MEDICAMENTOS') {
+        if (! self::isMedicationOrder($order)) {
             return;
         }
 

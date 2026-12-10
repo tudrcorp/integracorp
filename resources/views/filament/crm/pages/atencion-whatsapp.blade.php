@@ -11,67 +11,28 @@
     @endphp
 
     <style>
+        /* Pantalla completa (layout propio, sin menú lateral ni barra superior). */
+        .crm-fullscreen { background: #f3f6fa; }
+        .dark .crm-fullscreen { background: rgb(9 15 29); }
+        .crm-fullscreen .fi-page,
+        .crm-fullscreen .fi-page-header-main-ctn,
+        .crm-fullscreen .fi-page-main,
+        .crm-fullscreen .fi-page-content { padding: 0; margin: 0; gap: 0; max-width: none; }
+
         @media (min-width: 1101px) {
             html.fi:has(.crm-inbox),
-            .fi-body:has(.crm-inbox) {
+            .crm-fullscreen:has(.crm-inbox) { height: 100dvh; max-height: 100dvh; overflow: hidden; }
+
+            .crm-fullscreen .crm-inbox {
+                position: fixed;
+                inset: 0;
                 height: 100dvh;
-                max-height: 100dvh;
-                overflow: hidden;
-            }
-
-            .fi-body:has(.crm-inbox) {
                 display: flex;
                 flex-direction: column;
-            }
-
-            .fi-body:has(.crm-inbox) .fi-topbar-ctn {
-                flex: 0 0 auto;
-            }
-
-            .fi-body:has(.crm-inbox) .fi-layout {
-                flex: 1 1 auto;
-                height: auto;
-                min-height: 0;
                 overflow: hidden;
             }
 
-            .fi-body.fi-body-has-sidebar-collapsible-on-desktop:has(.crm-inbox) .fi-main-ctn,
-            .fi-body.fi-body-has-sidebar-fully-collapsible-on-desktop:has(.crm-inbox) .fi-main-ctn,
-            .fi-body:has(.crm-inbox) .fi-main-ctn,
-            .fi-body:has(.crm-inbox) .fi-main,
-            .fi-body:has(.crm-inbox) .fi-page,
-            .fi-body:has(.crm-inbox) .fi-page-header-main-ctn,
-            .fi-body:has(.crm-inbox) .fi-page-main,
-            .fi-body:has(.crm-inbox) .fi-page-content,
-            .fi-body:has(.crm-inbox) .crm-inbox,
-            .fi-body:has(.crm-inbox) .crm-board {
-                flex: 1 1 auto;
-                height: auto;
-                min-height: 0;
-                max-height: 100%;
-                overflow: hidden;
-            }
-
-            .fi-body:has(.crm-inbox) .fi-main,
-            .fi-body:has(.crm-inbox) .fi-page,
-            .fi-body:has(.crm-inbox) .fi-page-header-main-ctn,
-            .fi-body:has(.crm-inbox) .fi-page-main,
-            .fi-body:has(.crm-inbox) .fi-page-content,
-            .fi-body:has(.crm-inbox) .crm-inbox {
-                display: flex;
-                flex-direction: column;
-            }
-
-            .fi-body:has(.crm-inbox) .fi-page-header-main-ctn {
-                gap: 0;
-                padding-top: 0.75rem;
-                padding-bottom: 0.75rem;
-            }
-
-            .fi-body:has(.crm-inbox) .fi-main {
-                padding-top: 0;
-                padding-bottom: 0;
-            }
+            .crm-fullscreen .crm-board { flex: 1 1 auto; min-height: 0; height: auto; }
         }
 
         .crm-inbox {
@@ -844,6 +805,23 @@
         .crm-360 dd.is-ok { color: var(--crm-live); }
         .crm-360 dd.is-warn { color: var(--crm-warn); font-weight: 600; }
         .crm-360 dd.is-bad { color: var(--crm-fail); font-weight: 650; }
+        .crm-ops-sum { display: flex; flex-wrap: wrap; gap: 6px; }
+        .crm-ops-chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 9px; font-size: 11.5px; font-weight: 650; }
+        .crm-ops-chip.is-warn { background: var(--crm-warn-bg); color: var(--crm-warn); }
+        .crm-ops-chip.is-info { background: var(--crm-accent-soft); color: var(--crm-accent); }
+        .crm-ops-group { display: grid; gap: 5px; }
+        .crm-ops-group > b { font-size: 11.5px; color: var(--crm-muted); font-weight: 650; }
+        .crm-ops-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+        .crm-ops-item { display: grid; gap: 2px; border: 1px solid var(--crm-line); border-left: 3px solid var(--crm-accent); border-radius: 9px; padding: 6px 9px; font-size: 12px; color: var(--crm-text); text-decoration: none; }
+        .crm-ops-item.is-warn { border-left-color: var(--crm-warn); }
+        a.crm-ops-item:hover { background: var(--crm-soft); }
+        a.crm-ops-item:focus-visible { outline: 2px solid var(--crm-accent); outline-offset: 1px; }
+        .crm-ops-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+        .crm-ops-top strong { font-weight: 650; overflow-wrap: anywhere; }
+        .crm-ops-st { font-size: 10.5px; font-weight: 700; letter-spacing: .03em; color: var(--crm-accent); white-space: nowrap; }
+        .crm-ops-item.is-warn .crm-ops-st { color: var(--crm-warn); }
+        .crm-ops-meta { color: var(--crm-muted); font-size: 11.5px; overflow-wrap: anywhere; }
+        .crm-ops-more { color: var(--crm-muted); font-size: 11.5px; }
         .crm-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
         .crm-history li { border: 1px solid var(--crm-line); border-radius: 10px; padding: 7px 9px; display: grid; gap: 3px; font-size: 12px; }
         .crm-history-top { display: flex; justify-content: space-between; gap: 8px; color: var(--crm-muted); }
@@ -852,6 +830,258 @@
         .crm-history-thread p { margin: 0; font-size: 11.5px; line-height: 1.4; }
         .crm-history-thread p b { color: var(--crm-muted); font-weight: 600; }
         .crm-draft-btn { color: var(--crm-sol); }
+
+        /* ============ Rediseño 2026-12 (igual a la maqueta): pantalla completa, columnas a ras, scroll propio ============ */
+        .crm-inbox {
+            --crm-ground: #f3f6fa;
+            --crm-line: #dce4ee;
+            --crm-text: #122033;
+            --crm-muted: #55687e;
+            --crm-faint: #6b7d92;
+            --crm-ink-2: #3a4d63;
+            --crm-chip: #eef3f8;
+            --crm-accent: #052f60;
+            --crm-accent-soft: #e3ecf8;
+            --crm-select: #e9f0f9;
+            --crm-select-ring: #c5d6ec;
+            --crm-out: #dceafb;
+            --crm-out-text: #0e2240;
+            --crm-sol: #5b3cc4;
+            --crm-sol-ink: #43289e;
+            --crm-sol-bg: #f1edfc;
+            --crm-sol-line: #ddd3f7;
+            --crm-note-bg: #fff8eb;
+            --crm-note-line: #ebd6a8;
+            --crm-warn: #8a5200;
+            --crm-live: #0b7046;
+            --crm-live-bg: #e0f2e8;
+            --crm-online: #12a05c;
+            font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+        }
+        .dark .crm-inbox {
+            --crm-ground: rgb(9 15 29);
+            --crm-ink-2: rgb(203 213 225);
+            --crm-chip: rgb(30 41 59);
+            --crm-select: rgb(22 40 66);
+            --crm-select-ring: rgb(44 72 110);
+            --crm-out-text: rgb(226 236 248);
+            --crm-sol-ink: #c4b5fd;
+            --crm-sol-line: rgb(76 62 130);
+            --crm-online: #34d399;
+        }
+
+        @media (min-width: 1101px) {
+            .crm-fullscreen .crm-board {
+                gap: 0;
+                grid-template-columns: 21.5rem minmax(0, 1fr) auto;
+                grid-template-rows: minmax(0, 1fr);
+                background: var(--crm-ground);
+            }
+            .crm-fullscreen .crm-pane { border-radius: 0; box-shadow: none; border-width: 0; height: 100%; }
+            .crm-fullscreen .crm-board > .crm-pane:first-child { border-right: 1px solid var(--crm-line); }
+            .crm-fullscreen .crm-talk { background: var(--crm-ground); }
+            .crm-fullscreen .crm-side { width: 22rem; border-left: 1px solid var(--crm-line); }
+            .crm-fullscreen .crm-side.is-collapsed { width: 0; border-left: 0; }
+            .crm-fullscreen .crm-side.is-collapsed > * { display: none; }
+        }
+
+        /* Cola y panel del cliente: cada uno con su propio scroll, siempre dentro de la pantalla. */
+        .crm-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 8px 12px; gap: 2px; }
+        .crm-side-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 16px; gap: 18px; }
+        .crm-stream { overscroll-behavior: contain; scrollbar-width: thin; }
+
+        /* ---------- Cola ---------- */
+        .crm-queue-head { padding: 14px 14px 10px; gap: 10px; border-bottom: 0; }
+        .crm-appbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .crm-back {
+            display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px;
+            border: 1px solid var(--crm-line); border-radius: 10px; background: var(--crm-panel);
+            color: var(--crm-accent); font-size: 12.5px; font-weight: 600; text-decoration: none; white-space: nowrap;
+        }
+        .crm-back:hover { background: #eef3f9; }
+        .dark .crm-back:hover { background: var(--crm-soft); }
+        .crm-back svg { width: 16px; height: 16px; }
+        .crm-appbar-end { display: flex; align-items: center; gap: 4px; }
+        .crm-appbar-end .crm-alerts { display: flex; align-items: center; }
+        .crm-appbar-end .crm-bell { width: 38px; height: 38px; border: 0; border-radius: 10px; background: transparent; color: var(--crm-ink-2); display: grid; place-items: center; cursor: pointer; }
+        .crm-appbar-end .crm-bell svg { width: 19px; height: 19px; }
+        .crm-appbar-end .crm-bell:hover { background: #eef3f9; }
+        .crm-appbar-end .crm-bell.is-on { color: var(--crm-live); }
+        .crm-appbar-end .fi-topbar-database-notifications-btn { width: 38px; height: 38px; border-radius: 10px; color: var(--crm-ink-2); }
+        .crm-appbar-end .fi-topbar-database-notifications-btn:hover { background: #eef3f9; }
+        .crm-me-btn { display: inline-flex; align-items: center; border: 0 !important; background: transparent !important; padding: 4px 6px !important; border-radius: 10px; cursor: pointer; }
+        .crm-me-btn:hover { background: #eef3f9 !important; }
+        .crm-me { position: relative; width: 30px; height: 30px; border-radius: 50%; background: var(--crm-accent); color: #fff; font-weight: 700; font-size: 11.5px; display: grid; place-items: center; }
+        .dark .crm-me { background: #0b4a86; }
+        .crm-me i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--crm-panel); background: var(--crm-online); }
+        .crm-me-btn.is-busy .crm-me i, .crm-me-btn.is-break .crm-me i { background: #e0a100; }
+        .crm-me-btn.is-away .crm-me i, .crm-me-btn.is-offline .crm-me i { background: #8a9bb0; }
+        .crm-app-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+        .crm-app-title h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: var(--crm-text); }
+        .crm-app-panel { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--crm-muted); white-space: nowrap; }
+        .crm-app-panel .crm-live { font-size: 11.5px; }
+        .crm-search input { height: 38px; border-radius: 10px; background: #f6f9fc; border-color: var(--crm-line); padding-left: 12px; font-size: 13px; }
+        .dark .crm-search input { background: var(--crm-raised); }
+        .crm-sum { display: flex; flex-wrap: wrap; gap: 6px; }
+        .crm-sum-btn {
+            display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 999px;
+            border: 1px solid var(--crm-line); background: var(--crm-panel); color: var(--crm-ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer;
+        }
+        .crm-sum-btn b { min-width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; font-size: 11px; font-weight: 600; padding: 0 5px; background: var(--crm-chip); color: var(--crm-ink-2); letter-spacing: 0; }
+        .crm-sum-btn small { display: none; }
+        .crm-sum-btn:hover { background: #f2f6fb; }
+        .crm-sum-btn[aria-pressed="true"] { background: var(--crm-accent); border-color: var(--crm-accent); color: #fff; }
+        .crm-sum-btn[aria-pressed="true"] b { background: rgb(255 255 255 / 20%); color: #fff; }
+        .dark .crm-sum-btn[aria-pressed="true"] { background: #0b4a86; border-color: #0b4a86; }
+        .crm-sum-btn.is-hot:not([aria-pressed="true"]) b { background: #fcefd8; color: var(--crm-warn); }
+        .crm-next { gap: 8px; }
+        .crm-next .crm-btn { flex: 1 1 auto; height: 36px; border-radius: 10px; }
+        .crm-lane-head { padding: 8px 8px 4px; background: var(--crm-panel); }
+        .crm-lane-label { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--crm-faint); }
+        .crm-lane-dot { display: none; }
+        .crm-row {
+            grid-template-columns: 38px minmax(0, 1fr) auto; gap: 3px 10px; padding: 10px; border: 0; border-radius: 12px;
+        }
+        .crm-row:hover { background: #f2f6fb; }
+        .dark .crm-row:hover { background: var(--crm-soft); }
+        .crm-row.is-selected { background: var(--crm-select); box-shadow: inset 0 0 0 1px var(--crm-select-ring); border-color: transparent; }
+        .crm-row .crm-av { width: 38px; height: 38px; font-size: 12.5px; font-weight: 700; background: var(--crm-accent-soft) !important; color: var(--crm-accent) !important; box-shadow: none !important; grid-row: span 3; }
+        .crm-row .crm-av::before, .crm-row .crm-av::after { display: none; }
+        .crm-row.is-selected .crm-av { background: var(--crm-accent) !important; color: #fff !important; }
+        .dark .crm-row.is-selected .crm-av { background: #0b4a86 !important; }
+        .crm-row-name { font-size: 13.5px; font-weight: 650; -webkit-line-clamp: 1; color: var(--crm-text); }
+        .crm-row-time { font-size: 11.5px; font-weight: 400; color: var(--crm-muted) !important; }
+        .crm-row-last { font-size: 12.5px; color: var(--crm-ink-2); }
+        .crm-row-tags { gap: 5px; align-items: center; margin-top: 2px; }
+        .crm-wait { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 7px; background: var(--crm-live-bg); color: var(--crm-live); font-variant-numeric: tabular-nums; }
+        .crm-wait.is-warn { background: #fcefd8; color: var(--crm-warn); }
+        .crm-wait.is-late { background: #fde7e4; color: #b42318; }
+        .dark .crm-wait.is-warn { background: var(--crm-warn-bg); color: #fcd34d; }
+        .dark .crm-wait.is-late { background: var(--crm-fail-bg); color: #fda4af; }
+        .crm-tag { font-size: 11px; font-weight: 600; border-radius: 6px; padding: 2px 7px; }
+        .crm-tag.is-area { background: var(--crm-chip); color: var(--crm-ink-2); padding: 2px 7px; }
+        .crm-tag.is-mine-soft, .crm-tag.is-for { background: var(--crm-accent-soft); color: var(--crm-accent); font-weight: 650; }
+        .dark .crm-tag.is-mine-soft, .dark .crm-tag.is-for { color: rgb(140 200 245); }
+        .crm-new { margin-left: auto; min-width: 19px; height: 19px; border-radius: 999px; background: var(--crm-online); color: #fff; font-size: 10.5px; font-weight: 700; display: inline-grid; place-items: center; padding: 0 7px; }
+        .crm-row-sla { display: none; }
+        .crm-list-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 12px; color: var(--crm-muted); border-top: 1px solid var(--crm-line); }
+        .crm-foot-status { display: inline-flex; align-items: center; gap: 6px; }
+        .crm-foot-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--crm-online); }
+        .crm-foot-status.is-down { color: #b42318; font-weight: 600; }
+        .crm-foot-status.is-down i { background: #b42318; }
+        .crm-foot-keys { display: inline-flex; align-items: center; gap: 3px; cursor: help; }
+
+        /* ---------- Encabezado de la conversación ---------- */
+        .crm-case-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--crm-panel); border-bottom: 1px solid var(--crm-line); flex-wrap: wrap; }
+        .crm-case-head .crm-ring { width: 40px; height: 40px; flex: none; background: var(--crm-accent-soft) !important; color: var(--crm-accent); font-weight: 700; box-shadow: none !important; }
+        .crm-case-head .crm-ring > span { background: transparent !important; color: var(--crm-accent); font-size: 14px; }
+        .crm-case-who { min-width: 0; flex: 1 1 160px; display: flex; flex-direction: column; gap: 2px; }
+        .crm-case-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .crm-case-name { margin: 0; font-size: 15.5px; font-weight: 700; line-height: 1.3; }
+        .crm-case-line .crm-chip-state { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px; border: 0; }
+        .crm-case-line .crm-chip-state i { display: none; }
+        .crm-case-line .crm-chip-state.is-mine { background: var(--crm-live-bg); color: var(--crm-live); }
+        .crm-case-chips { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; font-size: 12px; color: var(--crm-muted); }
+        .crm-case-phone { font-size: 12px; color: var(--crm-muted); }
+        .crm-case-dot { color: var(--crm-faint); }
+        .crm-case-meta { color: var(--crm-muted); }
+        .crm-case-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .crm-hbtn {
+            display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
+            border: 1px solid var(--crm-line); background: var(--crm-panel); border-radius: 10px;
+            font-size: 12.5px; font-weight: 600; color: var(--crm-text); cursor: pointer; white-space: nowrap;
+        }
+        .crm-hbtn svg { width: 15px; height: 15px; }
+        .crm-hbtn:hover { background: #eef3f9; }
+        .dark .crm-hbtn:hover { background: var(--crm-soft); }
+        .crm-hbtn.is-primary { background: var(--crm-accent); border-color: var(--crm-accent); color: #fff; padding: 0 14px; }
+        .crm-hbtn.is-primary:hover { filter: brightness(1.08); background: var(--crm-accent); }
+        .dark .crm-hbtn.is-primary { background: #0b4a86; border-color: #0b4a86; }
+        .crm-hbtn.is-icon { width: 36px; padding: 0; justify-content: center; color: var(--crm-ink-2); }
+        .crm-hbtn.is-icon svg { width: 17px; height: 17px; }
+        .crm-hbtn[disabled] { opacity: .6; cursor: progress; }
+        .crm-case-head .crm-icon-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--crm-line); }
+
+        .crm-solia-card { margin: 12px 20px 0; display: flex; gap: 12px; align-items: flex-start; background: var(--crm-sol-bg); border: 1px solid var(--crm-sol-line); border-radius: 14px; padding: 12px 14px; flex: 0 0 auto; }
+        .crm-solia-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--crm-sol); color: #fff; display: grid; place-items: center; flex: none; }
+        .crm-solia-ico svg { width: 16px; height: 16px; }
+        .crm-solia-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+        .crm-solia-text b { font-size: 12.5px; color: var(--crm-sol-ink); }
+        .crm-solia-text span { font-size: 13px; line-height: 1.45; color: var(--crm-text); }
+
+        /* ---------- Conversación ---------- */
+        .crm-stream { background: var(--crm-ground); padding: 14px 20px; gap: 6px; }
+        .crm-event { align-self: center; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--crm-ink-2); border: 1px dashed #c8d4e2; background: var(--crm-panel); border-radius: 999px; padding: 4px 12px; margin: 8px 0; }
+        .dark .crm-event { border-color: var(--crm-line-strong); }
+        .crm-event::before, .crm-event::after { display: none; }
+        .crm-bubble { max-width: 68%; border-radius: 16px; padding: 9px 12px 6px; box-shadow: 0 1px 1px rgb(18 32 51 / 6%); }
+        .crm-bubble p { font-size: 14px; line-height: 1.45; }
+        .crm-bubble.is-in { background: var(--crm-panel); }
+        .crm-bubble.is-in.is-first { border-top-left-radius: 4px; border-bottom-left-radius: 16px; }
+        .crm-bubble.is-out { background: var(--crm-out); box-shadow: none; border-bottom-right-radius: 16px; }
+        .crm-bubble.is-out p { color: var(--crm-out-text); }
+        .crm-bubble.is-out.is-first { border-top-right-radius: 4px; }
+        .crm-bubble.is-bot { background: var(--crm-sol-bg); }
+        .crm-bubble.is-bot p { color: var(--crm-text); }
+        .crm-by { font-size: 11.5px; font-weight: 650; color: var(--crm-accent); }
+        .crm-by.is-bot { color: var(--crm-sol-ink); }
+        .crm-bubble.is-note { border-radius: 12px; border: 1px solid var(--crm-note-line); background: var(--crm-note-bg); box-shadow: none; }
+        .crm-bubble.is-note .crm-by { color: var(--crm-warn); font-weight: 700; }
+        .crm-meta { font-size: 11px; color: var(--crm-faint); }
+        .crm-ticks.is-read { color: #1d78d6; }
+
+        /* ---------- Barra para escribir ---------- */
+        .crm-compose { border: 1px solid var(--crm-line); border-radius: 16px; background: var(--crm-panel); box-shadow: 0 2px 8px rgb(18 32 51 / 5%); padding: 8px 10px 10px; gap: 4px; }
+        .crm-compose:focus-within { border-color: var(--crm-line); box-shadow: 0 2px 8px rgb(18 32 51 / 5%), 0 0 0 3px color-mix(in srgb, var(--crm-accent) 12%, transparent); }
+        .crm-compose-tabs { display: flex; align-items: center; gap: 4px; }
+        .crm-ctab { height: 30px; padding: 0 12px; border-radius: 8px; border: 0; background: transparent; color: var(--crm-muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+        .crm-ctab[aria-selected="true"] { background: var(--crm-accent-soft); color: var(--crm-accent); }
+        .crm-ctab.is-note[aria-selected="true"] { background: #fcefd8; color: var(--crm-warn); }
+        .dark .crm-ctab[aria-selected="true"] { color: rgb(140 200 245); }
+        .dark .crm-ctab.is-note[aria-selected="true"] { background: var(--crm-warn-bg); color: #fcd34d; }
+        .crm-ctab-hint { margin-left: auto; font-size: 11.5px; color: var(--crm-muted); display: inline-flex; align-items: center; gap: 4px; }
+        .crm-qchips { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 2px 0; }
+        .crm-qchip { font-size: 12px; font-weight: 500; color: var(--crm-ink-2); border: 1px solid var(--crm-line); background: #f6f9fc; border-radius: 999px; padding: 4px 10px; cursor: pointer; max-width: 14rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .crm-qchip:hover { background: #eef3f9; }
+        .dark .crm-qchip { background: var(--crm-raised); }
+        .crm-compose textarea { font-size: 14px; line-height: 1.5; padding: 8px 4px 4px; border-radius: 8px; background: transparent; }
+        .crm-compose.is-note textarea { background: var(--crm-note-bg); padding-left: 8px; }
+        .crm-compose-bar { display: flex; align-items: center; gap: 4px; }
+        .crm-tool.is-icon { width: 36px; height: 36px; padding: 0; justify-content: center; border: 0; background: transparent; border-radius: 10px; color: var(--crm-ink-2); }
+        .crm-tool.is-icon svg { width: 18px; height: 18px; }
+        .crm-tool.is-icon:hover { background: #eef3f9; }
+        .crm-compose-hint { margin-left: 6px; font-size: 11.5px; color: var(--crm-muted); white-space: nowrap; }
+        .crm-send {
+            margin-left: auto; width: auto !important; height: 38px !important; padding: 0 16px; border: 0; border-radius: 10px !important;
+            display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: #fff; background: var(--crm-accent); cursor: pointer;
+        }
+        .crm-send svg { width: 15px; height: 15px; }
+        .crm-send[disabled] { opacity: .55; cursor: not-allowed; }
+        .crm-compose.is-note .crm-send { background: var(--crm-warn); }
+        .dark .crm-send { background: #0b4a86; }
+
+        /* ---------- Panel del cliente ---------- */
+        .crm-fullscreen .crm-side .crm-side-head.crm-id { display: none; }
+        .crm-h { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; color: var(--crm-faint); }
+        .crm-h .crm-sol-k { color: var(--crm-sol-ink); background: none; padding: 0; letter-spacing: .08em; }
+        .crm-ficha.is-match { border: 1px solid #cfe3d7; background: #f2faf5; border-radius: 12px; padding: 10px 12px; color: var(--crm-ink-2); }
+        .dark .crm-ficha.is-match { border-color: rgb(30 80 55); background: rgb(12 36 24); }
+        .crm-ficha.is-match .crm-ficha-ico { width: 24px; height: 24px; border-radius: 50%; background: var(--crm-live); color: #fff; display: grid; place-items: center; font-size: 12px; flex: none; }
+        .crm-ficha.is-match b { font-size: 13px; color: var(--crm-text); }
+        .crm-360 { grid-template-columns: 6.5rem minmax(0, 1fr); gap: 7px 10px; font-size: 12.5px; }
+        .crm-360 dt { color: var(--crm-muted); }
+        .crm-360 dd.is-ok { font-weight: 600; color: var(--crm-live); }
+        .crm-ops-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .crm-ops-sum { display: inline-flex; gap: 5px; }
+        .crm-ops-chip { font-size: 11px; font-weight: 700; padding: 2px 8px; }
+        .crm-ops-chip.is-info { background: var(--crm-accent-soft); color: var(--crm-accent); }
+        .crm-ops-group > b { display: none; }
+        .crm-ops-item { border: 1px solid var(--crm-line); border-left: 1px solid var(--crm-line); border-radius: 10px; padding: 8px 10px; }
+        .crm-ops-item.is-warn { border-left-color: var(--crm-line); }
+        a.crm-ops-item:hover { background: #f2f6fb; }
+        .crm-ops-top strong { font-size: 12.5px; }
+        .crm-ops-st { color: var(--crm-accent); }
+        .crm-ops-item.is-warn .crm-ops-st { color: var(--crm-warn); }
     </style>
 
     @php
@@ -1174,12 +1404,88 @@
         <div class="crm-board {{ $case ? 'has-case' : '' }}">
             <section class="crm-pane" aria-label="Cola">
                 <div class="crm-queue-head">
-                    <div class="crm-queue-top">
-                        <div class="crm-q-title">
-                            <h2>Cola</h2>
-                            <span class="crm-live" title="La cola se actualiza sola"><i aria-hidden="true"></i>En vivo</span>
-                            {{-- El panel de la cola recorta lo que sobresale (overflow: hidden): el menú se ubica fijo en la
-                                 pantalla, bajo el botón y siempre dentro de la ventana. Se cierra al desplazar o redimensionar. --}}
+                    <div class="crm-appbar">
+                        <a class="crm-back" href="{{ filament()->getCurrentPanel()?->getUrl() ?? url('/') }}" title="Volver al panel de IntegraCorp">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                            Volver a IntegraCorp
+                        </a>
+                        <div class="crm-appbar-end">
+                        <div
+                                class="crm-alerts"
+                                wire:ignore
+                                x-data="{
+                                    state: 'off',
+                                    key: @js((string) config('crm-inbox.push_public_key')),
+                                    async init() {
+                                        if (this.key === '' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+                                            this.state = 'unavailable';
+                                            return;
+                                        }
+                                        if (Notification.permission === 'denied') {
+                                            this.state = 'blocked';
+                                            return;
+                                        }
+                                        if (Notification.permission === 'granted') {
+                                            await this.remember();
+                                        }
+                                    },
+                                    async worker() {
+                                        return navigator.serviceWorker.register('/crm-inbox/sw.js?v=5', { scope: '/crm-inbox/' });
+                                    },
+                                    async remember() {
+                                        const reg = await this.worker();
+                                        const existing = await reg.pushManager.getSubscription();
+                                        if (!existing) {
+                                            this.state = 'off';
+                                            return;
+                                        }
+                                        await this.$wire.savePushSubscription(existing.toJSON(), true);
+                                        this.state = 'on';
+                                    },
+                                    keyBytes(value) {
+                                        const padding = '='.repeat((4 - (value.length % 4)) % 4);
+                                        const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+                                        const raw = atob(base64);
+                                        const bytes = new Uint8Array(raw.length);
+                                        for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
+                                        return bytes;
+                                    },
+                                    async enable() {
+                                        try {
+                                            const permission = await Notification.requestPermission();
+                                            if (permission !== 'granted') {
+                                                this.state = permission === 'denied' ? 'blocked' : 'off';
+                                                return;
+                                            }
+                                            const reg = await this.worker();
+                                            const sub = await reg.pushManager.subscribe({
+                                                userVisibleOnly: true,
+                                                applicationServerKey: this.keyBytes(this.key),
+                                            });
+                                            await this.$wire.savePushSubscription(sub.toJSON());
+                                            this.state = 'on';
+                                        } catch {
+                                            this.state = 'off';
+                                        }
+                                    }
+                                }"
+                            >
+                                <button type="button" class="crm-bell" x-show="state === 'off'" x-on:click="enable()" title="Activar avisos en este navegador" aria-label="Activar avisos">
+                                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/><path d="M2 2l12 12"/></svg>
+                                </button>
+                                <span class="crm-bell is-on" x-cloak x-show="state === 'on'" title="Avisos activos: este navegador te avisa cuando entra un caso" role="img" aria-label="Avisos activos">
+                                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/></svg>
+                                </span>
+                                <span class="crm-bell is-blocked" x-cloak x-show="state === 'blocked'" title="Avisos bloqueados en este navegador. Actívalos en la configuración del sitio." role="img" aria-label="Avisos bloqueados">
+                                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/><path d="M2 2l12 12"/></svg>
+                                </span>
+                            </div>
+                            @if (filament()->auth()->check() && filament()->hasDatabaseNotifications())
+                                @livewire(filament()->getDatabaseNotificationsLivewireComponent(), [
+                                    'lazy' => filament()->hasLazyLoadedDatabaseNotifications(),
+                                    'position' => \Filament\Enums\DatabaseNotificationsPosition::Topbar,
+                                ], key('crm-inbox-database-notifications'))
+                            @endif
                             <div
                                 class="crm-presence crm-menu-wrap"
                                 x-data="{
@@ -1204,8 +1510,9 @@
                                 x-on:resize.window="open = false"
                                 x-on:scroll.window="open = false"
                             >
-                                <button type="button" x-ref="trigger" class="crm-presence-btn is-{{ $presence }}" x-on:click="toggle()" x-bind:aria-expanded="open" aria-haspopup="true" title="{{ $presenceOptions[$presence]['hint'] ?? '' }}">
-                                    <i aria-hidden="true"></i>{{ $presenceOptions[$presence]['label'] ?? 'Disponible' }}
+                                <button type="button" x-ref="trigger" class="crm-presence-btn crm-me-btn is-{{ $presence }}" x-on:click="toggle()" x-bind:aria-expanded="open" aria-haspopup="true" title="{{ $presenceOptions[$presence]['hint'] ?? '' }}">
+                                    <span class="crm-me" aria-hidden="true">{{ $mark((string) (auth()->user()?->name ?? '')) }}<i></i></span>
+                                    <span class="crm-sr">Tu estado: {{ $presenceOptions[$presence]['label'] ?? 'Disponible' }}</span>
                                 </button>
                                 <div class="crm-menu" x-cloak x-show="open" x-transition.origin.top.left role="menu" aria-label="Tu estado" x-bind:style="pos">
                                     @foreach ($presenceOptions as $value => $option)
@@ -1216,80 +1523,17 @@
                                     @endforeach
                                 </div>
                             </div>
-                            @if ($board['count'] === 0)
-                                <span class="crm-sr">Nadie está esperando.</span>
-                            @endif
                         </div>
-                        <div
-                            class="crm-alerts"
-                            wire:ignore
-                            x-data="{
-                                state: 'off',
-                                key: @js((string) config('crm-inbox.push_public_key')),
-                                async init() {
-                                    if (this.key === '' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-                                        this.state = 'unavailable';
-                                        return;
-                                    }
-                                    if (Notification.permission === 'denied') {
-                                        this.state = 'blocked';
-                                        return;
-                                    }
-                                    if (Notification.permission === 'granted') {
-                                        await this.remember();
-                                    }
-                                },
-                                async worker() {
-                                    return navigator.serviceWorker.register('/crm-inbox/sw.js?v=5', { scope: '/crm-inbox/' });
-                                },
-                                async remember() {
-                                    const reg = await this.worker();
-                                    const existing = await reg.pushManager.getSubscription();
-                                    if (!existing) {
-                                        this.state = 'off';
-                                        return;
-                                    }
-                                    await this.$wire.savePushSubscription(existing.toJSON(), true);
-                                    this.state = 'on';
-                                },
-                                keyBytes(value) {
-                                    const padding = '='.repeat((4 - (value.length % 4)) % 4);
-                                    const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
-                                    const raw = atob(base64);
-                                    const bytes = new Uint8Array(raw.length);
-                                    for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
-                                    return bytes;
-                                },
-                                async enable() {
-                                    try {
-                                        const permission = await Notification.requestPermission();
-                                        if (permission !== 'granted') {
-                                            this.state = permission === 'denied' ? 'blocked' : 'off';
-                                            return;
-                                        }
-                                        const reg = await this.worker();
-                                        const sub = await reg.pushManager.subscribe({
-                                            userVisibleOnly: true,
-                                            applicationServerKey: this.keyBytes(this.key),
-                                        });
-                                        await this.$wire.savePushSubscription(sub.toJSON());
-                                        this.state = 'on';
-                                    } catch {
-                                        this.state = 'off';
-                                    }
-                                }
-                            }"
-                        >
-                            <button type="button" class="crm-bell" x-show="state === 'off'" x-on:click="enable()" title="Activar avisos en este navegador" aria-label="Activar avisos">
-                                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/><path d="M2 2l12 12"/></svg>
-                            </button>
-                            <span class="crm-bell is-on" x-cloak x-show="state === 'on'" title="Avisos activos: este navegador te avisa cuando entra un caso" role="img" aria-label="Avisos activos">
-                                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/></svg>
-                            </span>
-                            <span class="crm-bell is-blocked" x-cloak x-show="state === 'blocked'" title="Avisos bloqueados en este navegador. Actívalos en la configuración del sitio." role="img" aria-label="Avisos bloqueados">
-                                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/><path d="M2 2l12 12"/></svg>
-                            </span>
-                        </div>
+                    </div>
+                    <div class="crm-app-title">
+                        <h1>Atención WhatsApp</h1>
+                        <span class="crm-app-panel">
+                            <span class="crm-live" title="La cola se actualiza sola"><i aria-hidden="true"></i>En vivo</span>
+                            · {{ ['business' => 'Negocios', 'operations' => 'Operaciones', 'administration' => 'Administración'][filament()->getCurrentPanel()?->getId()] ?? 'IntegraCorp' }}
+                        </span>
+                        @if ($board['count'] === 0)
+                            <span class="crm-sr">Nadie está esperando.</span>
+                        @endif
                     </div>
 
                     <div
@@ -1387,23 +1631,13 @@
                         </div>
                     @endif
 
-                    <div class="crm-next">
-                        <button type="button" class="crm-btn is-primary" wire:click="takeNext" wire:loading.attr="disabled" wire:target="takeNext,take" data-next title="Toma el caso que más espera: primero lo marcado para ti, luego lo libre">
-                            <span wire:loading.remove wire:target="takeNext">Tomar el siguiente</span>
-                            <span wire:loading.remove wire:target="takeNext" class="crm-kbd" aria-hidden="true">N</span>
-                            <span wire:loading wire:target="takeNext" class="crm-spin" aria-hidden="true"></span>
-                            <span wire:loading wire:target="takeNext">Tomando…</span>
-                        </button>
-                        @if ($capacity > 0)
-                            <span class="crm-load {{ $activeCount >= $capacity ? 'is-full' : '' }}" title="Casos que tienes en atención y el tope por analista">{{ $activeCount }}/{{ $capacity }} en atención</span>
-                        @endif
-                        @if ($supervisionUrl)
-                            <a class="crm-link" href="{{ $supervisionUrl }}" wire:navigate>Supervisión</a>
-                        @endif
+                    <div class="crm-search" wire:ignore>
+                        <input type="search" x-ref="search" x-model="q" placeholder="Buscar nombre, teléfono o mensaje" aria-label="Buscar en la cola" autocomplete="off" x-on:keydown.escape="q = ''; $el.blur()">
+                        <span class="crm-kbd" aria-hidden="true">/</span>
                     </div>
 
                     <div class="crm-sum" role="group" aria-label="Filtrar la cola">
-                        @foreach (['reply' => 'te toca', 'open' => 'sin tomar', 'waiting' => 'esperando'] as $key => $label)
+                        @foreach (['reply' => 'Te toca', 'open' => 'Sin tomar', 'waiting' => 'Esperando'] as $key => $label)
                             <button
                                 type="button"
                                 class="crm-sum-btn {{ $key === 'reply' && ($laneCount[$key] ?? 0) > 0 ? 'is-hot' : '' }}"
@@ -1411,8 +1645,9 @@
                                 x-bind:aria-pressed="filter === @js($key)"
                                 aria-pressed="false"
                                 title="Mostrar solo «{{ $label }}». Otro clic muestra todo."
-                            ><b class="crm-num">{{ $laneCount[$key] ?? 0 }}</b><small>{{ $label }}</small></button>
+                            >{{ $label }}<b class="crm-num">{{ $laneCount[$key] ?? 0 }}</b></button>
                         @endforeach
+                        <button type="button" class="crm-sum-btn" x-on:click="filter = 'all'" x-bind:aria-pressed="filter === 'all'" aria-pressed="true" title="Mostrar toda la cola">Todos<b class="crm-num">{{ $board['count'] }}</b></button>
                     </div>
 
                     @php
@@ -1450,9 +1685,20 @@
                         </div>
                     @endif
 
-                    <div class="crm-search" wire:ignore>
-                        <input type="search" x-ref="search" x-model="q" placeholder="Buscar nombre, teléfono o mensaje" aria-label="Buscar en la cola" autocomplete="off" x-on:keydown.escape="q = ''; $el.blur()">
-                        <span class="crm-kbd" aria-hidden="true">/</span>
+
+                    <div class="crm-next">
+                        <button type="button" class="crm-btn is-primary" wire:click="takeNext" wire:loading.attr="disabled" wire:target="takeNext,take" data-next title="Toma el caso que más espera: primero lo marcado para ti, luego lo libre">
+                            <span wire:loading.remove wire:target="takeNext">Tomar el siguiente</span>
+                            <span wire:loading.remove wire:target="takeNext" class="crm-kbd" aria-hidden="true">N</span>
+                            <span wire:loading wire:target="takeNext" class="crm-spin" aria-hidden="true"></span>
+                            <span wire:loading wire:target="takeNext">Tomando…</span>
+                        </button>
+                        @if ($capacity > 0)
+                            <span class="crm-load {{ $activeCount >= $capacity ? 'is-full' : '' }}" title="Casos que tienes en atención y el tope por analista">{{ $activeCount }}/{{ $capacity }} en atención</span>
+                        @endif
+                        @if ($supervisionUrl)
+                            <a class="crm-link" href="{{ $supervisionUrl }}" wire:navigate>Supervisión</a>
+                        @endif
                     </div>
                 </div>
 
@@ -1526,12 +1772,7 @@
                                     @elseif ($lane_ === 'others')
                                         <span class="crm-row-time">{{ $hhmm($row['waiting_since'] ?? null) }}</span>
                                     @else
-                                        <span
-                                            class="crm-row-time"
-                                            x-bind:class="level({{ $since }}, false)"
-                                            @if ($row['waiting_since']) x-text="clock({{ $since }})" @endif
-                                            title="Tiempo desde el último mensaje del cliente"
-                                        >{{ $row['waiting'] }}</span>
+                                        <span class="crm-row-time" title="Último mensaje del cliente">{{ $hhmm($row['waiting_since'] ?? null) }}</span>
                                     @endif
                                     <span class="crm-row-last" x-data="{ draft: draftOf(@js($row['handoff_id'])) }">
                                         <template x-if="draft !== '' && !$el.closest('.crm-row')?.classList.contains('is-selected')"><span><span class="crm-row-draft">Borrador:</span> <span x-text="draft"></span></span></template>
@@ -1544,6 +1785,13 @@
                                         </span>
                                     </span>
                                     <span class="crm-row-tags">
+                                        @if ($hot && $row['waiting_since'])
+                                            <span class="crm-wait" x-bind:class="level({{ $since }}, false)" x-text="clock({{ $since }})" title="Tiempo esperando respuesta">{{ $row['waiting'] }}</span>
+                                        @endif
+                                        <span class="crm-tag is-area">{{ $row['area_label'] }}</span>
+                                        @if ($lane_ === 'reply' && $row['taken'])
+                                            <span class="crm-tag is-mine-soft">Atiendes tú</span>
+                                        @endif
                                         @foreach ($row['tags'] ?? [] as $label)
                                             <span class="crm-label" style="--crm-label: {{ $label['hex'] }}" title="Etiqueta: {{ $label['name'] }}">{{ $label['name'] }}</span>
                                         @endforeach
@@ -1564,7 +1812,6 @@
                                         @elseif ($row['assignee'])
                                             <span class="crm-tag is-for">Para {{ $row['assignee'] }}</span>
                                         @endif
-                                        <span class="crm-tag is-area">{{ $row['area_label'] }}</span>
                                         <span class="crm-new" x-cloak x-show="now && unread($el.closest('.crm-row'))">Nuevo</span>
                                     </span>
                                     @if ($hot && $row['waiting_since'])
@@ -1590,13 +1837,11 @@
                     <button type="button" class="crm-more" wire:click="loadMore" wire:loading.attr="disabled" wire:target="loadMore">Ver más</button>
                 @endif
 
-                <div class="crm-list-foot" aria-hidden="true">
-                    <span><span class="crm-kbd">J</span> <span class="crm-kbd">K</span> moverte</span>
-                    <span><span class="crm-kbd">T</span> tomar</span>
-                    <span><span class="crm-kbd">R</span> responder</span>
-                    <span><span class="crm-kbd">Q</span> cotizar</span>
-                    <span><span class="crm-kbd">N</span> siguiente</span>
-                    <span><span class="crm-kbd">F</span> finalizar</span>
+                <div class="crm-list-foot">
+                    <span class="crm-foot-status {{ $health['down'] ? 'is-down' : '' }}"><i aria-hidden="true"></i>{{ $health['down'] ? 'WhatsApp no responde' : 'WhatsApp conectado' }}</span>
+                    <span class="crm-foot-keys" title="Atajos: J / K moverte · T tomar · R responder · Q cotizar · N siguiente · D documentos · B borrador · F finalizar">
+                        <span class="crm-kbd" aria-hidden="true">J</span><span class="crm-kbd" aria-hidden="true">K</span> atajos
+                    </span>
                 </div>
             </section>
 
@@ -1613,10 +1858,10 @@
                     <div class="crm-case-head">
                         <span class="crm-ring is-lg" x-bind:class="level({{ $caseSince }}, {{ $caseHeld }})" x-bind:style="ring({{ $caseSince }}, {{ $caseHeld }})" aria-hidden="true"><span>{{ $mark($case['name']) }}</span></span>
                         <div class="crm-case-who">
-                            <h2 class="crm-case-name">{{ $case['name'] }}</h2>
-                            <div class="crm-case-chips">
+                            <div class="crm-case-line">
+                                <h2 class="crm-case-name">{{ $case['name'] }}</h2>
                                 @if ($mine)
-                                    <span class="crm-chip-state is-mine" title="El bot ya no responde y el cliente ve tu nombre."><i aria-hidden="true"></i>Lo atiendes tú</span>
+                                    <span class="crm-chip-state is-mine" title="El bot ya no responde y el cliente ve tu nombre."><i aria-hidden="true"></i>Atiendes tú</span>
                                 @elseif ($case['taken'])
                                     <span class="crm-chip-state is-live" title="El bot ya no responde a este número."><i aria-hidden="true"></i>Lo atiende {{ $case['taker'] ?: 'otro analista' }}</span>
                                 @else
@@ -1632,7 +1877,11 @@
                                         <span class="crm-chip-state is-for">Para {{ $case['assigned_to'] === $viewer ? 'ti' : $case['assignee'] }}</span>
                                     @endif
                                 @endif
-                                <span class="crm-chip-soft">{{ $case['area_label'] }}</span>
+                            </div>
+                            <div class="crm-case-chips">
+                                <span class="crm-case-phone crm-num">{{ $case['phone_label'] }}</span>
+                                <span class="crm-case-dot" aria-hidden="true">·</span>
+                                <span class="crm-case-meta">Área {{ $case['area_label'] }}@if ($case['accepted_time'] ?? null) · Llegó a las {{ $case['accepted_time'] }}@endif</span>
                                 @foreach ($case['tags'] ?? [] as $label)
                                     <span class="crm-label" style="--crm-label: {{ $label['hex'] }}" wire:key="case-label-{{ $case['handoff_id'] }}-{{ $label['id'] }}">{{ $label['name'] }}</span>
                                 @endforeach
@@ -1675,37 +1924,72 @@
                                 @if ($case['follow_up_label'] ?? null)
                                     <span class="crm-tag is-follow {{ $case['follow_up_due'] ? 'is-due' : '' }}" title="{{ $case['follow_up_note'] ?? 'Recordatorio' }}">{{ $case['follow_up_due'] ? 'Recordatorio vencido' : 'Recordar '.$case['follow_up_label'] }}@if ($case['follow_up_note'] ?? null) · {{ \Illuminate\Support\Str::limit($case['follow_up_note'], 40) }}@endif</span>
                                 @endif
-                                <span class="crm-pop-wrap" x-data="{ open: false }" x-on:mouseenter="open = true" x-on:mouseleave="open = false" x-on:keydown.escape.stop="open = false" wire:key="ctx-{{ $case['handoff_id'] }}">
-                                    <button type="button" class="crm-chip-sol" x-on:click="open = !open" x-on:focus="open = true" x-on:blur="open = false" x-bind:aria-expanded="open" aria-controls="crm-ctx-{{ $case['handoff_id'] }}">
-                                        <span class="crm-sol-k">SolIA</span>
-                                        {{ \Illuminate\Support\Str::limit($context['motivo'] ?? 'sin resumen', 34) }}
-                                    </button>
-                                    <span class="crm-pop" id="crm-ctx-{{ $case['handoff_id'] }}" role="tooltip" x-cloak x-show="open" x-transition.opacity.duration.120ms>
-                                        <b>Motivo</b>
-                                        <span>{{ $context['motivo'] ?? 'SolIA no dejó el motivo.' }}</span>
-                                        @if ($context['necesidad'] ?? null)
-                                            <b>Necesidad</b>
-                                            <span>{{ $context['necesidad'] }}</span>
-                                        @endif
-                                        @if ($context['quote_control'] ?? null)
-                                            <b>Propuesta de SolIA</b>
-                                            <span class="crm-num">{{ $context['quote_control'] }}@if ($context['quote_total'] ?? null) · {{ $currency }} {{ $context['quote_total'] }}@endif</span>
-                                        @endif
-                                    </span>
-                                </span>
-                                <span class="crm-case-phone crm-num">{{ $case['phone_label'] }}</span>
                             </div>
                         </div>
 
-                        @if ($directory !== null && $directory['status'] === 'match' && $directory['url'])
-                            <a class="crm-link" href="{{ $directory['url'] }}" target="_blank" rel="noopener noreferrer">Ficha · {{ $directory['kind_label'] }}</a>
-                        @endif
-
-                        @if ($mine && ! $quoteOpen)
-                            <button type="button" class="crm-btn is-primary" data-quote wire:click="openQuote" wire:loading.attr="disabled" wire:target="openQuote">
-                                Cotizar <span class="crm-kbd" aria-hidden="true">Q</span>
-                            </button>
-                        @endif
+                        <div class="crm-case-actions">
+                            @if ($mine)
+                                @if (! $quoteOpen)
+                                    <button type="button" class="crm-hbtn" data-quote wire:click="openQuote" wire:loading.attr="disabled" wire:target="openQuote" title="Cotizar y enviar el PDF (Q)">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/></svg>
+                                        Cotizar
+                                    </button>
+                                @endif
+                                <button
+                                    type="button"
+                                    class="crm-hbtn"
+                                    wire:loading.attr="disabled"
+                                    wire:target="finish,release"
+                                    x-on:click="$dispatch('crm-ask', {
+                                        title: '¿Devuelves el caso al bot?',
+                                        body: 'El cliente verá quién lo atendió y SolIA retomará la conversación.',
+                                        label: 'Devolver al bot',
+                                        action: 'release',
+                                        outcome: true,
+                                    })"
+                                >
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 109-9"/><path d="M3 4v5h5"/></svg>
+                                    Devolver a SolIA
+                                </button>
+                                <button
+                                    type="button"
+                                    class="crm-hbtn is-primary"
+                                    data-finish
+                                    wire:loading.attr="disabled"
+                                    wire:target="finish,release"
+                                    title="Finalizar conversación (F): el cliente recibe el mensaje de cierre"
+                                    x-bind:disabled="finishing"
+                                    x-on:click="$dispatch('crm-finish')"
+                                >
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                                    <span x-show="!finishing">Cerrar caso</span>
+                                    <span x-cloak x-show="finishing">Cerrando…</span>
+                                </button>
+                            @elseif (! $case['taken'])
+                                <button type="button" class="crm-hbtn" wire:click="showDestinations" wire:loading.attr="disabled" wire:target="showDestinations" title="Pasar a otro equipo: sale de esta bandeja">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+                                    Transferir
+                                </button>
+                                <button
+                                    type="button"
+                                    class="crm-hbtn"
+                                    x-on:click="$dispatch('crm-ask', {
+                                        title: '¿Cerrar este caso?',
+                                        body: 'Sale de la bandeja. El cliente no recibe ningún mensaje y SolIA sigue en la conversación.',
+                                        label: 'Cerrar el caso',
+                                        action: 'close',
+                                        outcome: true,
+                                    })"
+                                >
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                    Cerrar caso
+                                </button>
+                                <button type="button" class="crm-hbtn is-primary" wire:click="take" wire:loading.attr="disabled" wire:target="take" title="Tomar el caso (T)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                                    Tomar
+                                </button>
+                            @endif
+                        </div>
 
                         <div class="crm-menu-wrap" x-data="{ open: false }" x-on:keydown.escape.stop="open = false" x-on:click.outside="open = false">
                             <button type="button" class="crm-icon-btn" x-on:click="open = !open" x-bind:aria-expanded="open" aria-haspopup="true" aria-label="Más acciones">
@@ -1807,6 +2091,24 @@
                                     </button>
                                 @endif
                             </div>
+                        </div>
+                        <button type="button" class="crm-hbtn is-icon" x-on:click="toggleSide()" x-bind:aria-expanded="sideOpen" aria-label="Mostrar u ocultar el panel del cliente" title="Panel del cliente">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+                        </button>
+                    </div>
+
+                    <div class="crm-solia-card" wire:key="solia-card-{{ $case['handoff_id'] }}">
+                        <span class="crm-solia-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span>
+                        <div class="crm-solia-text">
+                            <b>SolIA te pasó este caso · {{ \Illuminate\Support\Str::limit($context['motivo'] ?? 'sin motivo', 80) }}</b>
+                            @if ($context['necesidad'] ?? null)
+                                <span>{{ $context['necesidad'] }}</span>
+                            @elseif ($copilot['summary'] ?? null)
+                                <span>{{ \Illuminate\Support\Str::limit($copilot['summary'], 260) }}</span>
+                            @endif
+                            @if ($context['quote_control'] ?? null)
+                                <span class="crm-num">Propuesta de SolIA: {{ $context['quote_control'] }}@if ($context['quote_total'] ?? null) · {{ $currency }} {{ $context['quote_total'] }}@endif</span>
+                            @endif
                         </div>
                     </div>
 
@@ -2315,7 +2617,21 @@
                                 </div>
                             @endif
 
-                            <div class="crm-compose">
+                            <div class="crm-compose" x-data="{ mode: 'reply' }" x-bind:class="mode === 'note' && 'is-note'">
+                                <div class="crm-compose-tabs" role="tablist" aria-label="Tipo de mensaje">
+                                    <button type="button" role="tab" class="crm-ctab" x-on:click="mode = 'reply'; $nextTick(() => $refs.draft?.focus())" x-bind:aria-selected="mode === 'reply'" aria-selected="true">Responder</button>
+                                    <button type="button" role="tab" class="crm-ctab is-note" x-on:click="mode = 'note'; $nextTick(() => $refs.draft?.focus())" x-bind:aria-selected="mode === 'note'" aria-selected="false" title="Queda en el hilo. No sale a WhatsApp.">Nota interna</button>
+                                    @if ($quickReplies !== [])
+                                        <span class="crm-ctab-hint">Escribe <span class="crm-kbd">/</span> para respuestas guardadas</span>
+                                    @endif
+                                </div>
+                                @if ($quickReplies !== [])
+                                    <div class="crm-qchips">
+                                        @foreach (array_slice($quickReplies, 0, 5) as $reply)
+                                            <button type="button" class="crm-qchip" wire:key="qchip-{{ $case['handoff_id'] }}-{{ $loop->index }}" x-on:click="pick(@js($reply))" title="{{ \Illuminate\Support\Str::limit($reply['text'], 140) }}">{{ $reply['label'] }}</button>
+                                        @endforeach
+                                    </div>
+                                @endif
                                 <div class="crm-qr-pop" x-cloak x-show="qr.open" x-on:click.outside="closeReplies()" role="listbox" aria-label="Respuestas rápidas">
                                     <template x-for="(reply, index) in matches()" x-bind:key="(reply.id || 'cfg') + '-' + index">
                                         <button type="button" class="crm-qr-item" role="option" x-bind:aria-selected="index === qr.index" x-on:mouseenter="qr.index = index" x-on:click="pick(reply)">
@@ -2343,23 +2659,27 @@
                                     wire:ignore
                                     rows="1"
                                     maxlength="2000"
-                                    placeholder="{{ $givenName !== '' ? 'Escribe a '.$givenName.'…' : 'Escribe tu respuesta…' }}"
+                                    placeholder="{{ $givenName !== '' ? 'Escribe tu respuesta a '.$givenName.'…' : 'Escribe tu respuesta…' }}"
+                                    x-bind:placeholder="mode === 'note' ? 'Nota para el equipo: el cliente no la ve' : @js($givenName !== '' ? 'Escribe tu respuesta a '.$givenName.'…' : 'Escribe tu respuesta…')"
                                     x-on:input="chars = $refs.draft.value.length; remember(); grow(); watchSlash()"
                                     x-on:keydown="repliesKey($event)"
-                                    x-on:keydown.enter="if (!$event.defaultPrevented && !$event.shiftKey) { $event.preventDefault(); submit() }"
+                                    x-on:keydown.enter="if (!$event.defaultPrevented && !$event.shiftKey) { $event.preventDefault(); mode === 'note' ? note() : submit() }"
                                     x-on:keydown.escape="if (!$event.defaultPrevented) $el.blur()"
                                 ></textarea>
                                 <div class="crm-compose-bar">
-                                    @if ($quickReplies !== [])
-                                        <button type="button" class="crm-tool" x-on:click="qr.open ? closeReplies() : openReplies(false)" x-bind:aria-expanded="qr.open" title="Respuestas rápidas">
-                                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/></svg>
-                                            Respuestas <span class="crm-kbd" aria-hidden="true">/</span>
+                                    @if ($documents !== [])
+                                        <button type="button" class="crm-tool is-icon" x-on:click="docs.open = !docs.open" x-bind:aria-expanded="docs.open" x-bind:disabled="docs.sending" title="Enviar un documento aprobado (D)" aria-label="Enviar un documento">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 01-8.5-8.5l9.2-9.2a4 4 0 015.7 5.7l-9.2 9.2a2 2 0 01-2.8-2.8l8.5-8.5"/></svg>
                                         </button>
                                     @endif
-                                    @if ($documents !== [])
-                                        <button type="button" class="crm-tool" x-on:click="docs.open = !docs.open" x-bind:aria-expanded="docs.open" x-bind:disabled="docs.sending" title="Enviar un documento aprobado">
-                                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10.5 6.5l-4 4a1.8 1.8 0 01-2.5-2.5l5-5a3 3 0 014.2 4.2L8 12.4"/></svg>
-                                            Documentos <span class="crm-kbd" aria-hidden="true">D</span>
+                                    @if (! $quoteOpen)
+                                        <button type="button" class="crm-tool is-icon" wire:click="openQuote" wire:loading.attr="disabled" wire:target="openQuote" title="Cotizar y enviar el PDF (Q)" aria-label="Enviar propuesta">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/></svg>
+                                        </button>
+                                    @endif
+                                    @if ($quickReplies !== [])
+                                        <button type="button" class="crm-tool is-icon" x-on:click="qr.open ? closeReplies() : openReplies(false)" x-bind:aria-expanded="qr.open" title="Respuestas guardadas (/)" aria-label="Respuestas guardadas">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4.5 13.5H12L11 22l8.5-11.5H12z"/></svg>
                                         </button>
                                     @endif
                                     @if ($mine && ($copilot['draft'] ?? null))
@@ -2368,55 +2688,14 @@
                                             Borrador <span class="crm-kbd" aria-hidden="true">B</span>
                                         </button>
                                     @endif
-                                    @if (! $quoteOpen)
-                                        <button type="button" class="crm-tool" wire:click="openQuote" wire:loading.attr="disabled" wire:target="openQuote" title="Cotizar y enviar el PDF">
-                                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9 1.5V5h4M6.5 9h4M6.5 11.5h4"/></svg>
-                                            Cotizar
-                                        </button>
-                                    @endif
-                                    <button type="button" class="crm-tool crm-note-btn" x-on:click="note()" x-bind:disabled="sending || chars === 0" title="Queda en el hilo. No sale a WhatsApp.">
-                                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 2.5h10v8l-3 3H3z"/><path d="M10 13.5v-3h3"/></svg>
-                                        Nota interna
-                                    </button>
-                                    <button type="button" class="crm-send" x-on:click="submit()" x-bind:disabled="sending || chars === 0" title="Enviar por WhatsApp">
-                                        <svg x-show="!sending" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>
+                                    <span class="crm-compose-hint">Enter envía · Shift + Enter nueva línea</span>
+                                    <span x-cloak x-show="chars >= 1600" class="crm-compose-hint crm-num" x-text="chars + ' / 2000'"></span>
+                                    <button type="button" class="crm-send" x-on:click="mode === 'note' ? note() : submit()" x-bind:disabled="sending || chars === 0" x-bind:title="mode === 'note' ? 'Guardar la nota en el hilo' : 'Enviar por WhatsApp'">
+                                        <span x-text="mode === 'note' ? 'Guardar nota' : 'Enviar'">Enviar</span>
+                                        <svg x-show="!sending" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
                                         <span x-cloak x-show="sending" class="crm-spin" aria-hidden="true"></span>
-                                        <span class="crm-sr">Enviar por WhatsApp</span>
                                     </button>
                                 </div>
-                            </div>
-
-                            <div class="crm-compose-meta">
-                                <span><span class="crm-kbd">Enter</span> envía · <span class="crm-kbd">Shift</span>+<span class="crm-kbd">Enter</span> nueva línea</span>
-                                <span x-cloak x-show="chars >= 1600" class="crm-num" x-text="chars + ' / 2000'"></span>
-                                <span class="crm-compose-end">
-                                <button
-                                    type="button"
-                                    class="crm-btn is-primary crm-finish"
-                                    data-finish
-                                    wire:loading.attr="disabled"
-                                    wire:target="finish,release"
-                                    title="Finalizar conversación (F): el cliente recibe el mensaje de cierre"
-                                    x-bind:disabled="finishing"
-                                    x-on:click="$dispatch('crm-finish')"
-                                >
-                                    <span x-show="!finishing">Finalizar conversación</span>
-                                    <span x-cloak x-show="finishing">Finalizando…</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    class="crm-link is-danger"
-                                    wire:loading.attr="disabled"
-                                    wire:target="finish,release"
-                                    x-on:click="$dispatch('crm-ask', {
-                                        title: '¿Devuelves el caso al bot?',
-                                        body: 'El cliente verá quién lo atendió y SolIA retomará la conversación.',
-                                        label: 'Devolver al bot',
-                                        action: 'release',
-                                        outcome: true,
-                                    })"
-                                >Devolver al bot</button>
-                                </span>
                             </div>
                         </div>
                     @endif
@@ -2468,9 +2747,106 @@
                         </button>
                     </div>
                     <div class="crm-side-body">
+                        <section class="crm-section">
+                            <h3 class="crm-sr">Ficha en IntegraCorp</h3>
+                            @if ($directory === null)
+                                <div class="crm-skeleton" wire:key="directory-{{ $case['handoff_id'] }}" x-init="$wire.loadDirectory()" aria-label="Buscando la ficha">
+                                    <i style="width: 70%"></i>
+                                    <i style="width: 45%"></i>
+                                </div>
+                            @elseif ($directory['status'] === 'none')
+                                <div class="crm-ficha">
+                                    <span class="crm-ficha-ico" aria-hidden="true">?</span>
+                                    <div>
+                                        <b>Sin ficha en IntegraCorp</b>
+                                        @if (isset($directory['document']))
+                                            <span>Ni este número ni la cédula <span class="crm-num">{{ number_format((int) $directory['document'], 0, ',', '.') }}</span> están en afiliados ni agentes.</span>
+                                        @else
+                                            <span>Se busca sola cuando el cliente escriba su cédula.</span>
+                                        @endif
+                                    </div>
+                                </div>
+                            @else
+                                <div class="crm-ficha is-match">
+                                    <span class="crm-ficha-ico" aria-hidden="true">✓</span>
+                                    <div>
+                                        <b>{{ $directory['kind_label'] }} · {{ $directory['name'] }}</b>
+                                        <span>
+                                            {{ ($directory['via'] ?? null) === 'document' ? 'Encontrada por cédula' : 'Encontrada por el teléfono' }}
+                                            @if ($directory['url'])
+                                                · <a class="crm-link" href="{{ $directory['url'] }}" target="_blank" rel="noopener noreferrer">Abrir ficha</a>
+                                            @endif
+                                        </span>
+                                    </div>
+                                </div>
+                                @if ($client360 !== [])
+                                    <dl class="crm-360">
+                                        @foreach ($client360 as $line)
+                                            <dt>{{ $line['label'] }}</dt>
+                                            <dd class="{{ isset($line['tone']) ? 'is-'.$line['tone'] : '' }}" wire:key="c360-{{ $case['handoff_id'] }}-{{ $loop->index }}">{{ $line['value'] }}</dd>
+                                        @endforeach
+                                    </dl>
+                                @endif
+                            @endif
+                        </section>
+
+                        @if ($operationsCases !== null)
+                            <section class="crm-section" aria-label="Casos abiertos del cliente en Operaciones">
+                                <div class="crm-ops-head">
+                                    <h3 class="crm-h">Casos en Operaciones</h3>
+                                    @if ($operationsCases['total'] > 0)
+                                        <span class="crm-ops-sum">
+                                            @if ($operationsCases['pending'] > 0)
+                                                <span class="crm-ops-chip is-warn crm-num">{{ $operationsCases['pending'] }} {{ $operationsCases['pending'] === 1 ? 'pendiente' : 'pendientes' }}</span>
+                                            @endif
+                                            @if ($operationsCases['managing'] > 0)
+                                                <span class="crm-ops-chip is-info crm-num">{{ $operationsCases['managing'] }} en gestión</span>
+                                            @endif
+                                        </span>
+                                    @endif
+                                </div>
+                                @if ($operationsCases['total'] === 0)
+                                    <p class="crm-ops-more" style="margin:0;">Sin casos abiertos en Operaciones para este teléfono o cédula.</p>
+                                @else
+                                    @foreach ($operationsCases['groups'] as $group)
+                                        <div class="crm-ops-group" wire:key="ops-{{ $case['handoff_id'] }}-{{ $group['key'] }}">
+                                            <b>{{ $group['label'] }} · <span class="crm-num">{{ $group['total'] }}</span></b>
+                                            <ul class="crm-ops-list">
+                                                @foreach ($group['items'] as $item)
+                                                    <li wire:key="ops-{{ $case['handoff_id'] }}-{{ $item['key'] }}">
+                                                        @if ($item['url'])
+                                                            <a class="crm-ops-item {{ $item['tone'] === 'warn' ? 'is-warn' : '' }}" href="{{ $item['url'] }}" target="_blank" rel="noopener noreferrer" title="Abrir en Operaciones (pestaña nueva)">
+                                                        @else
+                                                            <div class="crm-ops-item {{ $item['tone'] === 'warn' ? 'is-warn' : '' }}">
+                                                        @endif
+                                                            <span class="crm-ops-top"><strong>{{ $item['code'] }}{{ $item['url'] ? ' ↗' : '' }}</strong><span class="crm-ops-st">{{ $item['status'] }}</span></span>
+                                                            @if ($item['title'] !== '')
+                                                                <span>{{ $item['title'] }}</span>
+                                                            @endif
+                                                            <span class="crm-ops-meta">{{ implode(' · ', array_filter([$item['since'], $item['owner'] ? 'Atiende: '.$item['owner'] : null])) }}</span>
+                                                        @if ($item['url'])
+                                                            </a>
+                                                        @else
+                                                            </div>
+                                                        @endif
+                                                    </li>
+                                                @endforeach
+                                            </ul>
+                                            @if ($group['total'] > count($group['items']))
+                                                <span class="crm-ops-more">Y {{ $group['total'] - count($group['items']) }} más en Operaciones.</span>
+                                            @endif
+                                        </div>
+                                    @endforeach
+                                    @unless ($operationsCases['can_open'])
+                                        <p class="crm-ops-more" style="margin:0;">No tienes acceso al panel de Operaciones para abrirlos.</p>
+                                    @endunless
+                                @endif
+                            </section>
+                        @endif
+
                         @if ($copilot !== null)
                             <section class="crm-section">
-                                <h3 class="crm-h"><span class="crm-sol-k">SolIA</span>Lo que busca</h3>
+                                <h3 class="crm-h"><span class="crm-sol-k">SolIA</span>· Lo que dijo el cliente</h3>
                                 @if ($copilot['handoff'] !== [] || $copilot['need'] || $copilot['summary'] || $copilot['notes'])
                                     @if ($copilot['need'])
                                         <p class="crm-need">{{ $copilot['need'] }}</p>
@@ -2530,49 +2906,6 @@
                                 @endif
                             </section>
                         @endif
-
-                        <section class="crm-section">
-                            <h3 class="crm-h">IntegraCorp</h3>
-                            @if ($directory === null)
-                                <div class="crm-skeleton" wire:key="directory-{{ $case['handoff_id'] }}" x-init="$wire.loadDirectory()" aria-label="Buscando la ficha">
-                                    <i style="width: 70%"></i>
-                                    <i style="width: 45%"></i>
-                                </div>
-                            @elseif ($directory['status'] === 'none')
-                                <div class="crm-ficha">
-                                    <span class="crm-ficha-ico" aria-hidden="true">?</span>
-                                    <div>
-                                        <b>Sin ficha en IntegraCorp</b>
-                                        @if (isset($directory['document']))
-                                            <span>Ni este número ni la cédula <span class="crm-num">{{ number_format((int) $directory['document'], 0, ',', '.') }}</span> están en afiliados ni agentes.</span>
-                                        @else
-                                            <span>Se busca sola cuando el cliente escriba su cédula.</span>
-                                        @endif
-                                    </div>
-                                </div>
-                            @else
-                                <div class="crm-ficha is-match">
-                                    <span class="crm-ficha-ico" aria-hidden="true">✓</span>
-                                    <div>
-                                        <b>{{ $directory['kind_label'] }} · {{ $directory['name'] }}</b>
-                                        <span>
-                                            {{ ($directory['via'] ?? null) === 'document' ? 'Encontrada por cédula' : 'Encontrada por el teléfono' }}
-                                            @if ($directory['url'])
-                                                · <a class="crm-link" href="{{ $directory['url'] }}" target="_blank" rel="noopener noreferrer">Abrir ficha</a>
-                                            @endif
-                                        </span>
-                                    </div>
-                                </div>
-                                @if ($client360 !== [])
-                                    <dl class="crm-360">
-                                        @foreach ($client360 as $line)
-                                            <dt>{{ $line['label'] }}</dt>
-                                            <dd class="{{ isset($line['tone']) ? 'is-'.$line['tone'] : '' }}" wire:key="c360-{{ $case['handoff_id'] }}-{{ $loop->index }}">{{ $line['value'] }}</dd>
-                                        @endforeach
-                                    </dl>
-                                @endif
-                            @endif
-                        </section>
 
                         @if ($copilot !== null && ($copilot['enroll'] ?? []) !== [])
                             @php

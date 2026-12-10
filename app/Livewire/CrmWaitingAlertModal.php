@@ -433,6 +433,8 @@ class CrmWaitingAlertModal extends Component
         $this->total = 0;
         $this->waitingIds = [];
         $this->viewing = (string) $envelope->handoff_id;
+        // Livewire no repinta un componente que redirige y esta modal persiste entre páginas (@persist):
+        // el navegador la oculta con este evento y la vuelve a pintar ya vacía al terminar la navegación.
         $this->dispatch('crm-waiting-alert-closed');
         $this->openInbox($envelope);
     }
