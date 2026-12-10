@@ -23,7 +23,7 @@ final class QuoteLineProfitField
             ->step(0.01)
             ->placeholder('Sin utilidad')
             ->nullable()
-            ->live(debounce: 400)
+            ->live(onBlur: true)
             ->helperText('Déjelo vacío si el ítem no lleva utilidad.')
             ->validationMessages([
                 'max' => 'El % de utilidad no puede pasar de '.QuoteLinePricing::MAX_PERCENTAGE.'.',
