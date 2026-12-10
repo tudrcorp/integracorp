@@ -68,7 +68,7 @@ final class QuoteLineItemsTable
                     ->required(fn (Get $get): bool => self::rowIsMedication($get))
                     ->disabled(fn (Get $get): bool => ! self::rowIsMedication($get))
                     ->dehydrated(fn (Get $get): bool => self::rowIsMedication($get))
-                    ->live(debounce: 400)
+                    ->live(onBlur: true)
                     ->afterStateUpdated($changed)
                     ->validationMessages([
                         'required' => 'Indique cuántas unidades de este medicamento se cotizan.',
@@ -82,7 +82,7 @@ final class QuoteLineItemsTable
                     ->numeric()
                     ->required()
                     ->minValue(0.01)
-                    ->live(debounce: 400)
+                    ->live(onBlur: true)
                     ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($bcvRatePath, $changed): void {
                         $rate = OperationCoordinationServicesTable::decimalOrNull($get($bcvRatePath));
                         $usd = OperationCoordinationServicesTable::decimalOrNull($state);

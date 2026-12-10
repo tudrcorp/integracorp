@@ -83,6 +83,27 @@ return [
         'url' => env('CRM_EVOLUTION_URL', 'http://127.0.0.1:8081'),
         'key' => env('CRM_EVOLUTION_API_KEY', ''),
         'instance' => env('CRM_EVOLUTION_INSTANCE', 'sol'),
+
+        /**
+         * Líneas que el bot Sol atiende (deben coincidir con EVOLUTION_INSTANCES del bot). La primera
+         * es la principal; la de medicamentos coincide con EVOLUTION_INSTANCE_MEDICAMENTOS del bot.
+         */
+        'instances' => env('CRM_EVOLUTION_INSTANCES', 'sol,sol2'),
+        'medicamentos_instance' => env('CRM_EVOLUTION_INSTANCE_MEDICAMENTOS', 'sol2'),
+
+        /**
+         * «Números WhatsApp» solo ve y toca instancias que empiezan con este prefijo y no están
+         * protegidas: el mismo Evolution atiende otros sistemas (p. ej. «farmadoc», MariamIA).
+         */
+        'manageable_prefix' => env('CRM_EVOLUTION_MANAGEABLE_PREFIX', 'sol'),
+        'protected_instances' => env('CRM_EVOLUTION_PROTECTED_INSTANCES', 'farmadoc'),
+
+        /** A dónde manda Evolution los mensajes de las líneas de Sol (n8n, dentro de la red de Docker). */
+        'bot_webhook_url' => env('CRM_EVOLUTION_BOT_WEBHOOK_URL', 'http://n8n:5678/webhook/whatsapp'),
+        'bot_webhook_events' => ['MESSAGES_UPSERT', 'MESSAGES_UPDATE'],
+
+        /** Carpeta del bot en el servidor (solo para mostrar los comandos de una línea nueva). */
+        'bot_deploy_path' => env('CRM_BOT_DEPLOY_PATH', '/home/whatsapp-sales-agent/deploy'),
     ],
 
     /**
