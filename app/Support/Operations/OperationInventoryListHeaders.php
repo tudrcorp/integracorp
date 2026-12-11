@@ -109,9 +109,14 @@ final class OperationInventoryListHeaders
         ]);
     }
 
-    public static function medicationInvoices(): HtmlString
+    /**
+     * Los conteos pueden venir ya calculados por la lista (misma consulta que sus pestañas), para no repetirla.
+     *
+     * @param  array{total: int, pending: int, invoiced: int, paid: int, annulled: int}|null  $summary
+     */
+    public static function medicationInvoices(?array $summary = null): HtmlString
     {
-        $summary = OperationsListHeaderCounts::aggregate(OperationMedicationInvoice::query(), [
+        $summary ??= OperationsListHeaderCounts::aggregate(OperationMedicationInvoice::query(), [
             'pending' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_PENDING_PAYMENT]],
             'invoiced' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_INVOICED]],
             'paid' => ['operation_medication_invoices.status = ?', [OperationMedicationInvoice::STATUS_PAID]],
