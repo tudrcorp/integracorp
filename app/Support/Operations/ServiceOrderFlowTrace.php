@@ -53,6 +53,8 @@ final class ServiceOrderFlowTrace
 
     public const ORDER_ADMIN_STATUS_CHANGED = 'ORDER_ADMIN_STATUS_CHANGED';
 
+    public const ORDER_EDITED = 'ORDER_EDITED';
+
     public const QUOTE_CREATED = 'QUOTE_CREATED';
 
     public const QUOTE_UPDATED = 'QUOTE_UPDATED';
@@ -338,6 +340,7 @@ final class ServiceOrderFlowTrace
             self::ORDER_STATUS_CHANGED => ['Cambio de estado', $blue],
             self::ORDER_PROVIDER_CHANGED => ['Cambio de proveedor', $amber],
             self::ORDER_ADMIN_STATUS_CHANGED => ['Documento del aliado de servicio', $blue],
+            self::ORDER_EDITED => ['Orden editada', $amber],
             self::QUOTE_CREATED => ['Cotización registrada', $blue],
             self::QUOTE_UPDATED => ['Cotización editada', $blue],
             self::QUOTE_STATUS_CHANGED => ['Estado de cotización', $blue],
