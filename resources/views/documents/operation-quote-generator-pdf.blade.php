@@ -62,15 +62,17 @@
         .meta-table td { width: 50%; padding: 5px 10px 5px 0; vertical-align: top; }
         .label { font-size: 6.5pt; color: #9ca3af; text-transform: uppercase; margin-bottom: 2px; }
         .value { font-size: 8pt; color: #111827; font-weight: 600; }
-        .items-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+        .items-table { width: 100%; border-collapse: collapse; margin-top: 6px; table-layout: fixed; }
         .items-table th, .items-table td {
             border: 1px solid #e5e7eb;
             padding: 6px;
             font-size: 7.5pt;
             vertical-align: top;
+            word-wrap: break-word;
         }
         .items-table th { background: #f8fafc; text-align: left; }
-        .items-table th.num, .items-table td.num { text-align: right; white-space: nowrap; }
+        .items-table th.num, .items-table td.num { text-align: right; }
+        .items-table--ves th, .items-table--ves td { padding: 5px 4px; font-size: 7pt; }
         .section-title--observations {
             margin-top: 22px;
         }
@@ -210,16 +212,25 @@
     </table>
 
     <p class="section-title">Ítems cotizados</p>
-    <table class="items-table">
+    <table class="items-table{{ $bcvRateValue > 0 ? ' items-table--ves' : '' }}">
         <thead>
+            @php
+                $columnWidths = $bcvRateValue > 0
+                    ? [12, 17, 9, 11, 6, 9, 10, 13, 13]
+                    : [13, 26, 17, 11, 7, 13, 13];
+            @endphp
             <tr>
-                <th>Categoría</th>
-                <th>Ítem</th>
-                <th>Detalle</th>
-                <th>Cobertura</th>
-                <th class="num">Cant.</th>
-                <th class="num">P. unit. (USD)</th>
-                <th class="num">Total (USD)</th>
+                <th style="width: {{ $columnWidths[0] }}%;">Categoría</th>
+                <th style="width: {{ $columnWidths[1] }}%;">Ítem</th>
+                <th style="width: {{ $columnWidths[2] }}%;">Detalle</th>
+                <th style="width: {{ $columnWidths[3] }}%;">Cobertura</th>
+                <th class="num" style="width: {{ $columnWidths[4] }}%;">Cant.</th>
+                <th class="num" style="width: {{ $columnWidths[5] }}%;">P. unit. (USD)</th>
+                <th class="num" style="width: {{ $columnWidths[6] }}%;">Total (USD)</th>
+                @if ($bcvRateValue > 0)
+                    <th class="num" style="width: {{ $columnWidths[7] }}%;">P. unit. (Bs)</th>
+                    <th class="num" style="width: {{ $columnWidths[8] }}%;">Total (Bs)</th>
+                @endif
             </tr>
         </thead>
         <tbody>
@@ -227,6 +238,7 @@
                 @php
                     $itemQuantity = \App\Support\Operations\QuoteLinePricing::quantity($item) ?? 1;
                     $itemUnitUsd = round((float) ($item['unit_price_usd'] ?? 0), 2);
+                    $itemTotalUsd = round($itemUnitUsd * $itemQuantity, 2);
                 @endphp
                 <tr>
                     <td>{{ $item['category'] ?? '—' }}</td>
@@ -234,12 +246,16 @@
                     <td>{{ $item['detail'] ?? '—' }}</td>
                     <td>{{ $item['coverage_label'] ?? '—' }}</td>
                     <td class="num">{{ number_format($itemQuantity, 0, ',', '.') }}</td>
-                    <td class="num">US$ {{ number_format($itemUnitUsd, 2, ',', '.') }}</td>
-                    <td class="num">US$ {{ number_format(round($itemUnitUsd * $itemQuantity, 2), 2, ',', '.') }}</td>
+                    <td class="num">{{ number_format($itemUnitUsd, 2, ',', '.') }}</td>
+                    <td class="num">{{ number_format($itemTotalUsd, 2, ',', '.') }}</td>
+                    @if ($bcvRateValue > 0)
+                        <td class="num">{{ number_format(round($itemUnitUsd * $bcvRateValue, 2), 2, ',', '.') }}</td>
+                        <td class="num">{{ number_format(round($itemTotalUsd * $bcvRateValue, 2), 2, ',', '.') }}</td>
+                    @endif
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7">Sin ítems registrados.</td>
+                    <td colspan="{{ $bcvRateValue > 0 ? 9 : 7 }}">Sin ítems registrados.</td>
                 </tr>
             @endforelse
         </tbody>
