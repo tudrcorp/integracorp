@@ -11,6 +11,7 @@ use App\Support\Operations\OperationServiceOrderDocuments;
 use App\Support\Operations\OperationServiceOrderFinalizationException;
 use App\Support\Operations\OperationServiceOrderValidity;
 use App\Support\Operations\OperationServiceOrderViewActions;
+use App\Support\Operations\ServiceOrderEditor;
 use App\Support\Operations\ServiceOrderExpirationExtension;
 use App\Support\Telemedicine\TelemedicineReceiptLinkActions;
 use App\Support\Telemedicine\TelemedicineReceiptUploadLinks;
@@ -64,6 +65,63 @@ class ViewOperationServiceOrder extends ViewRecord
         ];
     }
 
+    /**
+     * Corrección de la orden por cualquier analista de Operaciones, con motivo obligatorio y traza en la bitácora.
+     */
+    private function editOrderAction(): Action
+    {
+        return Action::make('edit_order')
+            ->label('Editar orden')
+            ->icon('heroicon-o-pencil-square')
+            ->color('gray')
+            ->modalHeading(fn (): string => 'Editar orden '.OperationServiceOrderDocuments::orderLabel($this->getRecord()))
+            ->modalDescription('Corrija lo que se cargó por error. Los montos, la tasa y los estados no se editan aquí. El motivo es obligatorio y queda en la bitácora del caso.')
+            ->modalIcon('heroicon-o-pencil-square')
+            ->modalWidth(Width::FourExtraLarge)
+            ->modalSubmitActionLabel('Guardar cambios')
+            ->visible(fn (): bool => ServiceOrderEditor::canEdit($this->getRecord()))
+            ->fillForm(fn (): array => ServiceOrderEditor::fillData($this->getRecord()->fresh()))
+            ->schema(fn (): array => ServiceOrderEditor::formSchema($this->getRecord()))
+            ->action(function (array $data, Action $action): void {
+                $user = Auth::user();
+
+                if (! $user instanceof User) {
+                    $action->halt();
+                }
+
+                try {
+                    $changes = ServiceOrderEditor::apply($this->getRecord(), $data, $user);
+                } catch (OperationServiceOrderFinalizationException $exception) {
+                    Notification::make()
+                        ->title('No se guardó la edición')
+                        ->body($exception->getMessage())
+                        ->danger()
+                        ->persistent()
+                        ->send();
+
+                    $action->halt();
+                }
+
+                if ($changes === []) {
+                    Notification::make()
+                        ->title('No hubo cambios')
+                        ->body('Los datos son iguales a los de la orden; no se registró nada en la bitácora.')
+                        ->info()
+                        ->send();
+
+                    return;
+                }
+
+                $this->record = $this->getRecord()->fresh();
+
+                Notification::make()
+                    ->title('Orden actualizada')
+                    ->body(count($changes).' '.(count($changes) === 1 ? 'cambio registrado' : 'cambios registrados').' en la bitácora del caso y en la traza de la orden.')
+                    ->success()
+                    ->send();
+            });
+    }
+
     protected function getHeaderActions(): array
     {
         return [
@@ -85,6 +143,7 @@ class ViewOperationServiceOrder extends ViewRecord
                             ->icon('heroicon-o-paper-clip')
                             ->color('warning'),
                     ),
+                    $this->editOrderAction(),
                 ])->dropdown(false),
 
                 ActionGroup::make([
