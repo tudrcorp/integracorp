@@ -181,6 +181,12 @@ class OperationsPanelProvider extends PanelProvider
                 fn () => view('filament.operations.dashboard.page-start', ['branding' => true, 'brandingLabel' => 'Red de proveedores']),
                 scopes: \App\Filament\Operations\Pages\DashboardRedProveedores::class,
             )
+            /** Facturas a pacientes: spinner en la pestaña pulsada mientras carga la tabla. */
+            ->renderHook(
+                PanelsRenderHook::PAGE_START,
+                fn () => view('filament.hooks.tab-loading-indicator'),
+                scopes: \App\Filament\Operations\Resources\OperationMedicationInvoices\Pages\ListOperationMedicationInvoices::class,
+            )
             ->defaultThemeMode(ThemeMode::Light)
             ->viteTheme('resources/css/filament/admin/theme.css');
     }

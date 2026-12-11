@@ -4,6 +4,7 @@ namespace App\Filament\Operations\Resources\OperationMedicationInvoices\Pages;
 
 use App\Filament\Operations\Resources\OperationMedicationInvoices\OperationMedicationInvoiceResource;
 use App\Models\OperationMedicationInvoice;
+use App\Support\Filament\TabLoadingIndicator;
 use App\Support\Operations\OperationInventoryListHeaders;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -25,7 +26,15 @@ class ListOperationMedicationInvoices extends ListRecords
 
     public function getHeading(): string|Htmlable
     {
-        return OperationInventoryListHeaders::medicationInvoices();
+        $counts = $this->statusCounts();
+
+        return OperationInventoryListHeaders::medicationInvoices([
+            'total' => $counts['all'],
+            'pending' => $counts[OperationMedicationInvoice::STATUS_PENDING_PAYMENT],
+            'invoiced' => $counts[OperationMedicationInvoice::STATUS_INVOICED],
+            'paid' => $counts[OperationMedicationInvoice::STATUS_PAID],
+            'annulled' => $counts[OperationMedicationInvoice::STATUS_ANNULLED],
+        ]);
     }
 
     /**
@@ -37,24 +46,29 @@ class ListOperationMedicationInvoices extends ListRecords
 
         return [
             'all' => Tab::make('Todas')
+                ->extraAttributes(TabLoadingIndicator::attributes())
                 ->icon('heroicon-o-rectangle-stack')
                 ->badge($counts['all']),
             'pending' => Tab::make('Pendientes por cobrar')
+                ->extraAttributes(TabLoadingIndicator::attributes())
                 ->icon('heroicon-o-clock')
                 ->badge($counts[OperationMedicationInvoice::STATUS_PENDING_PAYMENT])
                 ->badgeColor('warning')
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('operation_medication_invoices.status', OperationMedicationInvoice::STATUS_PENDING_PAYMENT)),
             'invoiced' => Tab::make('Facturadas')
+                ->extraAttributes(TabLoadingIndicator::attributes())
                 ->icon('heroicon-o-document-check')
                 ->badge($counts[OperationMedicationInvoice::STATUS_INVOICED])
                 ->badgeColor('info')
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('operation_medication_invoices.status', OperationMedicationInvoice::STATUS_INVOICED)),
             'paid' => Tab::make('Cobradas')
+                ->extraAttributes(TabLoadingIndicator::attributes())
                 ->icon('heroicon-o-check-circle')
                 ->badge($counts[OperationMedicationInvoice::STATUS_PAID])
                 ->badgeColor('success')
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('operation_medication_invoices.status', OperationMedicationInvoice::STATUS_PAID)),
             'annulled' => Tab::make('Anuladas')
+                ->extraAttributes(TabLoadingIndicator::attributes())
                 ->icon('heroicon-o-no-symbol')
                 ->badge($counts[OperationMedicationInvoice::STATUS_ANNULLED])
                 ->badgeColor('danger')

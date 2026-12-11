@@ -11,7 +11,6 @@ use App\Models\OperationMedicationInvoice;
 use App\Support\Operations\CoordinationServiceQuoteManager;
 use App\Support\Operations\MedicationInvoiceLifecycle;
 use App\Support\Operations\MedicationInvoicePayerChange;
-use App\Support\Operations\TelemedicineCaseClaimNumber;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\ViewAction;
@@ -35,6 +34,9 @@ class OperationMedicationInvoicesTable
             ->defaultSort('issued_at', 'desc')
             // La página se pinta de inmediato y las filas llegan en una segunda petición.
             ->deferLoading()
+            // Cada fila pesa: con 50 la respuesta pasaba de 2,5 MB. Quien tenía 50 guardado vuelve a 10.
+            ->paginated([10, 25])
+            ->defaultPaginationPageOption(10)
             ->modifyQueryUsing(fn (Builder $query): Builder => $query
                 ->withCount('items')
                 ->with([
@@ -182,19 +184,19 @@ class OperationMedicationInvoicesTable
                         ->when($data['from'] ?? null, fn (Builder $q, $date): Builder => $q->whereDate('issued_at', '>=', $date))
                         ->when($data['until'] ?? null, fn (Builder $q, $date): Builder => $q->whereDate('issued_at', '<=', $date))),
             ])
+            // En la fila solo lo del día a día; N.º de factura, siniestro, cambio de pagador y anular
+            // están en la ficha («Ver»), así cada fila pesa mucho menos.
             ->recordActions([
-                ViewAction::make()->label('Ver'),
+                ViewAction::make()
+                    ->label('Ver')
+                    ->tooltip('Ver la factura: N.º de factura, siniestro, cambiar a nombre de quién va y anular'),
                 ActionGroup::make([
                     MedicationInvoiceActions::previewPdf(),
                     MedicationInvoiceActions::emailPdf(),
                     MedicationInvoiceActions::whatsAppPdf(),
-                    MedicationInvoiceActions::setNumber(),
-                    TelemedicineCaseClaimNumber::invoiceAction(),
-                    MedicationInvoiceActions::changePayer(),
                     MedicationInvoiceActions::markInvoiced(),
                     MedicationInvoiceActions::unmarkInvoiced(),
                     MedicationInvoiceActions::registerPayment(),
-                    MedicationInvoiceActions::annul(),
                 ]),
             ])
             ->toolbarActions([
