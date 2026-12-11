@@ -75,13 +75,13 @@ class ViewOperationServiceOrder extends ViewRecord
             ->icon('heroicon-o-pencil-square')
             ->color('gray')
             ->modalHeading(fn (): string => 'Editar orden '.OperationServiceOrderDocuments::orderLabel($this->getRecord()))
-            ->modalDescription('Corrija lo que se cargó por error. Los montos, la tasa y los estados no se editan aquí. El motivo es obligatorio y queda en la bitácora del caso.')
+            ->modalDescription('Corrija lo que se cargó por error en 4 pasos. Si cambia el monto, la cotización se ajusta en el mismo proceso. El motivo es obligatorio y queda en la bitácora del caso.')
             ->modalIcon('heroicon-o-pencil-square')
-            ->modalWidth(Width::FourExtraLarge)
+            ->modalWidth(Width::FiveExtraLarge)
             ->modalSubmitActionLabel('Guardar cambios')
             ->visible(fn (): bool => ServiceOrderEditor::canEdit($this->getRecord()))
             ->fillForm(fn (): array => ServiceOrderEditor::fillData($this->getRecord()->fresh()))
-            ->schema(fn (): array => ServiceOrderEditor::formSchema($this->getRecord()))
+            ->steps(fn (): array => ServiceOrderEditor::formSteps($this->getRecord()->fresh()))
             ->action(function (array $data, Action $action): void {
                 $user = Auth::user();
 
@@ -116,7 +116,8 @@ class ViewOperationServiceOrder extends ViewRecord
 
                 Notification::make()
                     ->title('Orden actualizada')
-                    ->body(count($changes).' '.(count($changes) === 1 ? 'cambio registrado' : 'cambios registrados').' en la bitácora del caso y en la traza de la orden.')
+                    ->body(count($changes).' '.(count($changes) === 1 ? 'cambio registrado' : 'cambios registrados').' en la bitácora del caso y en la traza de la orden.'
+                        .(collect($changes)->contains(fn (string $change): bool => str_starts_with($change, 'Cotización')) ? ' La cotización se ajustó y su PDF se regeneró.' : ''))
                     ->success()
                     ->send();
             });

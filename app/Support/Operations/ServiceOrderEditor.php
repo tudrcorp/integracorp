@@ -7,6 +7,7 @@ namespace App\Support\Operations;
 use App\Models\ObservationCase;
 use App\Models\OperationAccountsPayable;
 use App\Models\OperationCoordinationService;
+use App\Models\OperationQuoteGenerator;
 use App\Models\OperationServiceOrder;
 use App\Models\OperationServiceOrderItem;
 use App\Models\Supplier;
@@ -19,12 +20,21 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\TextInput;
+use Filament\Actions\Action;
+use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Html;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Components\Wizard\Step;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
+use Throwable;
 
 /**
  * Corrección de una orden de servicio por un analista de Operaciones.
@@ -95,85 +105,76 @@ final class ServiceOrderEditor
                 'item_unit' => $item->item_unit,
                 'quantity' => $item->quantity,
                 'dosage_instruction' => $item->dosage_instruction,
+                ServiceOrderQuoteSync::ROW_KEY => null,
             ])->values()->all(),
+            'quote_lines' => [],
+            'summary_html' => '',
             'reason' => null,
         ];
     }
 
     /**
-     * @return list<mixed>
+     * Los 4 pasos del modal: Orden → Ítems → Cotización (solo si cambia el monto) → Revisar y guardar.
+     *
+     * @return list<Step>
      */
-    public static function formSchema(OperationServiceOrder $order): array
+    public static function formSteps(OperationServiceOrder $order): array
     {
-        $supplierLocked = self::supplierLocked($order);
-        $byDoctor = filled($order->doctor_nurse_id);
-        $medicationFinalized = OperationServiceOrderDocuments::isMedicationOrder($order) && self::isFinalized($order);
+        $order->loadMissing('operationServiceOrderItems');
+        $quote = ServiceOrderQuoteSync::quoteFor($order);
+        $blockReason = $quote instanceof OperationQuoteGenerator ? ServiceOrderQuoteSync::blockReason($quote) : null;
+        $courtesy = (bool) $quote?->is_courtesy;
+        $quoteLabel = $quote instanceof OperationQuoteGenerator ? ServiceOrderFlowTrace::quoteLabel($quote) : '';
+        $original = self::fillData($order);
+        $lockedIds = $order->operationServiceOrderItems->filter(fn (OperationServiceOrderItem $item): bool => self::itemLocked($order, $item))
+            ->map(fn (OperationServiceOrderItem $item): int => (int) $item->getKey())->values()->all();
+        $plan = fn (Get $get): array => ServiceOrderQuoteSync::plan($order, $quote, self::rows($get('items')));
+        $affects = fn (Get $get): bool => $plan($get)['affects'];
 
         return [
-            Hidden::make('version'),
-            Section::make('Proveedor y servicio')
-                ->icon(Heroicon::OutlinedBuildingOffice2)
-                ->schema([
-                    Grid::make(['default' => 1, 'md' => 2])->schema([
-                        Select::make('supplier_id')
-                            ->label('Proveedor de la red')
-                            ->options(fn (): array => Supplier::query()->orderBy('name')->pluck('name', 'id')->all())
-                            ->searchable()
-                            ->preload()
-                            ->native(false)
-                            ->disabled($supplierLocked)
-                            ->helperText($supplierLocked
-                                ? 'No se puede cambiar: la orden ya tiene una cuenta por pagar vigente a este proveedor. Anúlela primero en Cuentas por pagar.'
-                                : 'Déjelo vacío si el servicio lo presta un proveedor externo.')
-                            ->visible(! $byDoctor),
-                        TextInput::make('supplier_external')
-                            ->label('Proveedor externo')
-                            ->maxLength(255)
-                            ->disabled($supplierLocked)
-                            ->visible(! $byDoctor),
-                        Select::make('service_type')
-                            ->label('Tipo de servicio')
-                            ->options(array_combine(self::SERVICE_TYPES, self::SERVICE_TYPES))
-                            ->native(false)
-                            ->required(),
-                        Select::make('telemedicine_priority_id')
-                            ->label('Prioridad')
-                            ->options(fn (): array => TelemedicinePriority::query()->orderBy('id')->pluck('name', 'id')->all())
-                            ->native(false),
-                        DateTimePicker::make('appointment_at')
-                            ->label('Fecha y hora de la cita')
-                            ->native(false)
-                            ->seconds(false)
-                            ->displayFormat('d/m/Y h:i A'),
-                        DatePicker::make('medication_delivered_on')
-                            ->label('Fecha de entrega del medicamento')
-                            ->native(false)
-                            ->displayFormat('d/m/Y')
-                            ->minDate(fn (): string => OperationServiceOrderDocuments::medicationDeliveryMinDate($order)->toDateString())
-                            ->maxDate(fn (): string => now()->toDateString())
-                            ->required($medicationFinalized)
-                            ->helperText('No puede ser futura ni anterior al '.OperationServiceOrderDocuments::medicationDeliveryMinDate($order)->format('d/m/Y').'.')
-                            ->visible($medicationFinalized),
-                    ]),
-                    TextInput::make('description')
-                        ->label('Descripción')
-                        ->maxLength(255),
-                    Textarea::make('observations')
-                        ->label('Observaciones')
-                        ->rows(3)
-                        ->maxLength(5000),
-                ]),
-            Section::make('Ítems de la orden')
+            Step::make('Orden')
+                ->icon(Heroicon::OutlinedClipboardDocumentList)
+                ->description('Proveedor, servicio, cita')
+                ->schema(self::orderSchema($order, $original)),
+
+            Step::make('Ítems')
                 ->icon(Heroicon::OutlinedListBullet)
-                ->description('Corrija nombre, cantidad, unidad o indicación. Puede agregar o quitar ítems. Los montos no se editan aquí.')
+                ->description(fn (Get $get): string => $affects($get) ? 'Afecta la cotización' : 'Agregar, quitar, cantidades')
                 ->schema([
+                    Callout::make(fn (): string => 'La cotización '.$quoteLabel.' debe actualizarse')
+                        ->description(fn (Get $get): string => implode(' · ', $plan($get)['reasons']).'. Eso cambia el monto: lo ajusta en el paso «Cotización», sin salir de aquí.')
+                        ->warning()
+                        ->icon(Heroicon::OutlinedExclamationTriangle)
+                        ->visible(fn (Get $get): bool => $quote !== null && $blockReason === null && $affects($get)),
+                    Callout::make('Estos cambios modifican el monto, pero la cotización '.$quoteLabel.' no se puede cambiar')
+                        ->key('quote_blocked_notice')
+                        ->description(fn (Get $get): string => ($blockReason ?? '').' Bloqueados: '.implode(' · ', $plan($get)['reasons']).'. Deshágalos para poder guardar; los demás cambios sí se guardan.')
+                        ->danger()
+                        ->icon(Heroicon::OutlinedLockClosed)
+                        ->actions([
+                            Action::make('undo_amount_changes')
+                                ->label('Deshacer estos cambios')
+                                ->color('danger')
+                                ->action(fn (Get $get, Set $set) => $set('items', self::undoAmountChanges($original['items'], self::rows($get('items'))))),
+                        ])
+                        ->visible(fn (Get $get): bool => $blockReason !== null && $affects($get)),
+                    Callout::make('Esta orden no tiene cotización asociada')
+                        ->description('Puede corregir los ítems; no hay montos que ajustar.')
+                        ->info()
+                        ->visible($quote === null),
                     Repeater::make('items')
                         ->hiddenLabel()
+                        ->live()
                         ->schema([
                             Hidden::make('id'),
+                            Hidden::make(ServiceOrderQuoteSync::ROW_KEY)->default(fn (): string => ServiceOrderQuoteSync::newRowKey()),
                             Grid::make(['default' => 1, 'md' => 6])->schema([
-                                TextInput::make('item_name')->label('Ítem')->required()->maxLength(255)->columnSpan(['md' => 3]),
-                                TextInput::make('quantity')->label('Cantidad')->integer()->minValue(1)->maxValue(100000)->required()->columnSpan(['md' => 1]),
+                                TextInput::make('item_name')->label('Ítem')->required()->maxLength(255)->live(onBlur: true)->columnSpan(['md' => 3]),
+                                TextInput::make('quantity')->label('Cantidad')->integer()->minValue(1)->maxValue(100000)->required()
+                                    ->live(onBlur: true)
+                                    ->readOnly(fn (Get $get): bool => in_array((int) $get('id'), $lockedIds, true))
+                                    ->helperText(fn (Get $get): ?string => in_array((int) $get('id'), $lockedIds, true) ? 'Ya se descontó del inventario: no cambia.' : null)
+                                    ->columnSpan(['md' => 1]),
                                 TextInput::make('item_unit')->label('Unidad')->maxLength(250)->columnSpan(['md' => 1]),
                                 Select::make('category')->label('Categoría')->options(array_combine(self::SERVICE_TYPES, self::SERVICE_TYPES))
                                     ->default(fn (): ?string => in_array((string) $order->service_type, self::SERVICE_TYPES, true) ? (string) $order->service_type : null)
@@ -186,25 +187,379 @@ final class ServiceOrderEditor
                         ->addActionLabel('Agregar ítem')
                         ->reorderable(false)
                         ->collapsible()
-                        ->itemLabel(fn (array $state): ?string => filled($state['item_name'] ?? null) ? (string) $state['item_name'] : 'Nuevo ítem'),
-                ]),
-            Textarea::make('reason')
-                ->label('Motivo de la edición')
-                ->placeholder('Ej.: El proveedor correcto es Farmacia X; se cargó otro por error.')
-                ->helperText('Obligatorio. Queda en la bitácora del caso y en la traza de la orden.')
-                ->required()
-                ->minLength(self::REASON_MIN)
-                ->maxLength(1000)
-                ->rows(3)
-                ->validationMessages([
-                    'required' => 'Indique el motivo de la edición.',
-                    'min' => 'Explique el motivo con al menos '.self::REASON_MIN.' caracteres.',
+                        ->itemLabel(fn (array $state): string => (filled($state['item_name'] ?? null) ? (string) $state['item_name'] : 'Nuevo ítem')
+                            .(blank($state['id'] ?? null) ? '  ·  Nuevo' : '')
+                            .(in_array((int) ($state['id'] ?? 0), $lockedIds, true) ? '  ·  Descontado del inventario' : '')),
+                    Html::make(new HtmlString('<p style="margin:0;font-size:13px;opacity:.75">Cambiar el nombre, la unidad o la indicación no afecta la cotización. Agregar, quitar o cambiar la cantidad de un medicamento sí.</p>')),
+                ])
+                ->afterValidation(function (Get $get, Set $set) use ($order, $quote): void {
+                    $set('quote_lines', self::quoteLinesFor($order, $quote, self::rows($get('items')), self::rows($get('quote_lines'))));
+                }),
+
+            Step::make('Cotización')
+                ->icon(Heroicon::OutlinedCalculator)
+                ->description(fn (Get $get): string => match (true) {
+                    $quote === null => 'Sin cotización',
+                    ! $affects($get) => 'No hace falta',
+                    $blockReason !== null => 'Bloqueada: factura o cobro',
+                    default => 'Requerida',
+                })
+                ->schema([
+                    Html::make(fn (): HtmlString => new HtmlString('<p style="margin:0;font-size:14px">'.($quote === null
+                        ? 'Esta orden no tiene cotización asociada: no hay montos que ajustar.'
+                        : 'Los cambios de ítems no cambian el monto de la cotización '.e($quoteLabel).'. Puede continuar.').'</p>'))
+                        ->visible(fn (Get $get): bool => $quote === null || ! $affects($get)),
+                    Callout::make('No se puede cambiar el monto de la cotización '.$quoteLabel)
+                        ->description(($blockReason ?? '').' Vuelva al paso «Ítems» y use «Deshacer estos cambios».')
+                        ->danger()
+                        ->icon(Heroicon::OutlinedLockClosed)
+                        ->visible(fn (Get $get): bool => $blockReason !== null && $affects($get)),
+                    Callout::make('Cotización de cortesía')
+                        ->description('Los ítems se actualizan en la cotización sin montos.')
+                        ->info()
+                        ->visible(fn (Get $get): bool => $courtesy && $blockReason === null && $affects($get)),
+                    Html::make(fn (): HtmlString => self::quoteHeader($quote))
+                        ->visible(fn (Get $get): bool => $quote !== null && ! $courtesy && $blockReason === null && $affects($get)),
+                    Repeater::make('quote_lines')
+                        ->hiddenLabel()
+                        ->addable(false)
+                        ->deletable(false)
+                        ->reorderable(false)
+                        ->table([
+                            TableColumn::make('Ítem'),
+                            TableColumn::make('Cant.'),
+                            TableColumn::make('Costo unitario USD'),
+                            TableColumn::make('Ganancia %'),
+                        ])
+                        ->schema([
+                            TextInput::make('label')->disabled()->dehydrated(),
+                            TextInput::make('quantity')->disabled()->dehydrated(),
+                            TextInput::make('unit_price_usd')
+                                ->numeric()
+                                ->minValue(0.01)
+                                ->maxValue(1000000)
+                                ->prefix('$')
+                                ->live(onBlur: true)
+                                ->required(fn (Get $get): bool => (bool) $get('is_new'))
+                                ->validationMessages(['required' => 'Indique el costo unitario del ítem nuevo.']),
+                            TextInput::make('profit_percentage')->disabled()->dehydrated()->suffix('%'),
+                            Hidden::make('line_key'),
+                            Hidden::make(ServiceOrderQuoteSync::ROW_KEY),
+                            Hidden::make('is_new'),
+                        ])
+                        ->visible(fn (Get $get): bool => $quote !== null && ! $courtesy && $blockReason === null && $affects($get)),
+                    Html::make(fn (Get $get): HtmlString => self::quoteTotalsHtml($order, $quote, self::rows($get('items')), self::rows($get('quote_lines'))))
+                        ->visible(fn (Get $get): bool => $quote !== null && ! $courtesy && $blockReason === null && $affects($get)),
+                ])
+                ->afterValidation(function (Get $get, Set $set) use ($order): void {
+                    $set('summary_html', self::summaryHtml($order, self::formData($get)));
+                }),
+
+            Step::make('Revisar y guardar')
+                ->icon(Heroicon::OutlinedCheckBadge)
+                ->description('Motivo obligatorio')
+                ->schema([
+                    Hidden::make('summary_html'),
+                    Html::make(fn (Get $get): HtmlString => new HtmlString((string) ($get('summary_html') ?: ''))),
+                    Textarea::make('reason')
+                        ->label('Motivo de la edición')
+                        ->placeholder('Ej.: El récipe indicaba 2 cajas y faltaba un medicamento.')
+                        ->helperText('Obligatorio. Queda en la bitácora del caso, en la traza de la orden y en la auditoría.')
+                        ->required()
+                        ->minLength(self::REASON_MIN)
+                        ->maxLength(1000)
+                        ->rows(3)
+                        ->validationMessages([
+                            'required' => 'Indique el motivo de la edición.',
+                            'min' => 'Explique el motivo con al menos '.self::REASON_MIN.' caracteres.',
+                        ]),
+                    Html::make(new HtmlString('<p style="margin:0;font-size:13px;opacity:.75">Al guardar queda registrado en la bitácora del caso, en la traza de la orden (y de la cotización si cambió) y en la auditoría. Los PDF se regeneran.</p>')),
                 ]),
         ];
     }
 
     /**
-     * Aplica la corrección. Devuelve la lista de cambios (vacía si no cambió nada).
+     * @param  array<string, mixed>  $original
+     * @return list<mixed>
+     */
+    private static function orderSchema(OperationServiceOrder $order, array $original): array
+    {
+        $supplierLocked = self::supplierLocked($order);
+        $byDoctor = filled($order->doctor_nurse_id);
+        $medicationFinalized = OperationServiceOrderDocuments::isMedicationOrder($order) && self::isFinalized($order);
+        $was = fn (string $field, ?string $help, ?\Closure $display = null): \Closure => function (Get $get) use ($field, $help, $original, $display): ?string {
+            $before = $original[$field] ?? null;
+            $now = $get($field);
+
+            if ((string) ($before ?? '') === (string) ($now ?? '')) {
+                return $help;
+            }
+
+            $show = $display ?? fn (mixed $value): string => self::show($value);
+
+            return 'Antes: '.$show($before);
+        };
+        $priorityName = fn (mixed $id): string => filled($id) ? (string) (TelemedicinePriority::query()->whereKey($id)->value('name') ?? '—') : '—';
+        $dateTime = fn (mixed $value): string => filled($value) ? Carbon::parse((string) $value)->format('d/m/Y h:i A') : '—';
+
+        return [
+            Section::make('Proveedor y servicio')
+                ->icon(Heroicon::OutlinedBuildingOffice2)
+                ->schema([
+                    Grid::make(['default' => 1, 'md' => 2])->schema([
+                        Select::make('supplier_id')
+                            ->label('Proveedor de la red')
+                            ->options(fn (): array => Supplier::query()->orderBy('name')->pluck('name', 'id')->all())
+                            ->searchable()
+                            ->preload()
+                            ->native(false)
+                            ->live()
+                            ->disabled($supplierLocked)
+                            ->helperText($supplierLocked
+                                ? 'No se puede cambiar: la orden ya tiene una cuenta por pagar vigente a este proveedor. Anúlela primero en Cuentas por pagar.'
+                                : $was('supplier_id', 'Déjelo vacío si el servicio lo presta un proveedor externo.', fn (mixed $id): string => self::supplierName($id)))
+                            ->visible(! $byDoctor),
+                        TextInput::make('supplier_external')
+                            ->label('Proveedor externo')
+                            ->maxLength(255)
+                            ->live(onBlur: true)
+                            ->disabled($supplierLocked)
+                            ->helperText($was('supplier_external', null))
+                            ->visible(! $byDoctor),
+                        Select::make('service_type')
+                            ->label('Tipo de servicio')
+                            ->options(array_combine(self::SERVICE_TYPES, self::SERVICE_TYPES))
+                            ->native(false)
+                            ->live()
+                            ->helperText($was('service_type', null))
+                            ->required(),
+                        Select::make('telemedicine_priority_id')
+                            ->label('Prioridad')
+                            ->options(fn (): array => TelemedicinePriority::query()->orderBy('id')->pluck('name', 'id')->all())
+                            ->native(false)
+                            ->live()
+                            ->helperText($was('telemedicine_priority_id', null, $priorityName)),
+                        DateTimePicker::make('appointment_at')
+                            ->label('Fecha y hora de la cita')
+                            ->native(false)
+                            ->seconds(false)
+                            ->live()
+                            ->displayFormat('d/m/Y h:i A')
+                            ->helperText($was('appointment_at', null, $dateTime)),
+                        DatePicker::make('medication_delivered_on')
+                            ->label('Fecha de entrega del medicamento')
+                            ->native(false)
+                            ->displayFormat('d/m/Y')
+                            ->live()
+                            ->minDate(fn (): string => OperationServiceOrderDocuments::medicationDeliveryMinDate($order)->toDateString())
+                            ->maxDate(fn (): string => now()->toDateString())
+                            ->required($medicationFinalized)
+                            ->helperText($was('medication_delivered_on', 'Entre el '.OperationServiceOrderDocuments::medicationDeliveryMinDate($order)->format('d/m/Y').' (creación de la orden) y hoy.',
+                                fn (mixed $value): string => filled($value) ? Carbon::parse((string) $value)->format('d/m/Y') : '—'))
+                            ->visible($medicationFinalized),
+                    ]),
+                ]),
+            Section::make('Descripción y observaciones')
+                ->icon(Heroicon::OutlinedDocumentText)
+                ->schema([
+                    TextInput::make('description')
+                        ->label('Descripción')
+                        ->maxLength(255)
+                        ->live(onBlur: true)
+                        ->helperText($was('description', null)),
+                    Textarea::make('observations')
+                        ->label('Observaciones')
+                        ->rows(3)
+                        ->maxLength(5000)
+                        ->live(onBlur: true)
+                        ->helperText($was('observations', null)),
+                ]),
+        ];
+    }
+
+    /**
+     * Filas del paso «Cotización» a partir de los ítems; conserva los costos que el analista ya escribió.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<array<string, mixed>>  $current
+     * @return list<array<string, mixed>>
+     */
+    public static function quoteLinesFor(OperationServiceOrder $order, ?OperationQuoteGenerator $quote, array $rows, array $current): array
+    {
+        $typed = collect($current)->filter(fn (mixed $line): bool => is_array($line) && filled($line['unit_price_usd'] ?? null));
+
+        return array_map(function (array $line) use ($typed): array {
+            $match = $typed->first(fn (array $old): bool => ($line['line_key'] !== null && ($old['line_key'] ?? null) === $line['line_key'])
+                || ($line[ServiceOrderQuoteSync::ROW_KEY] !== null && ($old[ServiceOrderQuoteSync::ROW_KEY] ?? null) === $line[ServiceOrderQuoteSync::ROW_KEY]));
+
+            return [
+                'label' => $line['label'],
+                'quantity' => $line['quantity'],
+                'unit_price_usd' => is_array($match) ? $match['unit_price_usd'] : $line['unit_price_usd'],
+                'profit_percentage' => $line['profit_percentage'],
+                'line_key' => $line['line_key'],
+                ServiceOrderQuoteSync::ROW_KEY => $line[ServiceOrderQuoteSync::ROW_KEY],
+                'is_new' => $line['is_new'],
+            ];
+        }, ServiceOrderQuoteSync::plan($order, $quote, $rows)['lines']);
+    }
+
+    /**
+     * Ítems del formulario de vuelta a como estaban en lo que cambia el monto: sin ítems nuevos, con las
+     * cantidades originales y con los ítems quitados de nuevo en la lista.
+     *
+     * @param  list<array<string, mixed>>  $originalRows
+     * @param  list<array<string, mixed>>  $rows
+     * @return array<string, array<string, mixed>>
+     */
+    public static function undoAmountChanges(array $originalRows, array $rows): array
+    {
+        $originals = collect($originalRows)->keyBy(fn (array $row): int => (int) $row['id']);
+        $kept = [];
+
+        foreach ($rows as $row) {
+            $id = filled($row['id'] ?? null) ? (int) $row['id'] : null;
+
+            if ($id === null || ! $originals->has($id)) {
+                continue;
+            }
+
+            $kept[$id] = [...$row, 'quantity' => $originals->get($id)['quantity']];
+        }
+
+        foreach ($originals as $id => $row) {
+            $kept[$id] ??= $row;
+        }
+
+        ksort($kept);
+
+        $result = [];
+
+        foreach (array_values($kept) as $row) {
+            $result['item-'.$row['id']] = $row;
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private static function rows(mixed $state): array
+    {
+        return is_array($state) ? array_values(array_filter($state, 'is_array')) : [];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function formData(Get $get): array
+    {
+        $data = [];
+
+        foreach (['version', 'supplier_id', 'supplier_external', 'description', 'observations', 'service_type', 'telemedicine_priority_id', 'appointment_at', 'medication_delivered_on'] as $field) {
+            $data[$field] = $get($field);
+        }
+
+        $data['items'] = self::rows($get('items'));
+        $data['quote_lines'] = self::rows($get('quote_lines'));
+
+        return $data;
+    }
+
+    private static function quoteHeader(?OperationQuoteGenerator $quote): HtmlString
+    {
+        if (! $quote instanceof OperationQuoteGenerator) {
+            return new HtmlString('');
+        }
+
+        $rate = ServiceOrderQuoteSync::rate($quote);
+
+        return new HtmlString('<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px">'
+            .'<span style="'.self::CHIP.'">Cotización '.e(ServiceOrderFlowTrace::quoteLabel($quote)).' · '.e((string) $quote->status).'</span>'
+            .'<span style="'.self::CHIP.'">Tasa BCV de la cotización: Bs. '.e(ServiceOrderQuoteSync::money($rate)).'</span>'
+            .'<span style="opacity:.75">Escriba el costo unitario; la venta y los bolívares se calculan solos con la ganancia de la cotización.</span>'
+            .'</div>');
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<array<string, mixed>>  $lines
+     */
+    private static function quoteTotalsHtml(OperationServiceOrder $order, ?OperationQuoteGenerator $quote, array $rows, array $lines): HtmlString
+    {
+        if (! $quote instanceof OperationQuoteGenerator) {
+            return new HtmlString('');
+        }
+
+        $preview = ServiceOrderQuoteSync::preview($order, $quote, $rows, $lines);
+        $money = fn (?float $value): string => ServiceOrderQuoteSync::money($value);
+        $row = fn (string $label, ?float $before, ?float $after, string $prefix): string => '<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0">'
+            .'<span style="opacity:.75">'.$label.'</span>'
+            .'<span style="font-variant-numeric:tabular-nums"><s style="opacity:.6">'.$prefix.$money($before).'</s> → <strong>'.$prefix.$money($after).'</strong></span></div>';
+        $diff = $preview['after']['total'] !== null && $preview['before']['total'] !== null ? round($preview['after']['total'] - $preview['before']['total'], 2) : null;
+        $missing = $preview['missing'] !== []
+            ? '<p style="margin:8px 0 0;font-size:13px;color:#d97706;font-weight:600">Falta el costo de: '.e(implode(', ', $preview['missing'])).'</p>'
+            : '';
+
+        return new HtmlString('<div style="'.self::BOX.'">'
+            .'<strong style="font-size:14px">Totales de la cotización</strong>'
+            .$row('Costo USD', $preview['before']['cost'], $preview['after']['cost'], '$')
+            .$row('Total USD', $preview['before']['total'], $preview['after']['total'], '$')
+            .$row('Total Bs.', $preview['before']['ves'], $preview['after']['ves'], 'Bs. ')
+            .($diff !== null ? '<div style="display:flex;justify-content:space-between;margin-top:6px;padding:8px 12px;border-radius:12px;background:rgba(217,119,6,.12);color:#d97706;font-weight:700"><span>Diferencia</span><span>'.($diff >= 0 ? '+ $' : '− $').$money(abs($diff)).'</span></div>' : '')
+            .$missing
+            .'<p style="margin:8px 0 0;font-size:12px;opacity:.75">La cotización sigue '.e((string) $quote->status).'. La cuenta por cobrar sin cobros pasa al nuevo total y el PDF se regenera.</p>'
+            .'</div>');
+    }
+
+    /**
+     * Resumen del paso «Revisar y guardar»: los mismos cambios que se guardarían, agrupados.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function summaryHtml(OperationServiceOrder $order, array $data): string
+    {
+        $preview = self::preview($order, $data);
+
+        if ($preview['error'] !== null) {
+            return '<div style="'.self::BOX.'border-color:rgba(220,38,38,.45);color:#dc2626"><strong>No se podrá guardar así:</strong> '.e($preview['error']).'</div>';
+        }
+
+        if ($preview['changes'] === []) {
+            return '<div style="'.self::BOX.'">No hay cambios respecto a la orden actual. Si cierra, no se registra nada.</div>';
+        }
+
+        $groups = ['Orden' => [], 'Ítems' => [], 'Cotización' => []];
+
+        foreach ($preview['changes'] as $change) {
+            $group = str_starts_with($change, 'Ítem') ? 'Ítems' : (str_starts_with($change, 'Cotización') ? 'Cotización' : 'Orden');
+            $groups[$group][] = $change;
+        }
+
+        $html = '<div style="display:flex;flex-direction:column;gap:10px">';
+
+        foreach ($groups as $title => $lines) {
+            if ($lines === []) {
+                continue;
+            }
+
+            $html .= '<div style="'.self::BOX.'"><strong style="font-size:14px">'.e($title).' · '.count($lines).' '.(count($lines) === 1 ? 'cambio' : 'cambios').'</strong>'
+                .'<ul style="margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6">'
+                .implode('', array_map(fn (string $line): string => '<li>'.e($line).'</li>', $lines))
+                .'</ul></div>';
+        }
+
+        return $html.'</div>';
+    }
+
+    private const BOX = 'border:1px solid rgba(127,127,127,.25);border-radius:14px;padding:12px 16px;';
+
+    private const CHIP = 'display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:999px;background:rgba(127,127,127,.12);font-weight:600;';
+
+    /**
+     * Aplica la corrección (orden, ítems y, si cambia el monto, la cotización). Devuelve la lista de cambios
+     * (vacía si no cambió nada).
      *
      * @param  array<string, mixed>  $data
      * @return list<string>
@@ -220,63 +575,122 @@ final class ServiceOrderEditor
         }
 
         $userName = filled($user->name) ? (string) $user->name : 'SISTEMA';
+        $result = DB::transaction(fn (): array => self::run($order, $data, $reason, $userName, persist: true));
 
-        $result = DB::transaction(function () use ($order, $data, $reason, $userName): array {
-            /** @var OperationServiceOrder $locked */
-            $locked = OperationServiceOrder::query()->with('operationServiceOrderItems')->lockForUpdate()->findOrFail($order->getKey());
+        if ($result['changes'] === []) {
+            return [];
+        }
 
-            if (! self::canEdit($locked)) {
-                throw new OperationServiceOrderFinalizationException('La orden está anulada y no se puede editar.');
-            }
+        if ($result['quote'] instanceof OperationQuoteGenerator) {
+            ServiceOrderQuoteSync::refreshPdf($result['order'], $result['quote']);
+        }
 
-            if (filled($data['version'] ?? null) && (string) $data['version'] !== self::version($locked)) {
-                throw new OperationServiceOrderFinalizationException('Otra persona modificó esta orden mientras usted la editaba. Cierre el formulario y vuelva a abrirlo para ver los datos actuales.');
-            }
+        SecurityAudit::log(self::AUDIT_EDITED, self::AUDIT_ROUTE, [
+            'operation_service_order_id' => $order->getKey(),
+            'order_number' => $result['order']->order_number,
+            'operation_quote_generator_id' => $result['quote']?->getKey(),
+            'reason' => $reason,
+            'changes' => $result['changes'],
+        ], $user);
 
-            $changes = [];
-            $traceChanges = [];
-            self::applyOrderFields($locked, $data, $changes, $traceChanges);
-            $itemsChanged = self::applyItems($locked, is_array($data['items'] ?? null) ? $data['items'] : [], $userName, $changes, $traceChanges);
+        return $result['changes'];
+    }
 
-            if ($changes === []) {
-                return ['changes' => [], 'order' => $locked];
-            }
+    /**
+     * Los cambios que se guardarían, sin guardar nada (todo se revierte). Para el resumen antes de guardar.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{changes: list<string>, error: string|null}
+     */
+    public static function preview(OperationServiceOrder $order, array $data): array
+    {
+        DB::beginTransaction();
 
-            if ($itemsChanged) {
-                $locked->load('operationServiceOrderItems');
-                $locked->total_items = $locked->operationServiceOrderItems->count();
-                $locked->total_items_unit = mb_strtoupper((string) $locked->service_type) === 'MEDICAMENTOS'
-                    ? (int) $locked->operationServiceOrderItems->sum(fn (OperationServiceOrderItem $item): int => max(1, (int) $item->quantity))
-                    : $locked->operationServiceOrderItems->count();
-            }
+        try {
+            $result = self::run($order, $data, 'Vista previa', 'Vista previa', persist: false);
 
-            $locked->updated_by = $userName;
-            $locked->save();
+            return ['changes' => $result['changes'], 'error' => null];
+        } catch (OperationServiceOrderFinalizationException $exception) {
+            return ['changes' => [], 'error' => $exception->getMessage()];
+        } catch (Throwable $exception) {
+            report($exception);
 
-            $bitacora = self::bitacora($locked, $changes, $reason, $userName);
-            self::writeBitacora($locked, $bitacora, $userName);
+            return ['changes' => [], 'error' => 'No se pudo calcular el resumen. Revise los datos e intente de nuevo.'];
+        } finally {
+            DB::rollBack();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{changes: list<string>, order: OperationServiceOrder, quote: OperationQuoteGenerator|null}
+     */
+    private static function run(OperationServiceOrder $order, array $data, string $reason, string $userName, bool $persist): array
+    {
+        /** @var OperationServiceOrder $locked */
+        $locked = OperationServiceOrder::query()->with('operationServiceOrderItems')->lockForUpdate()->findOrFail($order->getKey());
+
+        if (! self::canEdit($locked)) {
+            throw new OperationServiceOrderFinalizationException('La orden está anulada y no se puede editar.');
+        }
+
+        if (filled($data['version'] ?? null) && (string) $data['version'] !== self::version($locked)) {
+            throw new OperationServiceOrderFinalizationException('Otra persona modificó esta orden o su cotización mientras usted la editaba. Cierre el formulario y vuelva a abrirlo para ver los datos actuales.');
+        }
+
+        $rows = self::rows($data['items'] ?? null);
+        $quote = ServiceOrderQuoteSync::quoteFor($locked);
+        $quote = $quote instanceof OperationQuoteGenerator ? OperationQuoteGenerator::query()->lockForUpdate()->find($quote->getKey()) : null;
+        $plan = ServiceOrderQuoteSync::plan($locked, $quote, $rows);
+
+        if ($plan['affects'] && $quote instanceof OperationQuoteGenerator && ($blocked = ServiceOrderQuoteSync::blockReason($quote)) !== null) {
+            throw new OperationServiceOrderFinalizationException('La cotización '.ServiceOrderFlowTrace::quoteLabel($quote).' no se puede cambiar: '.$blocked
+                .' Deshaga en «Ítems» los cambios que modifican el monto ('.implode('; ', $plan['reasons']).').');
+        }
+
+        $original = clone $locked;
+        $original->setRelation('operationServiceOrderItems', $locked->operationServiceOrderItems->map(fn (OperationServiceOrderItem $item): OperationServiceOrderItem => clone $item));
+
+        $changes = [];
+        $traceChanges = [];
+        self::applyOrderFields($locked, $data, $changes, $traceChanges);
+        $items = self::applyItems($locked, $rows, $userName, $changes, $traceChanges);
+        $quoteChanged = false;
+
+        if ($plan['affects'] && $quote instanceof OperationQuoteGenerator) {
+            $changes = [...$changes, ...ServiceOrderQuoteSync::apply($original, $quote, $rows, self::rows($data['quote_lines'] ?? null), $items['created'], $userName)];
+            $traceChanges['cotizacion'] = ['antes' => null, 'despues' => $quote->only(['id', 'subtotal', 'total', 'costo_bolivares'])];
+            $quoteChanged = true;
+        }
+
+        if ($changes === []) {
+            return ['changes' => [], 'order' => $locked, 'quote' => null];
+        }
+
+        if ($items['changed']) {
+            $locked->load('operationServiceOrderItems');
+            $locked->total_items = $locked->operationServiceOrderItems->count();
+            $locked->total_items_unit = mb_strtoupper((string) $locked->service_type) === 'MEDICAMENTOS'
+                ? (int) $locked->operationServiceOrderItems->sum(fn (OperationServiceOrderItem $item): int => max(1, (int) $item->quantity))
+                : $locked->operationServiceOrderItems->count();
+        }
+
+        $locked->updated_by = $userName;
+        $locked->save();
+
+        if ($persist) {
+            self::writeBitacora($locked, self::bitacora($locked, $changes, $reason, $userName), $userName);
 
             ServiceOrderFlowTrace::record(
                 ServiceOrderFlowTrace::ORDER_EDITED,
                 sprintf('Se editó la orden %s: %s.', ServiceOrderFlowTrace::orderLabel($locked), implode('; ', $changes)),
-                ['order' => $locked],
+                ['order' => $locked, 'quote' => $quoteChanged ? $quote : null],
                 $reason,
                 $traceChanges,
             );
-
-            return ['changes' => $changes, 'order' => $locked];
-        });
-
-        if ($result['changes'] !== []) {
-            SecurityAudit::log(self::AUDIT_EDITED, self::AUDIT_ROUTE, [
-                'operation_service_order_id' => $order->getKey(),
-                'order_number' => $result['order']->order_number,
-                'reason' => $reason,
-                'changes' => $result['changes'],
-            ], $user);
         }
 
-        return $result['changes'];
+        return ['changes' => $changes, 'order' => $locked, 'quote' => $quoteChanged ? $quote : null];
     }
 
     /**
@@ -353,8 +767,9 @@ final class ServiceOrderEditor
      * @param  list<array<string, mixed>>  $rows
      * @param  list<string>  $changes
      * @param  array<string, array{antes: mixed, despues: mixed}>  $traceChanges
+     * @return array{changed: bool, created: array<string, int>}
      */
-    private static function applyItems(OperationServiceOrder $order, array $rows, string $userName, array &$changes, array &$traceChanges): bool
+    private static function applyItems(OperationServiceOrder $order, array $rows, string $userName, array &$changes, array &$traceChanges): array
     {
         if ($rows === []) {
             throw new OperationServiceOrderFinalizationException('La orden debe tener al menos un ítem.');
@@ -366,6 +781,7 @@ final class ServiceOrderEditor
 
         $existing = $order->operationServiceOrderItems->keyBy(fn (OperationServiceOrderItem $item): int => (int) $item->getKey());
         $kept = [];
+        $created = [];
         $changed = false;
         $before = count($changes);
 
@@ -391,7 +807,8 @@ final class ServiceOrderEditor
             }
 
             if ($id === null) {
-                $order->operationServiceOrderItems()->create([...$values, 'created_by' => $userName, 'updated_by' => $userName]);
+                $newItem = $order->operationServiceOrderItems()->create([...$values, 'created_by' => $userName, 'updated_by' => $userName]);
+                $created[(string) ($row[ServiceOrderQuoteSync::ROW_KEY] ?? '')] = (int) $newItem->getKey();
                 $changes[] = 'Ítem agregado: '.self::itemText($values);
                 $changed = true;
 
@@ -443,7 +860,7 @@ final class ServiceOrderEditor
             $traceChanges['items'] = ['antes' => null, 'despues' => array_slice($changes, $before)];
         }
 
-        return $changed;
+        return ['changed' => $changed, 'created' => $created];
     }
 
     /**
@@ -504,7 +921,10 @@ final class ServiceOrderEditor
     {
         $itemsStamp = $order->operationServiceOrderItems()->max('updated_at');
 
-        return sha1((string) $order->updated_at?->toDateTimeString().'|'.(string) $itemsStamp.'|'.$order->operationServiceOrderItems()->count());
+        $quote = ServiceOrderQuoteSync::quoteFor($order);
+
+        return sha1((string) $order->updated_at?->toDateTimeString().'|'.(string) $itemsStamp.'|'.$order->operationServiceOrderItems()->count()
+            .'|'.($quote?->getKey() ?? 0).'|'.(string) $quote?->updated_at?->toDateTimeString());
     }
 
     private static function isFinalized(OperationServiceOrder $order): bool
