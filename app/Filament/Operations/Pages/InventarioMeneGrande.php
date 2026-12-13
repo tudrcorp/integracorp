@@ -19,17 +19,26 @@ use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
 use App\Support\Farmadoc\FarmadocVisibleBranches;
 use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
+use App\Support\Filament\OperationsPanelNavigationGroups;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
-use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\Html;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
+use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
+use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -42,8 +51,10 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\HtmlString;
 use Throwable;
 use UnitEnum;
 
@@ -53,8 +64,8 @@ use UnitEnum;
  * acceso con el permiso de menú `inventario-mene-grande` de Operaciones. Los costos se muestran (y se
  * pueden ordenar) solo con el permiso aparte `ver-costos-mene-grande`.
  *
- * «Trasladar» (permiso de menú `traslados-inventario-tdg`) solicita a Farmadoc mover productos de la
- * sucursal que se está viendo a otra sucursal TDG; Farmadoc lo aprueba ({@see FarmadocBranchTransferSubmitter}).
+ * «Trasladar seleccionados» (acción masiva, permiso de menú `traslados-inventario-tdg`) solicita a Farmadoc
+ * mover los productos marcados de la sucursal que se está viendo a otra sucursal TDG; Farmadoc lo aprueba ({@see FarmadocBranchTransferSubmitter}).
  */
 class InventarioMeneGrande extends Page implements HasTable
 {
@@ -71,9 +82,9 @@ class InventarioMeneGrande extends Page implements HasTable
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingStorefront;
 
-    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+    protected static string|UnitEnum|null $navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY;
 
-    protected static ?int $navigationSort = 11;
+    protected static ?int $navigationSort = 1;
 
     protected static ?string $slug = 'inventario-mene-grande';
 
@@ -180,6 +191,15 @@ class InventarioMeneGrande extends Page implements HasTable
             ->deferFilters(false)
             ->persistFiltersInSession()
             ->persistSearchInSession()
+            ->checkIfRecordIsSelectableUsing(fn (array $record): bool => $this->transferableRow($record['product_id'] ?? null) !== null)
+            ->selectCurrentPageOnly()
+            ->maxSelectableRecords(FarmadocBranchTransferSubmitter::MAX_LINES)
+            ->resolveSelectedRecordsUsing(fn (array $keys): Collection => collect($this->snapshot()['rows'])
+                ->filter(fn (array $row): bool => in_array((string) ($row['key'] ?? ''), array_map('strval', $keys), true))
+                ->values())
+            ->toolbarActions([
+                $this->transferBulkAction(),
+            ])
             ->filters([
                 SelectFilter::make('stock_status')
                     ->label('Estado')
@@ -338,7 +358,6 @@ class InventarioMeneGrande extends Page implements HasTable
     protected function getHeaderActions(): array
     {
         return [
-            $this->transferAction(),
             Action::make('newOrder')
                 ->label('Nuevo pedido')
                 ->icon(Heroicon::OutlinedShoppingCart)
@@ -371,71 +390,218 @@ class InventarioMeneGrande extends Page implements HasTable
     }
 
     /**
-     * Solicitar a Farmadoc un traslado desde la sucursal que se está viendo hacia otra sucursal TDG.
+     * Acción masiva «Trasladar seleccionados»: los productos marcados en la tabla se trasladan desde la
+     * sucursal que se está viendo a otra sucursal TDG; Farmadoc lo aprueba.
      */
-    private function transferAction(): Action
+    private function transferBulkAction(): BulkAction
     {
-        return Action::make('transferStock')
-            ->label('Trasladar')
+        return BulkAction::make('transferSelected')
+            ->label('Trasladar seleccionados')
             ->icon(Heroicon::OutlinedTruck)
             ->color('primary')
+            ->button()
             ->visible(fn (): bool => FarmadocBranchTransferResource::canAccess())
             ->disabled(fn (): bool => $this->transferProblem() !== null)
             ->tooltip(fn (): ?string => $this->transferProblem())
-            ->modalHeading(fn (): string => 'Trasladar desde '.($this->currentBranch()['name'] ?? 'esta sucursal'))
-            ->modalDescription('Elija el destino y los productos. Solo puede trasladar hasta lo disponible. Farmadoc debe aprobarlo: el inventario se mueve cuando el gerente o administrador lo completa allá.')
+            ->modalHeading(fn (Collection $records): string => 'Trasladar '.self::productsLabel(count($this->selectedTransferLines($records))))
+            ->modalDescription('Escriba cuánto mueve de cada uno. Farmadoc lo aprueba y el inventario se mueve cuando allá lo completan.')
             ->modalIcon(Heroicon::OutlinedTruck)
-            ->modalWidth('3xl')
+            ->modalIconColor('primary')
+            ->modalWidth(Width::FourExtraLarge)
             ->modalSubmitActionLabel('Solicitar traslado')
+            ->fillForm(fn (Collection $records): array => [
+                'destination' => count($options = $this->transferDestinationOptions()) === 1 ? array_key_first($options) : null,
+                'lines' => $this->selectedTransferLines($records),
+            ])
             ->schema([
-                Select::make('destination')
-                    ->label('Sucursal destino')
+                Html::make(fn (): HtmlString => $this->transferRouteHtml()),
+                ToggleButtons::make('destination')
+                    ->label('Llega a')
                     ->options(fn (): array => $this->transferDestinationOptions())
-                    ->native(false)
+                    ->icons(fn (): array => array_fill_keys(array_keys($this->transferDestinationOptions()), Heroicon::OutlinedBuildingStorefront))
+                    ->inline()
                     ->required()
+                    ->live()
+                    ->validationMessages(['required' => 'Elija la sucursal destino.'])
                     ->helperText('Solo sucursales TDG habilitadas por Farmadoc para traslados.'),
                 Repeater::make('lines')
-                    ->label('Productos')
+                    ->label('Cantidades')
+                    ->hiddenLabel()
+                    ->table([
+                        TableColumn::make('Producto'),
+                        TableColumn::make('Disponible')->alignment(Alignment::End)->width('120px'),
+                        TableColumn::make('Cantidad a trasladar')->width('190px'),
+                        TableColumn::make('')->width('80px'),
+                    ])
                     ->schema([
-                        Select::make('product_id')
-                            ->label('Producto')
-                            ->searchable()
-                            ->getSearchResultsUsing(fn (string $search): array => FarmadocBranchTransferProducts::search($this->snapshot()['rows'], $search))
-                            ->getOptionLabelUsing(fn (mixed $value): ?string => ($row = $this->transferableRow($value)) !== null ? FarmadocBranchTransferProducts::label($row) : null)
-                            ->options(fn (): array => FarmadocBranchTransferProducts::search($this->snapshot()['rows'], ''))
-                            ->live()
-                            ->distinct()
-                            ->disableOptionsWhenSelectedInSiblingRepeaterItems()
-                            ->required()
-                            ->columnSpan(['default' => 1, 'md' => 3]),
+                        Hidden::make('product_id'),
+                        Html::make(fn (Get $get): HtmlString => $this->transferProductHtml($get('product_id'))),
+                        Html::make(fn (Get $get): HtmlString => new HtmlString('<div style="text-align: right; font-weight: 600; font-variant-numeric: tabular-nums">'
+                            .e(FarmadocMeneGrandeInventory::quantity((float) ($this->transferableRow($get('product_id'))['available_quantity'] ?? 0))).'</div>')),
                         TextInput::make('quantity')
-                            ->label('Cantidad')
+                            ->hiddenLabel()
                             ->integer()
+                            ->required()
                             ->minValue(1)
                             ->maxValue(fn (Get $get): int => FarmadocBranchTransferProducts::maxQuantity($this->transferableRow($get('product_id'))) ?? FarmadocBranchTransferSubmitter::MAX_QUANTITY)
-                            ->helperText(fn (Get $get): ?string => ($row = $this->transferableRow($get('product_id'))) !== null
-                                ? 'Disponible: '.FarmadocMeneGrandeInventory::quantity((float) ($row['available_quantity'] ?? 0))
-                                : null)
-                            ->required()
-                            ->columnSpan(1),
+                            ->placeholder('0')
+                            // Filament entrega los numéricos como float (1.0); el traslado exige enteros.
+                            ->dehydrateStateUsing(fn (mixed $state): mixed => is_numeric($state) && (float) $state === floor((float) $state) ? (int) $state : $state)
+                            ->live(onBlur: true)
+                            ->validationMessages([
+                                'required' => 'Escriba la cantidad.',
+                                'min' => 'Mínimo 1.',
+                                'max' => 'Solo hay :max disponibles.',
+                                'integer' => 'Solo números enteros.',
+                            ])
+                            ->helperText(fn (Get $get): ?string => $this->remainingHint($get('product_id'), $get('quantity'))),
+                        Actions::make([
+                            Action::make('fillAvailable')
+                                ->label('Todo')
+                                ->link()
+                                ->tooltip('Trasladar todo lo disponible de este producto')
+                                ->visible(fn (Get $get): bool => (FarmadocBranchTransferProducts::maxQuantity($this->transferableRow($get('product_id'))) ?? 0) >= 1
+                                    && ($this->transferableRow($get('product_id'))['allow_negative_stock'] ?? false) !== true)
+                                ->action(fn (Get $get, Set $set) => $set('quantity', FarmadocBranchTransferProducts::maxQuantity($this->transferableRow($get('product_id'))))),
+                        ]),
                     ])
-                    ->columns(['default' => 1, 'md' => 4])
-                    ->defaultItems(1)
+                    ->addable(false)
+                    ->reorderable(false)
+                    ->deleteAction(fn (Action $action): Action => $action->tooltip('Quitar del traslado'))
                     ->minItems(1)
                     ->maxItems(FarmadocBranchTransferSubmitter::MAX_LINES)
-                    ->addActionLabel('Agregar producto')
-                    ->reorderable(false),
+                    ->validationMessages(['min' => 'Deje al menos un producto en el traslado.'])
+                    ->live(),
                 Textarea::make('notes')
                     ->label('Motivo del traslado')
-                    ->placeholder('Ej.: reposición de MENE GRANDE por alta demanda de la semana.')
+                    ->placeholder('Ej.: reposición de la sucursal destino por alta demanda de la semana.')
                     ->required()
                     ->minLength(5)
                     ->maxLength(1000)
-                    ->rows(2),
+                    ->rows(2)
+                    ->validationMessages(['required' => 'Escriba el motivo del traslado.', 'min' => 'Escriba un motivo un poco más claro (mínimo 5 caracteres).']),
+                Html::make(fn (Get $get): HtmlString => $this->transferSummaryHtml($get('lines'), $get('destination'))),
             ])
-            ->action(function (array $data, Action $action): void {
+            ->action(function (array $data, BulkAction $action): void {
                 $this->submitTransfer($data, $action);
-            });
+            })
+            ->deselectRecordsAfterCompletion();
+    }
+
+    /**
+     * Líneas del formulario a partir de las filas marcadas: solo productos trasladables, sin repetir, cantidad vacía.
+     *
+     * @param  Collection<int|string, mixed>  $records
+     * @return list<array{product_id: int, quantity: null}>
+     */
+    private function selectedTransferLines(Collection $records): array
+    {
+        $lines = [];
+
+        foreach ($records as $record) {
+            $productId = FarmadocVisibleBranches::positiveInt(is_array($record) ? ($record['product_id'] ?? null) : null);
+
+            if ($productId === null || isset($lines[$productId]) || $this->transferableRow($productId) === null) {
+                continue;
+            }
+
+            $lines[$productId] = ['product_id' => $productId, 'quantity' => null];
+        }
+
+        return array_slice(array_values($lines), 0, FarmadocBranchTransferSubmitter::MAX_LINES);
+    }
+
+    private static function productsLabel(int $count): string
+    {
+        return $count === 1 ? '1 producto' : $count.' productos';
+    }
+
+    private function transferRouteHtml(): HtmlString
+    {
+        $origin = (string) ($this->currentBranch()['name'] ?? '—');
+
+        return new HtmlString(
+            '<div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: rgb(var(--gray-50, 249 250 251)); background: color-mix(in oklab, var(--gray-500) 8%, transparent)">'
+            .'<div style="display: flex; flex-direction: column; gap: 2px">'
+            .'<span style="font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; opacity: .75">Sale de</span>'
+            .'<span style="font-size: 14px; font-weight: 600">'.e($origin).'</span>'
+            .'</div>'
+            .'<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity: .5; flex-shrink: 0"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>'
+            .'<span style="font-size: 13px; opacity: .8">Elija abajo la sucursal a la que llega</span>'
+            .'</div>'
+        );
+    }
+
+    private function transferProductHtml(mixed $productId): HtmlString
+    {
+        $row = $this->transferableRow($productId);
+
+        if ($row === null) {
+            return new HtmlString('<span style="font-size: 13px; color: var(--danger-600)">Este producto ya no tiene disponible. Quítelo del traslado.</span>');
+        }
+
+        $meta = implode(' · ', array_filter([
+            filled($row['code'] ?? null) ? 'Cód. '.$row['code'] : null,
+            filled($row['active_ingredients'] ?? null) ? (string) $row['active_ingredients'] : null,
+        ]));
+
+        return new HtmlString(
+            '<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">'
+            .'<span style="font-size: 14px; font-weight: 600">'.e((string) ($row['name'] ?? 'Producto')).'</span>'
+            .($meta !== '' ? '<span style="font-size: 12px; opacity: .7">'.e($meta).'</span>' : '')
+            .'</div>'
+        );
+    }
+
+    /**
+     * «Quedan N en origen» bajo la cantidad, cuando la cantidad es válida.
+     */
+    private function remainingHint(mixed $productId, mixed $quantity): ?string
+    {
+        $row = $this->transferableRow($productId);
+
+        if ($row === null || ! is_numeric($quantity) || (int) $quantity < 1) {
+            return null;
+        }
+
+        $remaining = (float) ($row['available_quantity'] ?? 0) - (int) $quantity;
+
+        if ($remaining < 0 && ($row['allow_negative_stock'] ?? false) !== true) {
+            return null;
+        }
+
+        return 'Quedan '.FarmadocMeneGrandeInventory::quantity($remaining).' en origen';
+    }
+
+    /**
+     * Resumen en vivo al pie del formulario: productos, unidades y destino.
+     */
+    private function transferSummaryHtml(mixed $lines, mixed $destinationId): HtmlString
+    {
+        $lines = is_array($lines) ? $lines : [];
+        $units = 0;
+        $missing = 0;
+
+        foreach ($lines as $line) {
+            $quantity = is_array($line) ? ($line['quantity'] ?? null) : null;
+
+            if (is_numeric($quantity) && (int) $quantity >= 1) {
+                $units += (int) $quantity;
+            } else {
+                $missing++;
+            }
+        }
+
+        $destination = $this->transferDestinationOptions()[(int) $destinationId] ?? null;
+
+        return new HtmlString(
+            '<div role="status" style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in oklab, var(--gray-500) 20%, transparent); font-variant-numeric: tabular-nums">'
+            .'<span style="font-size: 15px"><strong>'.count($lines).'</strong> '.(count($lines) === 1 ? 'producto' : 'productos').'</span>'
+            .'<span style="font-size: 15px"><strong>'.number_format($units, 0, ',', '.').'</strong> '.($units === 1 ? 'unidad' : 'unidades').'</span>'
+            .'<span style="font-size: 13px; opacity: .8">→ '.e($destination ?? 'Sin destino elegido').'</span>'
+            .($missing > 0 ? '<span style="font-size: 13px; font-weight: 500; color: var(--warning-700)">Falta la cantidad de '.self::productsLabel($missing).'</span>' : '')
+            .'</div>'
+        );
     }
 
     /**
@@ -503,7 +669,7 @@ class InventarioMeneGrande extends Page implements HasTable
                 ->send(),
             $transfer->status === FarmadocBranchTransfer::STATUS_REJECTED => Notification::make()
                 ->title('Farmadoc no aceptó el traslado')
-                ->body($error)
+                ->body($error.' Corrija lo que indica y vuelva a solicitarlo.')
                 ->danger()
                 ->persistent()
                 ->send(),
@@ -514,6 +680,13 @@ class InventarioMeneGrande extends Page implements HasTable
                 ->persistent()
                 ->send(),
         };
+
+        if ($transfer->status === FarmadocBranchTransfer::STATUS_REJECTED) {
+            // La modal queda abierta con lo que escribió, para corregir y volver a solicitar.
+            $action->halt();
+
+            return;
+        }
 
         $this->redirect(FarmadocBranchTransferResource::getUrl('view', ['record' => $transfer]), navigate: true);
     }

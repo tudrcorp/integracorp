@@ -257,3 +257,16 @@ it('registra el recurso en Operaciones con permisos de menú y de revisión', fu
         ->and($actions)->toContain('BusinessFilamentActionPermissionRegistry::REVIEW_INVENTORY_SHORTAGES')
         ->and($actions)->toContain("->where('status', TelemedicineInventoryShortage::STATUS_PENDING)");
 });
+
+it('sincroniza con Farmadoc por acción masiva, con permiso, en cola y sin reenviar las sincronizadas salvo que se pida', function (): void {
+    $root = dirname(__DIR__, 2);
+    $actions = file_get_contents($root.'/app/Filament/Operations/Resources/TelemedicineInventoryShortages/Actions/InventoryShortageActions.php');
+    $table = file_get_contents($root.'/app/Filament/Operations/Resources/TelemedicineInventoryShortages/Tables/TelemedicineInventoryShortagesTable.php');
+
+    expect($table)->toContain('InventoryShortageActions::syncFarmadocBulk()')
+        ->and($actions)->toContain("BulkAction::make('sync_inventory_shortages_farmadoc')")
+        ->and($actions)->toContain("->visible(fn (): bool => self::canReview() && FarmadocShortageSync::isAvailable())")
+        ->and($actions)->toContain('TelemedicineInventoryShortage::SYNC_DONE && ! $includeSynced')
+        ->and($actions)->toContain('FarmadocShortageSync::queue($record);')
+        ->and($actions)->toContain('self::SYNC_BULK_MAX');
+});

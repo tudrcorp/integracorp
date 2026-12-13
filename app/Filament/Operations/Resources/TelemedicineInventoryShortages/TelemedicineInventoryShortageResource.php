@@ -7,6 +7,7 @@ use App\Filament\Operations\Resources\TelemedicineInventoryShortages\Pages\ListT
 use App\Filament\Operations\Resources\TelemedicineInventoryShortages\Schemas\TelemedicineInventoryShortageInfolist;
 use App\Filament\Operations\Resources\TelemedicineInventoryShortages\Tables\TelemedicineInventoryShortagesTable;
 use App\Models\TelemedicineInventoryShortage;
+use App\Support\Filament\OperationsPanelNavigationGroups;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -37,9 +38,9 @@ class TelemedicineInventoryShortageResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArchiveBoxXMark;
 
-    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+    protected static string|UnitEnum|null $navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY;
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 7;
 
     public static function getNavigationBadge(): ?string
     {

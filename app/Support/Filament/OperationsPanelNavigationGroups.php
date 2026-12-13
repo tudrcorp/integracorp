@@ -11,6 +11,9 @@ final class OperationsPanelNavigationGroups
     /** Aliados corporativos, proveedores naturales y proveedores jurídicos. */
     public const PROVIDERS = 'PROVEEDORES';
 
+    /** Todo lo que viene de la integración con Farmadoc: inventario de sus sucursales, pedidos, traslados y descuentos. */
+    public const TDG_INVENTORY = 'INVENTARIO TDG';
+
     /**
      * @return list<string>
      */
@@ -40,6 +43,10 @@ final class OperationsPanelNavigationGroups
             NavigationGroup::make()
                 ->label('INVENTARIO DIAGNOMOVIL')
                 ->icon('heroicon-o-building-office-2')
+                ->collapsed(),
+            NavigationGroup::make()
+                ->label(self::TDG_INVENTORY)
+                ->icon('heroicon-o-building-storefront')
                 ->collapsed(),
             NavigationGroup::make()
                 ->label('TELEMEDICINA')

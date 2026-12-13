@@ -10,6 +10,7 @@ use App\Filament\Operations\Resources\FarmadocBranchTransfers\Pages\ViewFarmadoc
 use App\Filament\Operations\Resources\FarmadocBranchTransfers\Schemas\FarmadocBranchTransferInfolist;
 use App\Filament\Operations\Resources\FarmadocBranchTransfers\Tables\FarmadocBranchTransfersTable;
 use App\Models\FarmadocBranchTransfer;
+use App\Support\Filament\OperationsPanelNavigationGroups;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -22,7 +23,7 @@ use UnitEnum;
  * Traslados entre sucursales TDG de Farmadoc: registro de auditoría de lo que solicitaron los
  * analistas desde Inventario TDG y de lo que decidió Farmadoc. Solo lectura (se crean desde
  * Inventario TDG). Acceso con el permiso de menú `traslados-inventario-tdg` de Operaciones, que
- * también habilita «Trasladar» en Inventario TDG.
+ * también habilita «Trasladar seleccionados» en Inventario TDG.
  */
 class FarmadocBranchTransferResource extends Resource
 {
@@ -42,9 +43,9 @@ class FarmadocBranchTransferResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
 
-    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+    protected static string|UnitEnum|null $navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY;
 
-    protected static ?int $navigationSort = 13;
+    protected static ?int $navigationSort = 3;
 
     public static function getNavigationBadge(): ?string
     {

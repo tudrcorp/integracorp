@@ -395,7 +395,7 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::REVIEW_INVENTORY_SHORTAGES => [
                 'name' => 'Fallas de inventario (recetas de telemedicina): marcar como revisada',
-                'group' => 'INVENTARIO DIAGNOMOVIL',
+                'group' => OperationsPanelNavigationGroups::TDG_INVENTORY,
                 'modules' => ['OPERACIONES'],
             ],
             self::ANNUL_SERVICE_ORDERS => [
@@ -410,12 +410,12 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::RETRY_INVENTORY_DISPATCHES => [
                 'name' => 'Descuentos Inventario TDG: reintentar el envío a Farmadoc de un descuento fallido',
-                'group' => 'INVENTARIO DIAGNOMOVIL',
+                'group' => OperationsPanelNavigationGroups::TDG_INVENTORY,
                 'modules' => ['OPERACIONES'],
             ],
             self::VIEW_MENE_GRANDE_COSTS => [
                 'name' => 'Inventario TDG: ver los costos (sin este permiso solo se ven existencias y precios de venta)',
-                'group' => 'INVENTARIO DIAGNOMOVIL',
+                'group' => OperationsPanelNavigationGroups::TDG_INVENTORY,
                 'modules' => ['OPERACIONES'],
             ],
             self::EXTERNAL_MANAGE_COVERED_ITEMS => [

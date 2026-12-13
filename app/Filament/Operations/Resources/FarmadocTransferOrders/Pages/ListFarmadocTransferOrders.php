@@ -9,6 +9,7 @@ use App\Filament\Operations\Pages\PedidoMeneGrande;
 use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
 use App\Jobs\RefreshFarmadocTransferOrderStatuses;
 use App\Models\FarmadocTransferOrder;
+use App\Support\Filament\TabLoadingIndicator;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -45,12 +46,13 @@ class ListFarmadocTransferOrders extends ListRecords
         $count = fn (array $statuses): int => (int) collect($statuses)->sum(fn (string $status): int => (int) ($counts[$status] ?? 0));
 
         $tab = fn (string $label, array $statuses, ?string $color = null): Tab => Tab::make($label)
+            ->extraAttributes(TabLoadingIndicator::attributes())
             ->badge($count($statuses) ?: null)
             ->badgeColor($color ?? 'gray')
             ->modifyQueryUsing(fn (Builder $query): Builder => $query->whereIn('status', $statuses));
 
         return [
-            'all' => Tab::make('Todos')->badge((int) $counts->sum() ?: null),
+            'all' => Tab::make('Todos')->extraAttributes(TabLoadingIndicator::attributes())->badge((int) $counts->sum() ?: null),
             'review' => $tab('Por validar', [FarmadocTransferOrder::STATUS_IN_PROGRESS], 'info'),
             'pending' => $tab('En Farmadoc', [FarmadocTransferOrder::STATUS_SENDING, FarmadocTransferOrder::STATUS_PENDING, FarmadocTransferOrder::STATUS_DIFFERENCE, FarmadocTransferOrder::STATUS_CANCELLED], 'warning'),
             'done' => $tab('Finalizados', [FarmadocTransferOrder::STATUS_COMPLETED], 'success'),

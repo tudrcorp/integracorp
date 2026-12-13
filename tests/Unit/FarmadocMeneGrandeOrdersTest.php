@@ -94,7 +94,7 @@ it('las piezas quedan conectadas: permiso, menú, botón en el inventario y tare
     $console = file_get_contents($root.'/routes/console.php');
 
     expect($registry)->toContain("FarmadocTransferOrderResource::class => ['pedidos-mene-grande']")
-        ->and($resource)->toContain("\$navigationGroup = 'INVENTARIO DIAGNOMOVIL'")
+        ->and($resource)->toContain('$navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY')
         ->and($resource)->toContain('use AuthorizesDepartmentNavigation;')
         ->and($inventory)->toContain('PedidoMeneGrande::getUrl()')
         ->and($orderPage)->toContain('#[Locked]')

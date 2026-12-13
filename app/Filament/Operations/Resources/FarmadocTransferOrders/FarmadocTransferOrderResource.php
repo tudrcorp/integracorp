@@ -10,6 +10,7 @@ use App\Filament\Operations\Resources\FarmadocTransferOrders\Pages\ViewFarmadocT
 use App\Filament\Operations\Resources\FarmadocTransferOrders\Schemas\FarmadocTransferOrderInfolist;
 use App\Filament\Operations\Resources\FarmadocTransferOrders\Tables\FarmadocTransferOrdersTable;
 use App\Models\FarmadocTransferOrder;
+use App\Support\Filament\OperationsPanelNavigationGroups;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -41,9 +42,9 @@ class FarmadocTransferOrderResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowsRightLeft;
 
-    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+    protected static string|UnitEnum|null $navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY;
 
-    protected static ?int $navigationSort = 12;
+    protected static ?int $navigationSort = 2;
 
     public static function getNavigationBadge(): ?string
     {
