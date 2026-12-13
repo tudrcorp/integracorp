@@ -146,7 +146,7 @@ it('el menú, el permiso y la tarea programada quedan registrados', function ():
     expect($registry)->toContain("FarmadocOrderResource::class => ['pedidos-farmadoc', 'servicios-medicos']")
         ->and($console)->toContain('Schedule::job(new RefreshFarmadocOrderStatuses')
         ->and($console)->toContain('->everyFiveMinutes()')
-        ->and($resource)->toContain("'INVENTARIO DIAGNOMOVIL'")
+        ->and($resource)->toContain('OperationsPanelNavigationGroups::TDG_INVENTORY')
         ->and($resource)->toContain('userCanSeeInventoryAvailability')
         ->and($resource)->toContain('Pedidos a Farmadoc')
         ->and($page)->toContain('FarmadocOrderTracker::record(');

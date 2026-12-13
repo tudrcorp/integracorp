@@ -10,6 +10,7 @@ use App\Filament\Operations\Resources\FarmadocBranchDispatches\Pages\ViewFarmado
 use App\Filament\Operations\Resources\FarmadocBranchDispatches\Schemas\FarmadocBranchDispatchInfolist;
 use App\Filament\Operations\Resources\FarmadocBranchDispatches\Tables\FarmadocBranchDispatchesTable;
 use App\Models\FarmadocBranchDispatch;
+use App\Support\Filament\OperationsPanelNavigationGroups;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -43,9 +44,9 @@ class FarmadocBranchDispatchResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowDownTray;
 
-    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+    protected static string|UnitEnum|null $navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY;
 
-    protected static ?int $navigationSort = 14;
+    protected static ?int $navigationSort = 5;
 
     public static function getNavigationBadge(): ?string
     {

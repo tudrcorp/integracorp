@@ -181,11 +181,17 @@ class OperationsPanelProvider extends PanelProvider
                 fn () => view('filament.operations.dashboard.page-start', ['branding' => true, 'brandingLabel' => 'Red de proveedores']),
                 scopes: \App\Filament\Operations\Pages\DashboardRedProveedores::class,
             )
-            /** Facturas a pacientes: spinner en la pestaña pulsada mientras carga la tabla. */
+            /** Facturas a pacientes, Ajustes de Inventario, Traslados TDG, Pedido de Medicamentos y Descuentos Inventario TDG: spinner en la pestaña pulsada mientras carga la tabla. */
             ->renderHook(
                 PanelsRenderHook::PAGE_START,
                 fn () => view('filament.hooks.tab-loading-indicator'),
-                scopes: \App\Filament\Operations\Resources\OperationMedicationInvoices\Pages\ListOperationMedicationInvoices::class,
+                scopes: [
+                    \App\Filament\Operations\Resources\OperationMedicationInvoices\Pages\ListOperationMedicationInvoices::class,
+                    \App\Filament\Operations\Resources\FarmadocInventoryAdjustments\Pages\ListFarmadocInventoryAdjustments::class,
+                    \App\Filament\Operations\Resources\FarmadocBranchTransfers\Pages\ListFarmadocBranchTransfers::class,
+                    \App\Filament\Operations\Resources\FarmadocTransferOrders\Pages\ListFarmadocTransferOrders::class,
+                    \App\Filament\Operations\Resources\FarmadocBranchDispatches\Pages\ListFarmadocBranchDispatches::class,
+                ],
             )
             ->defaultThemeMode(ThemeMode::Light)
             ->viteTheme('resources/css/filament/admin/theme.css');

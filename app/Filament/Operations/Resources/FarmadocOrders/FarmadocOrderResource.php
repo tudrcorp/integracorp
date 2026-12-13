@@ -8,6 +8,7 @@ use App\Filament\Operations\Resources\FarmadocOrders\Pages\ViewFarmadocOrder;
 use App\Filament\Operations\Resources\FarmadocOrders\Schemas\FarmadocOrderInfolist;
 use App\Filament\Operations\Resources\FarmadocOrders\Tables\FarmadocOrdersTable;
 use App\Models\FarmadocOrder;
+use App\Support\Filament\OperationsPanelNavigationGroups;
 use App\Support\Operations\MedicationInvoiceWizard;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -41,9 +42,9 @@ class FarmadocOrderResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
 
-    protected static string|UnitEnum|null $navigationGroup = 'INVENTARIO DIAGNOMOVIL';
+    protected static string|UnitEnum|null $navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY;
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 6;
 
     public static function canAccess(): bool
     {

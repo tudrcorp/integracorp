@@ -8,6 +8,7 @@ use App\Filament\Operations\Pages\InventarioMeneGrande;
 use App\Filament\Operations\Resources\FarmadocBranchTransfers\FarmadocBranchTransferResource;
 use App\Jobs\RefreshFarmadocBranchTransferStatuses;
 use App\Models\FarmadocBranchTransfer;
+use App\Support\Filament\TabLoadingIndicator;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -44,12 +45,13 @@ class ListFarmadocBranchTransfers extends ListRecords
         $count = fn (array $statuses): int => (int) collect($statuses)->sum(fn (string $status): int => (int) ($counts[$status] ?? 0));
 
         $tab = fn (string $label, array $statuses, string $color): Tab => Tab::make($label)
+            ->extraAttributes(TabLoadingIndicator::attributes())
             ->badge($count($statuses) ?: null)
             ->badgeColor($color)
             ->modifyQueryUsing(fn (Builder $query): Builder => $query->whereIn('status', $statuses));
 
         return [
-            'all' => Tab::make('Todos')->badge((int) $counts->sum() ?: null),
+            'all' => Tab::make('Todos')->extraAttributes(TabLoadingIndicator::attributes())->badge((int) $counts->sum() ?: null),
             'open' => $tab('Abiertos', [FarmadocBranchTransfer::STATUS_SENDING, FarmadocBranchTransfer::STATUS_PENDING, FarmadocBranchTransfer::STATUS_IN_PROGRESS], 'warning'),
             'done' => $tab('Completados', [FarmadocBranchTransfer::STATUS_COMPLETED], 'success'),
             'closed' => $tab('Cancelados o rechazados', [FarmadocBranchTransfer::STATUS_CANCELLED, FarmadocBranchTransfer::STATUS_REJECTED], 'danger'),

@@ -102,13 +102,13 @@ it('filtra, busca, ordena y pagina sin salirse de los límites', function (): vo
         ->and(Inventory::summary($rows))->toBe(['products' => 3, 'low' => 1, 'out' => 1, 'units' => 51.0]);
 });
 
-it('la página está en INVENTARIO DIAGNOMOVIL con permiso propio y el cliente protege el token', function (): void {
+it('la página está en INVENTARIO TDG con permiso propio y el cliente protege el token', function (): void {
     $page = file_get_contents(dirname(__DIR__, 2).'/app/Filament/Operations/Pages/InventarioMeneGrande.php');
     $client = file_get_contents(dirname(__DIR__, 2).'/app/Services/Farmadoc/FarmadocMeneGrandeInventoryClient.php');
     $registry = file_get_contents(dirname(__DIR__, 2).'/app/Support/Filament/DepartmentNavigationPermissionRegistry.php');
     $http = file_get_contents(dirname(__DIR__, 2).'/app/Services/Farmadoc/FarmadocMeneGrandeHttp.php');
 
-    expect($page)->toContain("\$navigationGroup = 'INVENTARIO DIAGNOMOVIL'")
+    expect($page)->toContain('$navigationGroup = OperationsPanelNavigationGroups::TDG_INVENTORY')
         ->and($page)->toContain("\$navigationLabel = 'Inventario TDG'")
         ->and($page)->toContain('use SelectsFarmadocBranch;')
         ->and($client)->toContain("['branch_id' => \$branchId]")

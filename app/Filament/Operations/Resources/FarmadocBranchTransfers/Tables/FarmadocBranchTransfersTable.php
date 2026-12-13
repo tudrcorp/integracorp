@@ -106,7 +106,7 @@ final class FarmadocBranchTransfersTable
             ->defaultPaginationPageOption(25)
             ->emptyStateIcon(Heroicon::OutlinedTruck)
             ->emptyStateHeading('Aún no hay traslados')
-            ->emptyStateDescription('Se solicitan desde Inventario TDG con «Trasladar»: elija la sucursal de origen, el destino y los productos.');
+            ->emptyStateDescription('Se solicitan desde Inventario TDG: elija la sucursal de origen, marque los productos y use «Trasladar seleccionados».');
     }
 
     /**

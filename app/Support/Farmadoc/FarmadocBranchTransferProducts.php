@@ -6,7 +6,7 @@ namespace App\Support\Farmadoc;
 
 /**
  * Productos que se pueden trasladar desde una sucursal: los de su inventario con disponible (o que
- * permiten negativo). Sirve al buscador del formulario «Trasladar» de Inventario TDG.
+ * permiten negativo). Sirve a la acción masiva «Trasladar seleccionados» de Inventario TDG.
  */
 final class FarmadocBranchTransferProducts
 {

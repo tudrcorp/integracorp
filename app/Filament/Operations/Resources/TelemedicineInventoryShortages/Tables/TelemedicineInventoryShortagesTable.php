@@ -184,6 +184,7 @@ class TelemedicineInventoryShortagesTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     InventoryShortageActions::markReviewedBulk(),
+                    InventoryShortageActions::syncFarmadocBulk(),
                 ]),
             ])
             ->emptyStateHeading('No hay fallas de inventario')
