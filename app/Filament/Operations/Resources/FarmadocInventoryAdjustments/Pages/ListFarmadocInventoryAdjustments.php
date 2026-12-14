@@ -160,6 +160,10 @@ class ListFarmadocInventoryAdjustments extends ListRecords
                             ->hiddenLabel()
                             ->placeholder('Buscar producto, código o principio activo')
                             ->searchable()
+                            // Filament espera 1 s tras cada tecla por defecto; la búsqueda es en memoria (~20 ms).
+                            ->searchDebounce(250)
+                            ->searchingMessage('Buscando…')
+                            ->noSearchResultsMessage('Ningún producto de esa sucursal coincide.')
                             ->getSearchResultsUsing(fn (Get $get, string $search): array => FarmadocInventoryAdjustmentProducts::search($this->inventory($get('../../branch_id'))['index'], $search))
                             ->getOptionLabelUsing(fn (Get $get, mixed $value): ?string => ($row = $this->row($get('../../branch_id'), $value)) !== null ? FarmadocInventoryAdjustmentProducts::label($row) : null)
                             ->options(fn (Get $get): array => FarmadocInventoryAdjustmentProducts::search($this->inventory($get('../../branch_id'))['index'], ''))
@@ -244,7 +248,7 @@ class ListFarmadocInventoryAdjustments extends ListRecords
             abort(403);
         }
 
-        $branch = FarmadocVisibleBranches::find($this->branches(), $data['branch_id'] ?? null, FarmadocVisibleBranches::PURPOSE_ADJUSTMENTS);
+        $branch = FarmadocVisibleBranches::find($this->branches(fresh: true), $data['branch_id'] ?? null, FarmadocVisibleBranches::PURPOSE_ADJUSTMENTS);
 
         if ($branch === null) {
             Notification::make()->title('Elija otra sucursal')->body('Farmadoc no tiene esa sucursal habilitada para ajustes.')->warning()->send();
@@ -253,7 +257,8 @@ class ListFarmadocInventoryAdjustments extends ListRecords
             return;
         }
 
-        $inventory = $this->inventory($branch['id']);
+        // Al aplicar sí se usa la existencia de ahora (una consulta a Farmadoc si la copia venció).
+        $inventory = $this->inventory($branch['id'], fresh: true);
 
         if ($inventory['index'] === []) {
             Notification::make()->title('No se pudo cargar el inventario')->body($inventory['error'] ?? 'Intente de nuevo en unos segundos.')->danger()->send();
@@ -323,11 +328,18 @@ class ListFarmadocInventoryAdjustments extends ListRecords
     }
 
     /**
+     * Mientras se llena el formulario, la lista vigente o la última conocida (se renueva después de
+     * responder): ninguna interacción espera a Farmadoc. Al aplicar, la vigente.
+     *
      * @return list<array<string, mixed>>
      */
-    private function branches(): array
+    private function branches(bool $fresh = false): array
     {
-        return $this->adjustmentBranches ??= app(FarmadocBranchesClient::class)->list()['branches'];
+        if ($fresh) {
+            return app(FarmadocBranchesClient::class)->list()['branches'];
+        }
+
+        return $this->adjustmentBranches ??= app(FarmadocBranchesClient::class)->listForDisplay()['branches'];
     }
 
     /**
@@ -348,9 +360,12 @@ class ListFarmadocInventoryAdjustments extends ListRecords
     }
 
     /**
+     * Inventario de la sucursal. Para el formulario sale de la copia guardada al instante (si venció
+     * hace poco se usa la última mientras un job la renueva); con $fresh (al aplicar) se exige la vigente.
+     *
      * @return array{rows: list<array<string, mixed>>, index: array<int, array<string, mixed>>, error: string|null}
      */
-    private function inventory(mixed $branchId): array
+    private function inventory(mixed $branchId, bool $fresh = false): array
     {
         $branch = FarmadocVisibleBranches::find($this->branches(), $branchId, FarmadocVisibleBranches::PURPOSE_ADJUSTMENTS);
 
@@ -358,8 +373,13 @@ class ListFarmadocInventoryAdjustments extends ListRecords
             return ['rows' => [], 'index' => [], 'error' => null];
         }
 
+        if ($fresh) {
+            unset($this->branchInventories[$branch['id']]);
+        }
+
         if (! isset($this->branchInventories[$branch['id']])) {
-            $snapshot = app(FarmadocMeneGrandeInventoryClient::class)->snapshot($branch['id']);
+            $client = app(FarmadocMeneGrandeInventoryClient::class);
+            $snapshot = $fresh ? $client->snapshot($branch['id']) : $client->snapshotForDisplay($branch['id']);
             $rows = is_array($snapshot['rows'] ?? null) ? $snapshot['rows'] : [];
 
             $this->branchInventories[$branch['id']] = [
