@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support\Farmadoc;
 
+use Filament\Support\ArrayRecord;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -152,6 +153,52 @@ final class FarmadocMeneGrandeInventory
     }
 
     /**
+     * Fila lista para la tabla de Filament: su llave de registro es el número de inventario.
+     *
+     * Filament identifica cada fila de una tabla con datos propios por el campo
+     * {@see ArrayRecord::getKeyName()} (`__key`). Sin él, numera las filas por su posición
+     * en la página (0, 1, 2…) y la selección masiva no se puede relacionar con el producto.
+     * Se agrega al entregar la página (no al guardar la copia) para que también sirva con
+     * copias del inventario guardadas antes de este cambio.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    public static function asTableRecord(array $row): array
+    {
+        $row[ArrayRecord::getKeyName()] = (string) ($row['key'] ?? $row['inventory_id'] ?? '');
+
+        return $row;
+    }
+
+    /**
+     * Filas marcadas en la tabla: las llaves que manda el navegador son números de inventario.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  array<int|string, mixed>  $keys
+     * @return list<array<string, mixed>>
+     */
+    public static function selectedRows(array $rows, array $keys): array
+    {
+        $wanted = [];
+
+        foreach ($keys as $key) {
+            if (is_int($key) || (is_string($key) && $key !== '')) {
+                $wanted[(string) $key] = true;
+            }
+        }
+
+        if ($wanted === []) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            $rows,
+            static fn (array $row): bool => isset($wanted[(string) ($row['key'] ?? '')]),
+        ));
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $rows
      * @param  array<string, mixed>|null  $filters  tal cual los guarda Filament
      */
@@ -177,7 +224,7 @@ final class FarmadocMeneGrandeInventory
         $page = min(max(1, $page), $lastPage);
 
         return new LengthAwarePaginator(
-            array_slice($sorted, ($page - 1) * $perPage, $perPage),
+            array_map(self::asTableRecord(...), array_slice($sorted, ($page - 1) * $perPage, $perPage)),
             $total,
             $perPage,
             $page,

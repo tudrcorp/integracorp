@@ -180,6 +180,10 @@ Route::get('operations/pedidos-mene-grande/{farmadocTransferOrder}/notas/{number
     ->where('number', 'N[ER]-[0-9]{6,9}')
     ->name('operations.farmadoc-transfer-orders.document');
 
+Route::get('operations/inventario-tdg/bitacora/pdf', App\Http\Controllers\Operations\FarmadocInventoryLogbookPdfController::class)
+    ->middleware(['web', 'auth'])
+    ->name('operations.tdg-inventory.logbook.pdf');
+
 Route::get('operations/export-suppliers-csv', App\Http\Controllers\SupplierExportCsvController::class)
     ->middleware(['web', 'auth'])
     ->name('operations.suppliers.export-csv');

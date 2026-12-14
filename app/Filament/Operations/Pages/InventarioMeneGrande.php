@@ -35,6 +35,7 @@ use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Html;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Schema;
 use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
@@ -191,12 +192,27 @@ class InventarioMeneGrande extends Page implements HasTable
             ->deferFilters(false)
             ->persistFiltersInSession()
             ->persistSearchInSession()
+            // Cada 60 s, solo con la página abierta: un descuento, ajuste o traslado confirmado descarta la
+            // copia de la sucursal ({@see FarmadocMeneGrandeInventoryClient::invalidate()}), así que la
+            // existencia nueva aparece sola. Entre movimientos, sale de la copia (~1 ms).
+            ->poll('60s')
             ->checkIfRecordIsSelectableUsing(fn (array $record): bool => $this->transferableRow($record['product_id'] ?? null) !== null)
             ->selectCurrentPageOnly()
             ->maxSelectableRecords(FarmadocBranchTransferSubmitter::MAX_LINES)
-            ->resolveSelectedRecordsUsing(fn (array $keys): Collection => collect($this->snapshot()['rows'])
-                ->filter(fn (array $row): bool => in_array((string) ($row['key'] ?? ''), array_map('strval', $keys), true))
-                ->values())
+            ->resolveSelectedRecordsUsing(fn (array $keys): Collection => collect(FarmadocMeneGrandeInventory::selectedRows($this->snapshot()['rows'], $keys)))
+            ->recordActions([
+                Action::make('logbook')
+                    ->label('Ver')
+                    ->tooltip('Bitácora del medicamento: recetas, entregas, traslados, pedidos, ajustes y kardex')
+                    ->icon(Heroicon::OutlinedEye)
+                    ->button()
+                    ->size('sm')
+                    ->color('gray')
+                    ->visible(fn (): bool => BitacoraInventarioTdg::canAccess())
+                    ->url(fn (array $record): ?string => ($branchId = $this->currentBranchId()) !== null && FarmadocVisibleBranches::positiveInt($record['inventory_id'] ?? null) !== null
+                        ? BitacoraInventarioTdg::urlFor($branchId, (int) $record['inventory_id'])
+                        : null),
+            ])
             ->toolbarActions([
                 $this->transferBulkAction(),
             ])
@@ -404,15 +420,36 @@ class InventarioMeneGrande extends Page implements HasTable
             ->disabled(fn (): bool => $this->transferProblem() !== null)
             ->tooltip(fn (): ?string => $this->transferProblem())
             ->modalHeading(fn (Collection $records): string => 'Trasladar '.self::productsLabel(count($this->selectedTransferLines($records))))
-            ->modalDescription('Escriba cuánto mueve de cada uno. Farmadoc lo aprueba y el inventario se mueve cuando allá lo completan.')
+            ->modalDescription(fn (Collection $records): string => 'Escriba cuánto mueve de cada uno. Farmadoc lo aprueba y el inventario se mueve cuando allá lo completan.'
+                .(($left = $this->markedCount() - count($this->selectedTransferLines($records))) > 0
+                    ? ' '.($left === 1 ? '1 producto marcado no se incluyó porque ya no tiene' : $left.' productos marcados no se incluyeron porque ya no tienen').' disponible.'
+                    : ''))
             ->modalIcon(Heroicon::OutlinedTruck)
             ->modalIconColor('primary')
             ->modalWidth(Width::FourExtraLarge)
             ->modalSubmitActionLabel('Solicitar traslado')
-            ->fillForm(fn (Collection $records): array => [
-                'destination' => count($options = $this->transferDestinationOptions()) === 1 ? array_key_first($options) : null,
-                'lines' => $this->selectedTransferLines($records),
-            ])
+            ->mountUsing(function (Collection $records, ?Schema $schema, BulkAction $action): void {
+                $lines = $this->selectedTransferLines($records);
+
+                // Nunca una modal vacía: si nada de lo marcado se puede mover, se explica por qué.
+                if ($lines === []) {
+                    Notification::make()
+                        ->title($this->markedCount() === 0 ? 'Marque los productos que quiere trasladar' : 'Lo marcado ya no tiene disponible')
+                        ->body($this->markedCount() === 0
+                            ? 'Use las casillas de la izquierda de la tabla y pulse otra vez «Trasladar seleccionados».'
+                            : 'Pulse «Actualizar» (arriba a la derecha) para ver las existencias de ahora y vuelva a marcar.')
+                        ->warning()
+                        ->send();
+                    $action->cancel();
+
+                    return;
+                }
+
+                $schema?->fill([
+                    'destination' => count($options = $this->transferDestinationOptions()) === 1 ? array_key_first($options) : null,
+                    'lines' => $lines,
+                ]);
+            })
             ->schema([
                 Html::make(fn (): HtmlString => $this->transferRouteHtml()),
                 ToggleButtons::make('destination')
@@ -438,8 +475,10 @@ class InventarioMeneGrande extends Page implements HasTable
                         Html::make(fn (Get $get): HtmlString => $this->transferProductHtml($get('product_id'))),
                         Html::make(fn (Get $get): HtmlString => new HtmlString('<div style="text-align: right; font-weight: 600; font-variant-numeric: tabular-nums">'
                             .e(FarmadocMeneGrandeInventory::quantity((float) ($this->transferableRow($get('product_id'))['available_quantity'] ?? 0))).'</div>')),
+                        // Con etiqueta: en modo tabla Filament la oculta (está el encabezado de la columna);
+                        // en pantallas angostas las celdas se apilan y la etiqueta dice qué escribir.
                         TextInput::make('quantity')
-                            ->hiddenLabel()
+                            ->label('Cantidad a trasladar')
                             ->integer()
                             ->required()
                             ->minValue(1)
@@ -508,7 +547,25 @@ class InventarioMeneGrande extends Page implements HasTable
             $lines[$productId] = ['product_id' => $productId, 'quantity' => null];
         }
 
-        return array_slice(array_values($lines), 0, FarmadocBranchTransferSubmitter::MAX_LINES);
+        // Mismo orden que la tabla (por nombre): el analista encuentra cada producto donde lo dejó.
+        $lines = array_values($lines);
+        usort($lines, fn (array $left, array $right): int => strnatcasecmp(
+            (string) ($this->transferableRow($left['product_id'])['name'] ?? ''),
+            (string) ($this->transferableRow($right['product_id'])['name'] ?? ''),
+        ));
+
+        return array_slice($lines, 0, FarmadocBranchTransferSubmitter::MAX_LINES);
+    }
+
+    /**
+     * Cuántas casillas marcó el analista (aunque alguna ya no exista en el inventario).
+     * Con «selectCurrentPageOnly» Filament siempre manda las llaves marcadas, nunca «todas menos».
+     */
+    private function markedCount(): int
+    {
+        return $this->isTrackingDeselectedTableRecords
+            ? count($this->getSelectedTableRecords())
+            : count(array_unique(array_map('strval', $this->selectedTableRecords)));
     }
 
     private static function productsLabel(int $count): string
