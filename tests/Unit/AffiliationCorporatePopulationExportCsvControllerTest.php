@@ -33,6 +33,22 @@ it('incluye columnas de afiliacion corporativa y afiliado en el export csv de po
         ->toContain("->orderBy('first_name')");
 });
 
+it('incluye estado, ciudad y dirección de la afiliación y la dirección del afiliado', function (): void {
+    $source = file_get_contents(base_path('app/Http/Controllers/AffiliationCorporatePopulationExportCsvController.php'));
+
+    expect($source)
+        ->toContain("'Estado afiliación'")
+        ->toContain("'Ciudad afiliación'")
+        ->toContain("'Dirección afiliación'")
+        ->toContain("'Dirección afiliado'")
+        ->not->toContain("'Dirección',")
+        ->toContain("'state:id,definition', 'city:id,definition'")
+        ->toContain("(string) (\$record->state?->definition ?? '')")
+        ->toContain("(string) (\$record->city?->definition ?? '')")
+        ->toContain("(string) (\$record->address ?? '')")
+        ->toContain("(string) (\$affiliate->address ?? '')");
+});
+
 it('rechaza la descarga csv de poblacion de afiliaciones corporativas cuando el token no existe o expiro', function (): void {
     $controller = new AffiliationCorporatePopulationExportCsvController;
 

@@ -12,6 +12,7 @@ use App\Models\AffiliationCertificateIssue;
 use App\Models\User;
 use App\Services\AffiliationCertificateGeneratorService;
 use App\Support\Affiliations\Certificates\AffiliationCertificateAccess;
+use App\Support\Affiliations\Certificates\CarnetContacts;
 use App\Support\Affiliations\Certificates\CertificateFormat;
 use App\Support\Affiliations\Certificates\CertificatePrintableAffiliates;
 use App\Support\Affiliations\Certificates\IndividualCertificateDocument;
@@ -89,6 +90,7 @@ class CertificateGenerator extends Page
         $this->form->fill([
             'affiliation_id' => $affiliation?->id,
             'carnets' => $affiliation !== null ? self::printableIds($affiliation) : [],
+            'carnet_contacts' => CarnetContacts::forAffiliation($affiliation),
         ]);
     }
 
@@ -128,6 +130,7 @@ class CertificateGenerator extends Page
                                 $affiliation = $state ? self::certifiableQuery()->find((int) $state) : null;
 
                                 $set('carnets', $affiliation !== null ? self::printableIds($affiliation) : []);
+                                $set('carnet_contacts', CarnetContacts::forAffiliation($affiliation));
                                 $this->issueId = null;
                             })
                             ->validationMessages([
@@ -153,6 +156,7 @@ class CertificateGenerator extends Page
                             ->afterStateUpdated(fn () => $this->issueId = null)
                             ->helperText('Si no marca ninguno, se genera solo el certificado.'),
                     ]),
+                CarnetContacts::formSection(fn () => $this->issueId = null),
             ]);
     }
 
@@ -196,7 +200,7 @@ class CertificateGenerator extends Page
         }
 
         try {
-            $issue = $generator->issueIndividual($affiliation, array_values((array) ($data['carnets'] ?? [])), $user);
+            $issue = $generator->issueIndividual($affiliation, array_values((array) ($data['carnets'] ?? [])), $user, (array) ($data['carnet_contacts'] ?? []));
         } catch (InvalidArgumentException $exception) {
             Notification::make()->title('No se pudo generar el certificado')->body($exception->getMessage())->danger()->send();
 

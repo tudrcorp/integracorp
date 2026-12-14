@@ -68,6 +68,8 @@ final class CertificateDocumentData
                 [$in['planId'] ?? null],
                 array_map(static fn (array $carnet): ?int => isset($carnet['planId']) ? (int) $carnet['planId'] : null, $in['carnets']),
             )),
+            // Contactos del reverso, fijados en la emisión (las anteriores a la columna salen con los de siempre).
+            'carnetContacts' => CarnetContacts::resolve($issue->getAttribute('carnet_contacts')),
             // Rutas de archivo, no data URI: ver CertificateAssets.
             'images' => [
                 'logo' => CertificateAssets::staticImage('logo-tu-doctor-en-casa.png'),

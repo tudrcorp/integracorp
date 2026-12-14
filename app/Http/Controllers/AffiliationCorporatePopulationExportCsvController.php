@@ -43,6 +43,9 @@ class AffiliationCorporatePopulationExportCsvController extends Controller
             'Agencia',
             'Correo contratante',
             'Teléfono contratante',
+            'Estado afiliación',
+            'Ciudad afiliación',
+            'Dirección afiliación',
             'Frecuencia de pago',
             'Estatus',
             'Creada el',
@@ -57,7 +60,7 @@ class AffiliationCorporatePopulationExportCsvController extends Controller
             'Sexo',
             'Teléfono afiliado',
             'Correo afiliado',
-            'Dirección',
+            'Dirección afiliado',
             'Condición médica',
             'Fecha de ingreso',
             'Cargo',
@@ -78,7 +81,7 @@ class AffiliationCorporatePopulationExportCsvController extends Controller
             fputcsv($handle, $headers);
 
             AffiliationCorporate::query()
-                ->with(['accountManager', 'agent', 'agency'])
+                ->with(['accountManager', 'agent', 'agency', 'state:id,definition', 'city:id,definition'])
                 ->whereIn('id', $ids)
                 ->orderBy('code')
                 ->lazyById(50)
@@ -172,6 +175,9 @@ class AffiliationCorporatePopulationExportCsvController extends Controller
             self::agencyLabel($record),
             (string) ($record->email ?? ''),
             (string) ($record->phone ?? ''),
+            (string) ($record->state?->definition ?? ''),
+            (string) ($record->city?->definition ?? ''),
+            (string) ($record->address ?? ''),
             (string) ($record->payment_frequency ?? ''),
             (string) ($record->status ?? ''),
             $record->created_at !== null ? $record->created_at->format('d/m/Y H:i') : '',
