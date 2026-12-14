@@ -68,3 +68,16 @@ it('registra Ajustes de Inventario en INVENTARIO TDG con permiso propio, sin edi
         ->and($migration)->toContain("private const PERMISSION_SLUG = 'ajustes-inventario-tdg';")
         ->and($migration)->toContain("->unique('fia_adjustment_number_unique')");
 });
+
+it('la modal de ajuste responde sin esperar a Farmadoc y busca sin el segundo de espera', function (): void {
+    $page = file_get_contents(__DIR__.'/../../app/Filament/Operations/Resources/FarmadocInventoryAdjustments/Pages/ListFarmadocInventoryAdjustments.php');
+
+    expect($page)
+        ->toContain('->searchDebounce(250)')
+        // Al llenar: copia guardada y lista de sucursales sin esperar la red.
+        ->toContain('$fresh ? $client->snapshot($branch[\'id\']) : $client->snapshotForDisplay($branch[\'id\'])')
+        ->toContain("->listForDisplay()['branches']")
+        // Al aplicar: la existencia y las sucursales vigentes.
+        ->toContain('$inventory = $this->inventory($branch[\'id\'], fresh: true);')
+        ->toContain('FarmadocVisibleBranches::find($this->branches(fresh: true),');
+});
