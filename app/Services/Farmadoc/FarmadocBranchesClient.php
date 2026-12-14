@@ -87,6 +87,38 @@ final class FarmadocBranchesClient
     }
 
     /**
+     * Para pantallas de lectura (bitácora de Inventario TDG): responde al instante con la lista vigente
+     * o, si venció, con la última conocida (hasta {@see STALE_CACHE_HOURS} h) y la renueva después de
+     * enviar la respuesta. Solo espera a Farmadoc si nunca hubo lista.
+     *
+     * @return array{origin_name: string|null, branches: list<array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool}>, fetched_at: string|null, stale: bool, error: string|null}
+     */
+    public function listForDisplay(): array
+    {
+        $fresh = $this->cached(self::CACHE_KEY);
+
+        if ($fresh !== null) {
+            return $fresh;
+        }
+
+        $last = $this->cached(self::STALE_CACHE_KEY);
+
+        if ($last === null || $last['branches'] === []) {
+            return $this->list();
+        }
+
+        app()->terminating(function (): void {
+            try {
+                app(self::class)->list();
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        });
+
+        return $last;
+    }
+
+    /**
      * @return array{id: int, name: string, code: string|null, city: string|null, state: string|null, inventory: bool, orders: bool}|null
      */
     public function find(mixed $branchId, string $purpose, bool $refresh = false): ?array

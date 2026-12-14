@@ -30,7 +30,7 @@ use Throwable;
  */
 final class FarmadocInventoryLogbookLoader
 {
-    public const CACHE_SECONDS = 30;
+    public const CACHE_SECONDS = 120;
 
     private const CACHE_KEY = 'farmadoc.inventory-logbook';
 
@@ -58,7 +58,9 @@ final class FarmadocInventoryLogbookLoader
             return null;
         }
 
-        return FarmadocVisibleBranches::find(app(FarmadocBranchesClient::class)->list()['branches'], $id, FarmadocVisibleBranches::PURPOSE_INVENTORY);
+        // Sin esperar a Farmadoc: la lista vigente o la última conocida (se renueva después de responder).
+        // Farmadoc igual valida la sucursal en cada consulta del kardex.
+        return FarmadocVisibleBranches::find(app(FarmadocBranchesClient::class)->listForDisplay()['branches'], $id, FarmadocVisibleBranches::PURPOSE_INVENTORY);
     }
 
     /**
@@ -156,7 +158,17 @@ final class FarmadocInventoryLogbookLoader
         $branchId = (int) $branch['id'];
         $inventory = app(FarmadocMeneGrandeInventoryClient::class);
 
-        $snapshot = $inventory->snapshot($branchId);
+        // La fila de la tabla solo aporta nombre, código, principio activo y lo disponible: sale de la
+        // copia guardada (aunque haya vencido) sin esperar a Farmadoc. La existencia la da el kardex.
+        // Solo «Actualizar», o si nunca hubo copia, espera la copia nueva.
+        $snapshot = $refresh ? null : $inventory->peek($branchId);
+
+        if ($snapshot === null) {
+            $snapshot = $inventory->snapshot($branchId);
+        } elseif (! $inventory->hasFreshCopy($branchId)) {
+            $inventory->queueRefresh($branchId);
+        }
+
         $row = collect($snapshot['rows'])->first(fn (array $item): bool => (int) ($item['inventory_id'] ?? 0) === $inventoryId);
 
         $kardex = null;

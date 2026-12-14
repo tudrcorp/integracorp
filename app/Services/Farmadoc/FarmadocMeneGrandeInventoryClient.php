@@ -218,6 +218,14 @@ final class FarmadocMeneGrandeInventoryClient
         return $this->cached(self::STALE_CACHE_KEY.'.'.$branchId, $branchId) ?? $fresh;
     }
 
+    /**
+     * Si la copia vigente de la sucursal sigue guardada (no venció ni la descartó un movimiento).
+     */
+    public function hasFreshCopy(int $branchId): bool
+    {
+        return $this->cached(self::CACHE_KEY.'.'.$branchId, $branchId) !== null;
+    }
+
     public function isConfigured(): bool
     {
         return $this->http->isConfigured();
