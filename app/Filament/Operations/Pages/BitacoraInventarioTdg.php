@@ -81,8 +81,11 @@ class BitacoraInventarioTdg extends Page
         $inventoryId = FarmadocVisibleBranches::positiveInt($this->inventory);
         $branchId = FarmadocVisibleBranches::positiveInt($this->branch);
 
-        // Ya armada (por ejemplo, al pasar el mouse por «Ver»): se muestra completa sin esqueleto.
+        // Completa de una vez si ya estaba armada, o si llega por navegación del panel (la precarga de
+        // «Ver» al pasar el mouse, o el clic): ahí el botón ya muestra el spinner y armarla aquí ahorra
+        // una segunda petición. Al abrir el enlace directo (recargar, pestaña nueva), esqueleto al instante.
         $this->ready = $inventoryId === null || $branchId === null
+            || request()->hasHeader('X-Livewire-Navigate')
             || FarmadocInventoryLogbookLoader::cached($branchId, $inventoryId) !== null;
     }
 

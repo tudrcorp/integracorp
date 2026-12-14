@@ -128,16 +128,19 @@ it('la bitácora y su PDF exigen el permiso propio y una sucursal habilitada', f
         ->toContain("private const SLUG = 'bitacora-inventario-tdg';");
 });
 
-it('«Ver» muestra un spinner al abrir y precarga la bitácora al pasar el mouse', function (): void {
+it('«Ver» muestra un spinner al abrir y precarga la página completa al pasar el mouse', function (): void {
     $read = fn (string $path): string => file_get_contents(__DIR__.'/../../'.$path);
 
     expect($read('app/Filament/Operations/Pages/InventarioMeneGrande.php'))
         ->toContain('->extraAttributes(fn (array $record): array => $this->logbookButtonAttributes($record))')
+        ->toContain("'wire:navigate.hover' => '',")
         ->toContain("'x-on:click.capture' =>")
         ->toContain("\$el.classList.add('tdg-opening')")
-        ->toContain('$wire.warmLogbook({$inventoryId})')
-        ->toContain("#[Renderless]\n    public function warmLogbook(mixed \$inventoryId): void")
-        ->toContain('if ($inventoryId === null || $branchId === null || ! BitacoraInventarioTdg::canAccess()) {')
+        ->and($read('app/Providers/Filament/OperationsPanelProvider.php'))
+        // Sin esta excepción Filament pone su propio wire:navigate (sin precarga) y gana sobre el nuestro.
+        ->toContain("->spaUrlExceptions(fn (): array => ['*/operations/inventario-tdg/bitacora*'])")
+        ->and($read('app/Filament/Operations/Pages/BitacoraInventarioTdg.php'))
+        ->toContain("request()->hasHeader('X-Livewire-Navigate')")
         ->and($read('resources/views/filament/operations/pages/inventario-mene-grande.blade.php'))
         ->toContain('.tdg-logbook-open.tdg-opening::before')
         ->toContain("document.addEventListener('livewire:navigated', reset);");
@@ -147,7 +150,10 @@ it('la bitácora armada se guarda por versión de sucursal y un movimiento confi
     $read = fn (string $path): string => file_get_contents(__DIR__.'/../../'.$path);
 
     expect($read('app/Support/Farmadoc/FarmadocInventoryLogbookLoader.php'))
-        ->toContain('public const CACHE_SECONDS = 30;')
+        ->toContain('public const CACHE_SECONDS = 120;')
+        // La fila sale de la copia guardada: la bitácora no espera a Farmadoc por ella ni por las sucursales.
+        ->toContain('$snapshot = $refresh ? null : $inventory->peek($branchId);')
+        ->toContain("->listForDisplay()['branches']")
         ->toContain("Cache::lock(\$key.'.lock', 25)->block(20,")
         ->toContain("->kardex(\$inventoryId, \$refresh, 'b'.\$branchId.'v'.\$version)")
         ->toContain("(self::canSeeCosts() ? 'costos' : 'sin-costos')")
@@ -171,4 +177,13 @@ it('la bitácora abre al instante con esqueleto y filtra en el navegador', funct
         ->toContain("url.searchParams.set('tipo', this.kind)")
         ->toContain('x-model="from"')
         ->not->toContain('wire:model.live="from"');
+});
+
+it('el aviso «Actualizando con Farmadoc…» solo aparece mientras se actualiza', function (): void {
+    $view = file_get_contents(__DIR__.'/../../resources/views/filament/operations/pages/bitacora-inventario-tdg.blade.php');
+
+    expect($view)
+        ->toContain('<span wire:loading.inline-flex wire:target="mountAction,refreshLogbook" style="gap: 6px; align-items: center">')
+        // Un display en línea le gana al estilo con que Livewire oculta wire:loading: quedaría fijo.
+        ->not->toMatch('/wire:loading[^>]*style="[^"]*display:/');
 });

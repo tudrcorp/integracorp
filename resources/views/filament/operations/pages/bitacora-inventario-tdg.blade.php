@@ -246,7 +246,8 @@
                     <label>Desde <input type="date" x-model="from" max="{{ now()->toDateString() }}"></label>
                     <label>Hasta <input type="date" x-model="until" max="{{ now()->toDateString() }}"></label>
                     <button type="button" class="tdg-lb-chip" x-show="filtered" x-cloak x-on:click="clear()">Quitar filtros</button>
-                    <span wire:loading wire:target="refreshLogbook" style="display: inline-flex; gap: 6px; align-items: center">
+                    {{-- Sin display en línea: le ganaría al estilo con que Livewire oculta wire:loading. «Actualizar» corre por mountAction. --}}
+                    <span wire:loading.inline-flex wire:target="mountAction,refreshLogbook" style="gap: 6px; align-items: center">
                         <x-filament::loading-indicator class="h-4 w-4" /> Actualizando con Farmadoc…
                     </span>
                 </div>

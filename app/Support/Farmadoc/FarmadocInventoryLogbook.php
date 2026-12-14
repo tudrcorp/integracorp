@@ -172,7 +172,13 @@ final class FarmadocInventoryLogbook
                 'branch_id' => $branchId,
                 'branch_name' => $branchName ?? $kardex['branch_name'] ?? null,
                 'quantity' => isset($kardex['quantity']) ? (float) $kardex['quantity'] : (isset($row['quantity']) ? (float) $row['quantity'] : null),
-                'available' => isset($row['available_quantity']) ? (float) $row['available_quantity'] : null,
+                // La fila puede ser de una copia anterior al último movimiento: lo disponible se corre
+                // en lo mismo que cambió la existencia según el kardex (nunca menos de cero).
+                'available' => isset($row['available_quantity'])
+                    ? (isset($kardex['quantity'], $row['quantity'])
+                        ? max(0.0, round((float) $row['available_quantity'] + (float) $kardex['quantity'] - (float) $row['quantity'], 3))
+                        : (float) $row['available_quantity'])
+                    : null,
                 'reserved' => isset($kardex['reserved_quantity']) ? (float) $kardex['reserved_quantity'] : (isset($row['reserved_quantity']) ? (float) $row['reserved_quantity'] : null),
                 'table_quantity' => isset($row['quantity']) ? (float) $row['quantity'] : null,
             ],

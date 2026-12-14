@@ -48,6 +48,8 @@ class OperationsPanelProvider extends PanelProvider
             ->passwordReset()
             ->profile()
             ->spa()
+            /** La bitácora de Inventario TDG precarga su página al pasar el mouse por «Ver» (wire:navigate.hover propio). */
+            ->spaUrlExceptions(fn (): array => ['*/operations/inventario-tdg/bitacora*'])
             ->colors([
                 'primary' => '#2d89ca',
             ])
