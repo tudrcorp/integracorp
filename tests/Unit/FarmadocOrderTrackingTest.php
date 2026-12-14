@@ -351,3 +351,11 @@ it('la ficha del pedido muestra el código de barras en la sección de medicamen
         ->and($infolist)->toContain("TextEntry::make('barcode')")
         ->and($infolist)->toContain("->label('Código de barras')");
 });
+
+it('«Pedidos a Farmadoc» no aparece en el menú, pero la pantalla sigue con su permiso', function (): void {
+    $resource = file_get_contents(__DIR__.'/../../app/Filament/Operations/Resources/FarmadocOrders/FarmadocOrderResource.php');
+
+    expect($resource)
+        ->toContain("public static function shouldRegisterNavigation(): bool\n    {\n        return false;\n    }")
+        ->toContain('public static function canAccess(): bool');
+});

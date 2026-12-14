@@ -58,6 +58,15 @@ class FarmadocOrderResource extends Resource
             && MedicationInvoiceWizard::userCanSeeInventoryAvailability();
     }
 
+    /**
+     * Fuera del menú lateral a pedido de Operaciones. La pantalla sigue existiendo con su permiso
+     * ({@see canAccess()}): la abren el aviso «Farmadoc aceptó un pedido» y las notas de entrega y recepción.
+     */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
+
     public static function getNavigationBadge(): ?string
     {
         $open = once(fn (): int => FarmadocOrder::query()->open()->count());
