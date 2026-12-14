@@ -15,6 +15,9 @@ use Illuminate\Support\Str;
  *
  * Guarda 30 s la respuesta por producto: abrir la bitácora, filtrar o exportar el PDF no vuelve a
  * consultar Farmadoc cada vez. «Actualizar» en la bitácora la pide de nuevo.
+ *
+ * Un rechazo también se guarda (60 s si es 403/404, 15 s si Farmadoc falló): mientras Farmadoc no
+ * habilite el kardex, cada bitácora no paga una llamada que ya se sabe que no va a responder.
  */
 final class FarmadocInventoryKardexClient
 {
@@ -23,6 +26,10 @@ final class FarmadocInventoryKardexClient
     public const CACHE_SECONDS = 30;
 
     public const LIMIT = 300;
+
+    public const ERROR_CACHE_SECONDS = 60;
+
+    public const FAILURE_CACHE_SECONDS = 15;
 
     private const CACHE_KEY = 'farmadoc.inventory-kardex.';
 
@@ -47,28 +54,50 @@ final class FarmadocInventoryKardexClient
      *     movements: list<array{id: int, type: string, type_label: string, quantity: float, balance_after: float, unit_cost: float|null, batch_number: string|null, expiry_date: string|null, reference: string|null, reference_kind: string|null, notes: string|null, created_by: string|null, created_at: string|null}>
      * }
      *
+     * @param  string  $scope  versión de la sucursal ({@see \App\Support\Farmadoc\FarmadocInventoryLogbookLoader}):
+     *                         un movimiento confirmado la cambia y el kardex guardado deja de servir
+     *
      * @throws FarmadocException con el código HTTP de Farmadoc (403 si no tiene el permiso del kardex)
      */
-    public function kardex(int $inventoryId, bool $refresh = false): array
+    public function kardex(int $inventoryId, bool $refresh = false, string $scope = ''): array
     {
-        $key = self::CACHE_KEY.$inventoryId;
+        $key = self::CACHE_KEY.($scope !== '' ? $scope.'.' : '').$inventoryId;
 
-        if (! $refresh && is_array($cached = Cache::get($key))) {
-            return $cached;
+        if (! $refresh) {
+            if (is_array($cached = Cache::get($key))) {
+                return $cached;
+            }
+
+            if (is_array($failure = Cache::get($key.'.error')) && is_string($failure['message'] ?? null)) {
+                throw new FarmadocException($failure['message'], (int) ($failure['status'] ?? 502));
+            }
         }
 
-        $response = $this->http->send('get', self::PATH.$inventoryId, ['limit' => self::LIMIT], 20);
+        try {
+            $response = $this->http->send('get', self::PATH.$inventoryId, ['limit' => self::LIMIT], 20);
+        } catch (FarmadocException $exception) {
+            Cache::put($key.'.error', ['status' => $exception->getCode() ?: 502, 'message' => $exception->getMessage()], now()->addSeconds(self::FAILURE_CACHE_SECONDS));
+
+            throw $exception;
+        }
 
         if ($response['status'] < 200 || $response['status'] >= 300) {
-            throw new FarmadocException(match ($response['status']) {
+            $message = match ($response['status']) {
                 403 => 'Farmadoc todavía no habilita el kardex para IntegraCorp: en Farmadoc, marque el permiso «kardex-inventario-tdg» en el cliente API de IntegraCorp.',
                 404 => 'Farmadoc ya no tiene ese producto en el inventario de la sucursal.',
                 default => FarmadocMeneGrandeHttp::failureMessage($response['status'], $response['json'], 'Farmadoc no pudo entregar el kardex. Intente de nuevo en unos minutos.'),
-            }, $response['status']);
+            };
+
+            Cache::put($key.'.error', ['status' => $response['status'], 'message' => $message], now()->addSeconds(
+                in_array($response['status'], [403, 404], true) ? self::ERROR_CACHE_SECONDS : self::FAILURE_CACHE_SECONDS,
+            ));
+
+            throw new FarmadocException($message, $response['status']);
         }
 
         $data = self::normalize($response['json']['data'] ?? null, $inventoryId);
         Cache::put($key, $data, now()->addSeconds(self::CACHE_SECONDS));
+        Cache::forget($key.'.error');
 
         return $data;
     }

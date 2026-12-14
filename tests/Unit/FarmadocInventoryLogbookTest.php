@@ -127,3 +127,48 @@ it('la bitácora y su PDF exigen el permiso propio y una sucursal habilitada', f
         ->and($read('database/migrations/2026_12_14_150000_add_tdg_inventory_logbook_permission.php'))
         ->toContain("private const SLUG = 'bitacora-inventario-tdg';");
 });
+
+it('«Ver» muestra un spinner al abrir y precarga la bitácora al pasar el mouse', function (): void {
+    $read = fn (string $path): string => file_get_contents(__DIR__.'/../../'.$path);
+
+    expect($read('app/Filament/Operations/Pages/InventarioMeneGrande.php'))
+        ->toContain('->extraAttributes(fn (array $record): array => $this->logbookButtonAttributes($record))')
+        ->toContain("'x-on:click.capture' =>")
+        ->toContain("\$el.classList.add('tdg-opening')")
+        ->toContain('$wire.warmLogbook({$inventoryId})')
+        ->toContain("#[Renderless]\n    public function warmLogbook(mixed \$inventoryId): void")
+        ->toContain('if ($inventoryId === null || $branchId === null || ! BitacoraInventarioTdg::canAccess()) {')
+        ->and($read('resources/views/filament/operations/pages/inventario-mene-grande.blade.php'))
+        ->toContain('.tdg-logbook-open.tdg-opening::before')
+        ->toContain("document.addEventListener('livewire:navigated', reset);");
+});
+
+it('la bitácora armada se guarda por versión de sucursal y un movimiento confirmado la descarta', function (): void {
+    $read = fn (string $path): string => file_get_contents(__DIR__.'/../../'.$path);
+
+    expect($read('app/Support/Farmadoc/FarmadocInventoryLogbookLoader.php'))
+        ->toContain('public const CACHE_SECONDS = 30;')
+        ->toContain("Cache::lock(\$key.'.lock', 25)->block(20,")
+        ->toContain("->kardex(\$inventoryId, \$refresh, 'b'.\$branchId.'v'.\$version)")
+        ->toContain("(self::canSeeCosts() ? 'costos' : 'sin-costos')")
+        ->and($read('app/Services/Farmadoc/FarmadocMeneGrandeInventoryClient.php'))
+        ->toContain('FarmadocInventoryLogbookLoader::bumpVersion($branchId);')
+        ->and($read('app/Services/Farmadoc/FarmadocInventoryKardexClient.php'))
+        ->toContain("Cache::get(\$key.'.error')")
+        ->toContain('in_array($response[\'status\'], [403, 404], true) ? self::ERROR_CACHE_SECONDS : self::FAILURE_CACHE_SECONDS');
+});
+
+it('la bitácora abre al instante con esqueleto y filtra en el navegador', function (): void {
+    $read = fn (string $path): string => file_get_contents(__DIR__.'/../../'.$path);
+
+    expect($read('app/Filament/Operations/Pages/BitacoraInventarioTdg.php'))
+        ->toContain('FarmadocInventoryLogbookLoader::cached($branchId, $inventoryId) !== null')
+        ->toContain('public function loadLogbook(): void')
+        ->toContain("->alpineClickHandler(\"\\\$dispatch('tdg-logbook-pdf')\")")
+        ->and($read('resources/views/filament/operations/pages/bitacora-inventario-tdg.blade.php'))
+        ->toContain('wire:init="loadLogbook"')
+        ->toContain('x-on:tdg-logbook-pdf.window="pdf()"')
+        ->toContain("url.searchParams.set('tipo', this.kind)")
+        ->toContain('x-model="from"')
+        ->not->toContain('wire:model.live="from"');
+});

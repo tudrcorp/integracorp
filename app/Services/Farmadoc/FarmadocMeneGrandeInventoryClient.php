@@ -6,6 +6,7 @@ namespace App\Services\Farmadoc;
 
 use App\Jobs\RefreshFarmadocInventorySnapshotJob;
 use App\Support\Farmadoc\FarmadocException;
+use App\Support\Farmadoc\FarmadocInventoryLogbookLoader;
 use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -173,6 +174,9 @@ final class FarmadocMeneGrandeInventoryClient
      * las existencias de estas sucursales: se descarta su copia vigente para que la próxima vista de
      * Inventario TDG traiga la existencia de ahora, y se pide una copia nueva en segundo plano. La copia
      * de respaldo se conserva: si Farmadoc no responde, la pantalla sigue mostrando la última conocida.
+     *
+     * También cambia la versión de la sucursal, que deja sin efecto las bitácoras y kardex guardados
+     * de sus productos ({@see FarmadocInventoryLogbookLoader::version()}).
      */
     public function invalidate(?int ...$branchIds): void
     {
@@ -180,6 +184,7 @@ final class FarmadocMeneGrandeInventoryClient
             try {
                 Cache::forget(self::CACHE_KEY.'.'.$branchId);
                 Cache::forget(self::REFRESH_QUEUED_KEY.'.'.$branchId);
+                FarmadocInventoryLogbookLoader::bumpVersion($branchId);
             } catch (Throwable $exception) {
                 report($exception);
             }

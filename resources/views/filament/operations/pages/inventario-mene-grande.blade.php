@@ -17,7 +17,22 @@
         .dark .fi-mg-alert--warn { background: rgb(245 158 11 / 0.1); color: rgb(253 230 138); box-shadow: 0 0 0 1px rgb(245 158 11 / 0.3); }
         .fi-mg-alert--error { background: rgb(255 241 242); color: rgb(159 18 57); box-shadow: 0 0 0 1px rgb(254 205 211); }
         .dark .fi-mg-alert--error { background: rgb(244 63 94 / 0.1); color: rgb(254 205 211); box-shadow: 0 0 0 1px rgb(244 63 94 / 0.3); }
+        /* «Ver» abriendo la bitácora: el ojo se cambia por un spinner y el botón no acepta otro clic. */
+        .tdg-logbook-open.tdg-opening { pointer-events: none; opacity: 0.85; }
+        .tdg-logbook-open.tdg-opening > svg { display: none; }
+        .tdg-logbook-open.tdg-opening::before { content: ''; width: 1rem; height: 1rem; flex-shrink: 0; border-radius: 9999px; border: 2px solid currentColor; border-right-color: transparent; animation: tdg-logbook-spin 0.7s linear infinite; }
+        @keyframes tdg-logbook-spin { to { transform: rotate(360deg); } }
     </style>
+
+    {{-- Al volver atrás (historial o SPA), ningún «Ver» se queda girando. --}}
+    <script>
+        if (! window.tdgLogbookResetBound) {
+            window.tdgLogbookResetBound = true;
+            const reset = () => document.querySelectorAll('.tdg-opening').forEach((el) => { el.classList.remove('tdg-opening'); el.removeAttribute('aria-busy'); });
+            document.addEventListener('livewire:navigated', reset);
+            window.addEventListener('pageshow', reset);
+        }
+    </script>
 
     <div class="flex flex-col gap-4" wire:loading.class="opacity-60" wire:target="refreshInventory,mountAction,branch">
         @include('filament.operations.pages.partials.farmadoc-branch-picker', [
