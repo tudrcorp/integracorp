@@ -1,7 +1,8 @@
 {{-- Guía de uso al pie de la última hoja de carnets (diseño «Voucher Tu Dr en Casa» v6). Tablas de ancho fijo: DomPDF no maneja flex ni grid. --}}
 @php
+    $guidePhone = e(($data['carnetContacts'] ?? \App\Support\Affiliations\Certificates\CarnetContacts::DEFAULTS)['medichat']);
     $steps = [
-        ['1', 'Escríbenos', 'Contacta al <strong style="color:#12293A;">+58 414-200 92 29</strong>.<br>Proporciona la siguiente información: número de cédula, dirección donde te encuentras, teléfono de contacto y tus síntomas.'],
+        ['1', 'Escríbenos', 'Contacta al <strong style="color:#12293A;">'.$guidePhone.'</strong>.<br>Proporciona la siguiente información: número de cédula, dirección donde te encuentras, teléfono de contacto y tus síntomas.'],
         ['2', 'Te evalúa un médico', 'Un médico de guardia revisará tu información y te brindará la atención médica telefónica que necesitas.'],
         ['3', 'Activamos tu plan', 'Activamos los beneficios de tu plan para estabilizarte en caso de ser necesario, y te acompañamos con monitoreo médico hasta el alta.'],
     ];

@@ -11,6 +11,7 @@ use App\Models\AffiliationCertificateIssue;
 use App\Models\AffiliationCorporate;
 use App\Models\User;
 use App\Support\AffiliationCorporates\CorporateAffiliationContractedPlan;
+use App\Support\Affiliations\Certificates\CarnetContacts;
 use App\Support\Affiliations\Certificates\CertificateDeliveryParts;
 use App\Support\Affiliations\Certificates\CertificateDocumentData;
 use App\Support\Affiliations\Certificates\CertificatePdfNotifier;
@@ -76,8 +77,9 @@ final class AffiliationCertificateGeneratorService
 
     /**
      * @param  list<int|string>  $carnetAffiliateIds
+     * @param  array<string, mixed>|null  $carnetContacts  contactos del reverso; null = los guardados en la afiliación
      */
-    public function issueIndividual(Affiliation $affiliation, array $carnetAffiliateIds, User $user): AffiliationCertificateIssue
+    public function issueIndividual(Affiliation $affiliation, array $carnetAffiliateIds, User $user, ?array $carnetContacts = null): AffiliationCertificateIssue
     {
         $affiliation->loadMissing(IndividualCertificateDocument::eagerLoads());
 
@@ -95,24 +97,30 @@ final class AffiliationCertificateGeneratorService
         }
 
         $period = IndividualCertificateDocument::paymentPeriod($affiliation);
+        $contacts = self::carnetContacts($affiliation, $carnetContacts);
 
-        $issue = DB::transaction(fn (): AffiliationCertificateIssue => AffiliationCertificateIssue::query()->create([
-            'verification_key' => CertificateVerificationKey::generate(),
-            'affiliation_type' => AffiliationCertificateIssue::TYPE_INDIVIDUAL,
-            'affiliation_id' => $affiliation->id,
-            'affiliation_code' => (string) $affiliation->code,
-            'plan_name' => $affiliation->plan?->description,
-            ...self::templateColumn($affiliation->plan_id ? (int) $affiliation->plan_id : null),
-            'valid_from' => $period?->start->toDateString(),
-            'valid_until' => $period?->end->toDateString(),
-            'paid_until' => $period?->paidUntil->toDateString(),
-            'current_period_paid' => (bool) $period?->currentIsPaid,
-            'affiliates_count' => max(1, $printable->count()),
-            'carnets_count' => count($carnetIds),
-            'carnet_affiliate_ids' => $carnetIds,
-            'issued_by' => $user->id,
-            'issued_by_name' => $user->name,
-        ]));
+        $issue = DB::transaction(function () use ($affiliation, $period, $printable, $carnetIds, $user, $contacts): AffiliationCertificateIssue {
+            CarnetContacts::rememberOn($affiliation, $contacts);
+
+            return AffiliationCertificateIssue::query()->create([
+                'verification_key' => CertificateVerificationKey::generate(),
+                'affiliation_type' => AffiliationCertificateIssue::TYPE_INDIVIDUAL,
+                'affiliation_id' => $affiliation->id,
+                'affiliation_code' => (string) $affiliation->code,
+                'plan_name' => $affiliation->plan?->description,
+                ...self::templateColumn($affiliation->plan_id ? (int) $affiliation->plan_id : null),
+                'valid_from' => $period?->start->toDateString(),
+                'valid_until' => $period?->end->toDateString(),
+                'paid_until' => $period?->paidUntil->toDateString(),
+                'current_period_paid' => (bool) $period?->currentIsPaid,
+                'affiliates_count' => max(1, $printable->count()),
+                'carnets_count' => count($carnetIds),
+                'carnet_affiliate_ids' => $carnetIds,
+                ...CarnetContacts::issueColumn($contacts),
+                'issued_by' => $user->id,
+                'issued_by_name' => $user->name,
+            ]);
+        });
 
         SecurityAudit::log('AUDIT_AFFILIATION_CERTIFICATE_ISSUED', 'business.affiliations.certificate-generator', [
             'affiliation_certificate_issue_id' => $issue->id,
@@ -126,8 +134,9 @@ final class AffiliationCertificateGeneratorService
 
     /**
      * @param  list<int|string>  $carnetAffiliateIds
+     * @param  array<string, mixed>|null  $carnetContacts  contactos del reverso; null = los guardados en la afiliación
      */
-    public function issueCorporate(AffiliationCorporate $affiliation, array $carnetAffiliateIds, User $user): AffiliationCertificateIssue
+    public function issueCorporate(AffiliationCorporate $affiliation, array $carnetAffiliateIds, User $user, ?array $carnetContacts = null): AffiliationCertificateIssue
     {
         $printable = CorporateCertificateDocument::printableAffiliates($affiliation);
         $allowed = array_flip($printable->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all());
@@ -145,25 +154,31 @@ final class AffiliationCertificateGeneratorService
         $period = CorporateCertificateDocument::paymentPeriod($affiliation);
         $plan = CorporateAffiliationContractedPlan::plan($affiliation);
         $queued = self::estimatedPages($printable->count(), count($carnetIds)) > self::SYNC_MAX_PAGES;
+        $contacts = self::carnetContacts($affiliation, $carnetContacts);
 
-        $issue = DB::transaction(fn (): AffiliationCertificateIssue => AffiliationCertificateIssue::query()->create([
-            'verification_key' => CertificateVerificationKey::generate(),
-            'affiliation_type' => AffiliationCertificateIssue::TYPE_CORPORATE,
-            'affiliation_id' => $affiliation->id,
-            'affiliation_code' => (string) $affiliation->code,
-            'plan_name' => $plan?->description,
-            ...self::templateColumn($plan?->id ? (int) $plan->id : null),
-            'valid_from' => $period?->start->toDateString(),
-            'valid_until' => $period?->end->toDateString(),
-            'paid_until' => $period?->paidUntil->toDateString(),
-            'current_period_paid' => (bool) $period?->currentIsPaid,
-            'affiliates_count' => $printable->count(),
-            'carnets_count' => count($carnetIds),
-            'carnet_affiliate_ids' => $carnetIds,
-            'pdf_status' => $queued ? AffiliationCertificateIssue::PDF_PROCESSING : null,
-            'issued_by' => $user->id,
-            'issued_by_name' => $user->name,
-        ]));
+        $issue = DB::transaction(function () use ($affiliation, $period, $plan, $printable, $carnetIds, $queued, $user, $contacts): AffiliationCertificateIssue {
+            CarnetContacts::rememberOn($affiliation, $contacts);
+
+            return AffiliationCertificateIssue::query()->create([
+                'verification_key' => CertificateVerificationKey::generate(),
+                'affiliation_type' => AffiliationCertificateIssue::TYPE_CORPORATE,
+                'affiliation_id' => $affiliation->id,
+                'affiliation_code' => (string) $affiliation->code,
+                'plan_name' => $plan?->description,
+                ...self::templateColumn($plan?->id ? (int) $plan->id : null),
+                'valid_from' => $period?->start->toDateString(),
+                'valid_until' => $period?->end->toDateString(),
+                'paid_until' => $period?->paidUntil->toDateString(),
+                'current_period_paid' => (bool) $period?->currentIsPaid,
+                'affiliates_count' => $printable->count(),
+                'carnets_count' => count($carnetIds),
+                'carnet_affiliate_ids' => $carnetIds,
+                ...CarnetContacts::issueColumn($contacts),
+                'pdf_status' => $queued ? AffiliationCertificateIssue::PDF_PROCESSING : null,
+                'issued_by' => $user->id,
+                'issued_by_name' => $user->name,
+            ]);
+        });
 
         SecurityAudit::log('AUDIT_AFFILIATION_CERTIFICATE_ISSUED', 'business.affiliation-corporates.certificate-generator', [
             'affiliation_certificate_issue_id' => $issue->id,
@@ -178,6 +193,27 @@ final class AffiliationCertificateGeneratorService
         }
 
         return $issue;
+    }
+
+    /**
+     * Contactos del reverso para esta emisión: los del formulario (validados) o,
+     * si no llegan, los guardados en la afiliación.
+     *
+     * @param  array<string, mixed>|null  $input
+     * @return array{medichat: string, coordination: string, email: string}
+     */
+    private static function carnetContacts(Affiliation|AffiliationCorporate $affiliation, ?array $input): array
+    {
+        if ($input === null) {
+            return CarnetContacts::forAffiliation($affiliation);
+        }
+
+        $errors = CarnetContacts::errors($input);
+        if ($errors !== []) {
+            throw new InvalidArgumentException(implode(' ', $errors));
+        }
+
+        return CarnetContacts::resolve($input);
     }
 
     /**

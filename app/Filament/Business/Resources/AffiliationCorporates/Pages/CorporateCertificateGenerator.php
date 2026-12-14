@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\AffiliationCertificateGeneratorService;
 use App\Support\AffiliationCorporates\CorporateAffiliationContractedPlan;
 use App\Support\Affiliations\Certificates\AffiliationCertificateAccess;
+use App\Support\Affiliations\Certificates\CarnetContacts;
 use App\Support\Affiliations\Certificates\CertificateFormat;
 use App\Support\Affiliations\Certificates\CertificatePrintableAffiliates;
 use App\Support\Affiliations\Certificates\CorporateCertificateDocument;
@@ -92,11 +93,13 @@ class CorporateCertificateGenerator extends Page
         abort_unless(static::canAccess(), 403);
 
         $affiliationId = (int) request()->query('afiliacion', 0);
+        $affiliation = $affiliationId > 0 ? self::certifiableQuery()->find($affiliationId) : null;
 
         $this->form->fill([
-            'affiliation_id' => $affiliationId > 0 && self::certifiableQuery()->whereKey($affiliationId)->exists() ? $affiliationId : null,
+            'affiliation_id' => $affiliation?->id,
             'carnet_mode' => self::MODE_ALL,
             'carnets' => [],
+            'carnet_contacts' => CarnetContacts::forAffiliation($affiliation),
         ]);
     }
 
@@ -132,9 +135,10 @@ class CorporateCertificateGenerator extends Page
                             ->getOptionLabelUsing(fn (mixed $value): ?string => ($affiliation = self::certifiableQuery()->find((int) $value)) ? self::optionLabel($affiliation) : null)
                             ->required()
                             ->live()
-                            ->afterStateUpdated(function (Set $set): void {
+                            ->afterStateUpdated(function (mixed $state, Set $set): void {
                                 $set('carnet_mode', self::MODE_ALL);
                                 $set('carnets', []);
+                                $set('carnet_contacts', CarnetContacts::forAffiliation($state ? self::certifiableQuery()->find((int) $state) : null));
                                 $this->issueId = null;
                             })
                             ->validationMessages(['required' => 'Elija la afiliación que desea certificar.']),
@@ -176,6 +180,7 @@ class CorporateCertificateGenerator extends Page
                             ->visible(fn (Get $get): bool => self::wouldQueue((int) $get('affiliation_id'), (string) $get('carnet_mode'), (array) $get('carnets')))
                             ->content(new HtmlString('<p class="text-sm text-warning-600 dark:text-warning-400">Es un documento grande: se preparará en segundo plano y le llegará una notificación con el enlace de descarga.</p>')),
                     ]),
+                CarnetContacts::formSection(fn () => $this->issueId = null),
             ]);
     }
 
@@ -243,7 +248,7 @@ class CorporateCertificateGenerator extends Page
         };
 
         try {
-            $issue = app(AffiliationCertificateGeneratorService::class)->issueCorporate($affiliation, $carnetIds, $user);
+            $issue = app(AffiliationCertificateGeneratorService::class)->issueCorporate($affiliation, $carnetIds, $user, (array) ($data['carnet_contacts'] ?? []));
         } catch (InvalidArgumentException $exception) {
             Notification::make()->title('No se pudo generar el certificado')->body($exception->getMessage())->danger()->send();
 
