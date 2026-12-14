@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support\Farmadoc;
 
 use App\Models\FarmadocTransferOrder;
+use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
 use App\Services\Farmadoc\FarmadocMeneGrandeOrdersClient;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -84,7 +85,13 @@ final class FarmadocTransferOrderSync
             $attributes['status'] = $status;
         }
 
+        $wasCompleted = $order->status === FarmadocTransferOrder::STATUS_COMPLETED;
         $order->forceFill($attributes)->save();
+
+        // Pedido recibido en la sucursal destino: su existencia cambió.
+        if (! $wasCompleted && $order->status === FarmadocTransferOrder::STATUS_COMPLETED) {
+            app(FarmadocMeneGrandeInventoryClient::class)->invalidate($order->destination_branch_id);
+        }
 
         return $order;
     }

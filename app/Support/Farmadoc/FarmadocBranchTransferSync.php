@@ -6,6 +6,7 @@ namespace App\Support\Farmadoc;
 
 use App\Models\FarmadocBranchTransfer;
 use App\Services\Farmadoc\FarmadocBranchTransfersClient;
+use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
@@ -64,6 +65,11 @@ final class FarmadocBranchTransferSync
         }
 
         $transfer->forceFill($attributes)->save();
+
+        // Al completarse, Farmadoc movió la mercancía: cambian las existencias de origen y destino.
+        if (($attributes['status'] ?? null) === FarmadocBranchTransfer::STATUS_COMPLETED) {
+            app(FarmadocMeneGrandeInventoryClient::class)->invalidate($transfer->origin_branch_id, $transfer->destination_branch_id);
+        }
 
         return $transfer;
     }

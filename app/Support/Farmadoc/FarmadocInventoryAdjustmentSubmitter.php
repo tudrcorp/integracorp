@@ -203,7 +203,7 @@ final class FarmadocInventoryAdjustmentSubmitter
                 'events' => FarmadocBranchTransferSync::withEvent($adjustment->events, FarmadocInventoryAdjustment::STATUS_APPLIED, [now(), 'Farmadoc']),
             ])->save();
 
-            app(FarmadocMeneGrandeInventoryClient::class)->queueRefresh($adjustment->branch_id);
+            app(FarmadocMeneGrandeInventoryClient::class)->invalidate($adjustment->branch_id);
 
             return null;
         } catch (FarmadocException $exception) {

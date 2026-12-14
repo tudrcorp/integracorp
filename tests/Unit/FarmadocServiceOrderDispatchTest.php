@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Jobs\ApplyFarmadocBranchDispatchJob;
+use App\Jobs\RefreshFarmadocInventorySnapshotJob;
 use App\Models\FarmadocBranchDispatch;
 use App\Models\OperationCoordinationService;
 use App\Models\OperationServiceOrder;
@@ -15,6 +16,7 @@ use App\Support\Farmadoc\FarmadocServiceOrderDispatch;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 
 uses(Tests\TestCase::class);
@@ -29,6 +31,8 @@ beforeEach(function (): void {
     }
 
     config(['services.farmadoc.base_url' => 'https://farmadoc.test', 'services.farmadoc.mene_grande_token' => 'token-de-prueba']);
+    // El refresco del inventario que pide un descuento aplicado iría a la cola real (fuera de la transacción).
+    Queue::fake([RefreshFarmadocInventorySnapshotJob::class]);
     DB::beginTransaction();
 
     $this->coordination = OperationCoordinationService::query()->whereNotNull('telemedicine_case_id')->latest('id')->first();
@@ -111,6 +115,9 @@ it('descuenta lo disponible y registra lo que faltó como falla al entregar; rep
     Http::assertSent(fn ($request): bool => $request['reference'] === $dispatch->reference
         && $request['branch_id'] === 990001
         && $request['lines'] === [['inventory_id' => 501, 'product_id' => 9001, 'quantity' => 5, 'line_reference' => (string) $this->medication->getKey()]]);
+
+    // Inventario TDG muestra la existencia nueva sin esperar a que venza la copia de la sucursal.
+    Queue::assertPushed(RefreshFarmadocInventorySnapshotJob::class, 1);
 
     expect($dispatch->refresh()->status)->toBe(FarmadocBranchDispatch::STATUS_APPLIED)
         ->and($this->medication->refresh()->inventory_dispatched_at)->not->toBeNull()

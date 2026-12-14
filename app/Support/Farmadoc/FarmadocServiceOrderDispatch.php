@@ -14,6 +14,7 @@ use App\Models\OperationServiceOrderItem;
 use App\Models\TelemedicineInventoryShortage;
 use App\Models\TelemedicinePatientMedications;
 use App\Services\Farmadoc\FarmadocBranchDispatchClient;
+use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
 use App\Support\Operations\CoordinationServiceQuoteManager;
 use App\Support\Telemedicine\TelemedicineMedicationCoverage;
 use App\Support\Telemedicine\TelemedicinePatientDisplayName;
@@ -255,6 +256,9 @@ final class FarmadocServiceOrderDispatch
                     .self::sourceLabel($locked, $order).': '.implode('; ', $bitacora).'.',
             );
         });
+
+        // La existencia de la sucursal cambió: Inventario TDG la muestra sin esperar a que venza la copia.
+        app(FarmadocMeneGrandeInventoryClient::class)->invalidate((int) $dispatch->farmadoc_branch_id);
     }
 
     public const RETRY_QUEUED = 'queued';

@@ -169,6 +169,26 @@ final class FarmadocMeneGrandeInventoryClient
     }
 
     /**
+     * Un movimiento ya confirmado por Farmadoc (descuento, ajuste, traslado o pedido recibido) cambió
+     * las existencias de estas sucursales: se descarta su copia vigente para que la próxima vista de
+     * Inventario TDG traiga la existencia de ahora, y se pide una copia nueva en segundo plano. La copia
+     * de respaldo se conserva: si Farmadoc no responde, la pantalla sigue mostrando la última conocida.
+     */
+    public function invalidate(?int ...$branchIds): void
+    {
+        foreach (array_unique(array_filter($branchIds, fn (?int $id): bool => $id !== null && $id > 0)) as $branchId) {
+            try {
+                Cache::forget(self::CACHE_KEY.'.'.$branchId);
+                Cache::forget(self::REFRESH_QUEUED_KEY.'.'.$branchId);
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+
+            $this->queueRefresh($branchId);
+        }
+    }
+
+    /**
      * Lo llama el job al terminar: permite encolar el siguiente refresco.
      */
     public function refreshFinished(int $branchId): void

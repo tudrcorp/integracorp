@@ -102,6 +102,42 @@ it('filtra, busca, ordena y pagina sin salirse de los límites', function (): vo
         ->and(Inventory::summary($rows))->toBe(['products' => 3, 'low' => 1, 'out' => 1, 'units' => 51.0]);
 });
 
+it('cada fila de la tabla se identifica por su número de inventario, no por su posición', function (): void {
+    // Sin `__key` Filament numera las filas 0, 1, 2… por página y la selección masiva
+    // («Trasladar seleccionados») no encontraba ningún producto: la modal abría vacía.
+    $rows = Inventory::normalize(meneGrandePayload([
+        ['inventory_id' => 7338, 'name' => 'Acetaminofén', 'quantity' => 2],
+        ['inventory_id' => 7367, 'name' => 'Bisacodilo', 'quantity' => 4],
+        ['inventory_id' => 7297, 'name' => 'Clopidogrel', 'quantity' => 1],
+    ]))['rows'];
+
+    $firstPage = Inventory::paginate($rows, null, null, 1, 10)->items();
+    $keyName = \Filament\Support\ArrayRecord::getKeyName();
+
+    expect(array_column($firstPage, $keyName))->toBe(['7338', '7367', '7297'])
+        // Una copia guardada antes del cambio (sin `__key`) también sale con su número de inventario.
+        ->and(Inventory::asTableRecord(['key' => '55', 'inventory_id' => 55])[$keyName])->toBe('55')
+        // Lo que manda el navegador al marcar: las llaves de las casillas.
+        ->and(array_column(Inventory::selectedRows($rows, ['7367', 7297]), 'name'))->toBe(['Bisacodilo', 'Clopidogrel'])
+        // Posiciones de página (el error anterior), llaves inexistentes o basura: ninguna fila.
+        ->and(Inventory::selectedRows($rows, ['0', '1', '2']))->toBe([])
+        ->and(Inventory::selectedRows($rows, ['99999', '', null, ['x']]))->toBe([])
+        ->and(Inventory::selectedRows($rows, []))->toBe([]);
+});
+
+it('la modal de traslado parte de lo marcado y nunca abre vacía', function (): void {
+    $page = file_get_contents(__DIR__.'/../../app/Filament/Operations/Pages/InventarioMeneGrande.php');
+
+    expect($page)
+        ->toContain('->resolveSelectedRecordsUsing(fn (array $keys): Collection => collect(FarmadocMeneGrandeInventory::selectedRows($this->snapshot()[\'rows\'], $keys)))')
+        ->toContain("'Lo marcado ya no tiene disponible'")
+        ->toContain("'Marque los productos que quiere trasladar'")
+        ->toContain('$action->cancel();')
+        ->toContain("->label('Cantidad a trasladar')")
+        ->toContain('no se incluyó porque ya no tiene')
+        ->not->toContain("in_array((string) (\$row['key'] ?? ''), array_map('strval', \$keys), true)");
+});
+
 it('la página está en INVENTARIO TDG con permiso propio y el cliente protege el token', function (): void {
     $page = file_get_contents(dirname(__DIR__, 2).'/app/Filament/Operations/Pages/InventarioMeneGrande.php');
     $client = file_get_contents(dirname(__DIR__, 2).'/app/Services/Farmadoc/FarmadocMeneGrandeInventoryClient.php');

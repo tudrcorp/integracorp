@@ -164,6 +164,8 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const VIEW_MENE_GRANDE_COSTS = 'ver-costos-mene-grande';
 
+    public const VIEW_TDG_INVENTORY_LOGBOOK = 'bitacora-inventario-tdg';
+
     public const REPORT_MEDICATION_INVOICES = 'reporte-facturas-medicamentos';
 
     public const PRINT_MEDICATION_INVOICES = 'imprimir-facturas-medicamentos';
@@ -415,6 +417,11 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::VIEW_MENE_GRANDE_COSTS => [
                 'name' => 'Inventario TDG: ver los costos (sin este permiso solo se ven existencias y precios de venta)',
+                'group' => OperationsPanelNavigationGroups::TDG_INVENTORY,
+                'modules' => ['OPERACIONES'],
+            ],
+            self::VIEW_TDG_INVENTORY_LOGBOOK => [
+                'name' => 'Inventario TDG: ver la bitácora de cada medicamento (recetas, entregas con paciente y comprobante, traslados, pedidos, ajustes, kardex de Farmadoc) y exportarla en PDF',
                 'group' => OperationsPanelNavigationGroups::TDG_INVENTORY,
                 'modules' => ['OPERACIONES'],
             ],
