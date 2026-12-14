@@ -13,7 +13,6 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Attributes\Url;
 use Throwable;
@@ -44,13 +43,15 @@ class BitacoraInventarioTdg extends Page
     #[Url(as: 'inventario', except: '')]
     public string $inventory = '';
 
-    /** Filtro por tipo de evento ('' = todos). */
+    /** Filtro inicial por tipo de evento ('' = todos); después se filtra en el navegador, sin ir al servidor. */
     #[Url(as: 'tipo', except: '')]
     public string $kind = '';
 
-    public string $from = '';
-
-    public string $until = '';
+    /**
+     * false mientras la bitácora no está armada: la página se muestra al instante con un esqueleto y
+     * la arma en una segunda petición (wire:init). Si ya estaba guardada, abre completa de una vez.
+     */
+    public bool $ready = false;
 
     /** @var array<string, mixed>|null por petición: no viaja en el estado de Livewire */
     private ?array $logbook = null;
@@ -76,6 +77,22 @@ class BitacoraInventarioTdg extends Page
         if (! array_key_exists($this->kind, FarmadocInventoryLogbook::kindOptions())) {
             $this->kind = '';
         }
+
+        $inventoryId = FarmadocVisibleBranches::positiveInt($this->inventory);
+        $branchId = FarmadocVisibleBranches::positiveInt($this->branch);
+
+        // Ya armada (por ejemplo, al pasar el mouse por «Ver»): se muestra completa sin esqueleto.
+        $this->ready = $inventoryId === null || $branchId === null
+            || FarmadocInventoryLogbookLoader::cached($branchId, $inventoryId) !== null;
+    }
+
+    /**
+     * Segunda petición de la carga diferida: arma la bitácora y la muestra.
+     */
+    public function loadLogbook(): void
+    {
+        $this->ready = true;
+        $this->loaded = false;
     }
 
     public function getTitle(): string|Htmlable
@@ -85,6 +102,10 @@ class BitacoraInventarioTdg extends Page
 
     public function getSubheading(): string|Htmlable|null
     {
+        if (! $this->ready) {
+            return 'Cargando la historia del medicamento…';
+        }
+
         $logbook = $this->logbook();
 
         if ($logbook === null) {
@@ -99,6 +120,10 @@ class BitacoraInventarioTdg extends Page
      */
     public function logbook(): ?array
     {
+        if (! $this->ready) {
+            return null;
+        }
+
         if ($this->loaded) {
             return $this->logbook;
         }
@@ -138,32 +163,6 @@ class BitacoraInventarioTdg extends Page
     }
 
     /**
-     * Eventos con los filtros de la pantalla.
-     *
-     * @return list<array<string, mixed>>
-     */
-    public function events(): array
-    {
-        $events = $this->logbook()['events'] ?? [];
-        $from = $this->dateFilter($this->from);
-        $until = $this->dateFilter($this->until)?->endOfDay();
-
-        return array_values(array_filter($events, function (array $event) use ($from, $until): bool {
-            if ($this->kind !== '' && $event['kind'] !== $this->kind) {
-                return false;
-            }
-
-            if (($from !== null || $until !== null) && $event['at'] === null) {
-                return false;
-            }
-
-            $at = $event['at'] !== null ? Carbon::parse($event['at']) : null;
-
-            return ($from === null || $at->gte($from)) && ($until === null || $at->lte($until));
-        }));
-    }
-
-    /**
      * Cuántos eventos hay de cada tipo (para las pestañas del filtro).
      *
      * @return array<string, int>
@@ -179,18 +178,6 @@ class BitacoraInventarioTdg extends Page
         return $counts;
     }
 
-    public function setKind(string $kind): void
-    {
-        $this->kind = array_key_exists($kind, FarmadocInventoryLogbook::kindOptions()) ? $kind : '';
-    }
-
-    public function clearFilters(): void
-    {
-        $this->kind = '';
-        $this->from = '';
-        $this->until = '';
-    }
-
     public function refreshLogbook(): void
     {
         $key = 'tdg-inventory-logbook-refresh:'.auth()->id();
@@ -202,6 +189,7 @@ class BitacoraInventarioTdg extends Page
         }
 
         RateLimiter::hit($key, 60);
+        $this->ready = true;
         $this->refreshNext = true;
         $this->loaded = false;
         $this->logbook();
@@ -223,32 +211,24 @@ class BitacoraInventarioTdg extends Page
                 ->color('gray')
                 ->visible(fn (): bool => $this->logbook() !== null)
                 ->action(fn () => $this->refreshLogbook()),
+            // Los filtros viven en el navegador: el botón le pide a la vista la URL del PDF con los de ese momento.
             Action::make('pdf')
                 ->label('Exportar PDF')
                 ->icon(Heroicon::OutlinedDocumentArrowDown)
                 ->color('primary')
                 ->visible(fn (): bool => $this->logbook() !== null)
-                ->url(fn (): string => route('operations.tdg-inventory.logbook.pdf', array_filter([
-                    'sucursal' => FarmadocVisibleBranches::positiveInt($this->branch),
-                    'inventario' => FarmadocVisibleBranches::positiveInt($this->inventory),
-                    'tipo' => $this->kind !== '' ? $this->kind : null,
-                    'desde' => $this->dateFilter($this->from)?->toDateString(),
-                    'hasta' => $this->dateFilter($this->until)?->toDateString(),
-                ])))
-                ->openUrlInNewTab(),
+                ->alpineClickHandler("\$dispatch('tdg-logbook-pdf')"),
         ];
     }
 
-    private function dateFilter(string $value): ?Carbon
+    /**
+     * URL del PDF sin filtros; la vista le suma los que el analista tenga aplicados.
+     */
+    public function pdfUrl(): string
     {
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
-            return null;
-        }
-
-        try {
-            return Carbon::createFromFormat('Y-m-d', $value)->startOfDay();
-        } catch (Throwable) {
-            return null;
-        }
+        return route('operations.tdg-inventory.logbook.pdf', array_filter([
+            'sucursal' => FarmadocVisibleBranches::positiveInt($this->branch),
+            'inventario' => FarmadocVisibleBranches::positiveInt($this->inventory),
+        ]));
     }
 }

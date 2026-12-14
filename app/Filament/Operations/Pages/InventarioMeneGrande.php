@@ -15,6 +15,7 @@ use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
 use App\Support\Farmadoc\FarmadocBranchTransferProducts;
 use App\Support\Farmadoc\FarmadocBranchTransferSubmitter;
 use App\Support\Farmadoc\FarmadocException;
+use App\Support\Farmadoc\FarmadocInventoryLogbookLoader;
 use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
 use App\Support\Farmadoc\FarmadocVisibleBranches;
 use App\Support\Filament\BusinessFilamentActionAccess;
@@ -56,6 +57,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\HtmlString;
+use Livewire\Attributes\Renderless;
 use Throwable;
 use UnitEnum;
 
@@ -209,6 +211,7 @@ class InventarioMeneGrande extends Page implements HasTable
                     ->size('sm')
                     ->color('gray')
                     ->visible(fn (): bool => BitacoraInventarioTdg::canAccess())
+                    ->extraAttributes(fn (array $record): array => $this->logbookButtonAttributes($record))
                     ->url(fn (array $record): ?string => ($branchId = $this->currentBranchId()) !== null && FarmadocVisibleBranches::positiveInt($record['inventory_id'] ?? null) !== null
                         ? BitacoraInventarioTdg::urlFor($branchId, (int) $record['inventory_id'])
                         : null),
@@ -371,6 +374,71 @@ class InventarioMeneGrande extends Page implements HasTable
     /**
      * @return array<Action>
      */
+    /**
+     * «Ver»: al pulsarlo muestra un spinner hasta que abre la bitácora (un clic con Ctrl/Cmd o Shift
+     * abre otra pestaña y no lo muestra). Al dejar el mouse o el foco un instante sobre el botón, la
+     * bitácora se empieza a armar en el servidor ({@see warmLogbook()}), así que al hacer clic suele
+     * abrir ya lista.
+     *
+     * @param  array<string, mixed>  $record
+     * @return array<string, string>
+     */
+    protected function logbookButtonAttributes(array $record): array
+    {
+        $inventoryId = FarmadocVisibleBranches::positiveInt($record['inventory_id'] ?? null);
+        $branchId = $this->currentBranchId();
+
+        if ($inventoryId === null || $branchId === null) {
+            return [];
+        }
+
+        $warm = "clearTimeout(\$el._tdgWarm); \$el._tdgWarm = setTimeout(() => { window.tdgLogbookWarm ??= {}; if (Date.now() - (window.tdgLogbookWarm['{$branchId}-{$inventoryId}'] || 0) > 25000) { window.tdgLogbookWarm['{$branchId}-{$inventoryId}'] = Date.now(); \$wire.warmLogbook({$inventoryId}) } }, 180)";
+
+        return [
+            'class' => 'tdg-logbook-open',
+            'x-on:click.capture' => "if (! \$event.ctrlKey && ! \$event.metaKey && ! \$event.shiftKey && \$event.button === 0) { \$el.classList.add('tdg-opening'); \$el.setAttribute('aria-busy', 'true') }",
+            'x-on:mouseenter' => $warm,
+            'x-on:focus' => $warm,
+            'x-on:mouseleave' => "clearTimeout(\$el._tdgWarm)",
+            'x-on:blur' => "clearTimeout(\$el._tdgWarm)",
+        ];
+    }
+
+    /**
+     * Arma y guarda la bitácora de un producto antes del clic en «Ver». No vuelve a pintar la tabla; si
+     * algo falla, no avisa: la bitácora se arma de todos modos al abrirla.
+     */
+    #[Renderless]
+    public function warmLogbook(mixed $inventoryId): void
+    {
+        $inventoryId = FarmadocVisibleBranches::positiveInt(is_int($inventoryId) || is_string($inventoryId) ? $inventoryId : null);
+        $branchId = $this->currentBranchId();
+
+        if ($inventoryId === null || $branchId === null || ! BitacoraInventarioTdg::canAccess()) {
+            return;
+        }
+
+        if (FarmadocInventoryLogbookLoader::cached($branchId, $inventoryId) !== null) {
+            return;
+        }
+
+        $limiterKey = 'tdg-inventory-logbook-warm:'.Auth::id();
+
+        if (RateLimiter::tooManyAttempts($limiterKey, 40)) {
+            return;
+        }
+
+        RateLimiter::hit($limiterKey, 60);
+
+        try {
+            if (($branch = FarmadocInventoryLogbookLoader::branch($branchId)) !== null) {
+                FarmadocInventoryLogbookLoader::load($branch, $inventoryId);
+            }
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
     protected function getHeaderActions(): array
     {
         return [

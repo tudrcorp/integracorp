@@ -83,10 +83,79 @@
         .tdg-lb-box img { max-width: min(1100px, 100%); max-height: 80vh; border-radius: 12px; background: #fff; }
         .tdg-lb-box p { color: #fff; font-size: 14px; margin: 0; text-align: center; }
         .tdg-lb-box a, .tdg-lb-box button { color: #fff; font-size: 14px; font-weight: 600; }
+        .tdg-lb-days { display: flex; flex-direction: column; gap: 16px; list-style: none; margin: 0; padding: 0; }
+        .tdg-lb-days > li > ol { display: flex; flex-direction: column; gap: 16px; list-style: none; margin: 0; padding: 0; }
+        .tdg-lb-days .tdg-lb-day { margin-bottom: 10px; }
+        .tdg-lb-sk { border-radius: 10px; background: linear-gradient(90deg, var(--lb-soft) 0%, var(--lb-border) 50%, var(--lb-soft) 100%); background-size: 200% 100%; animation: tdg-lb-sk 1.2s ease-in-out infinite; }
+        @keyframes tdg-lb-sk { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+        @media (prefers-reduced-motion: reduce) { .tdg-lb-sk { animation: none; } }
         @media (max-width: 640px) { .tdg-lb-day { margin-left: 0; } .tdg-lb-event { grid-template-columns: 32px minmax(0, 1fr); } .tdg-lb-dot { width: 32px; height: 32px; } .tdg-lb-event::before { left: 15px; } }
     </style>
 
-    <div class="tdg-lb" x-data="{ box: null }" x-on:keydown.escape.window="box = null">
+    @if (! $this->ready)
+        {{-- Carga diferida: la página aparece al instante y la bitácora llega en la segunda petición. --}}
+        <div class="tdg-lb" wire:init="loadLogbook" aria-busy="true" aria-live="polite">
+            <section class="tdg-lb-card" aria-label="Cargando resumen">
+                <div class="tdg-lb-head">
+                    <div style="display: flex; flex-direction: column; gap: 8px">
+                        <div class="tdg-lb-sk" style="width: 260px; max-width: 60vw; height: 14px"></div>
+                        <div style="display: inline-flex; gap: 8px; align-items: center; font-size: 14px; color: var(--lb-muted)">
+                            <x-filament::loading-indicator class="h-5 w-5" /> Armando la bitácora con el kardex de Farmadoc y lo registrado en IntegraCorp…
+                        </div>
+                    </div>
+                    <div class="tdg-lb-stats">
+                        @foreach (['Existencia', 'Disponible', 'Reservado'] as $label)
+                            <div class="tdg-lb-stat"><span>{{ $label }}</span><div class="tdg-lb-sk" style="height: 24px; margin-top: 4px"></div></div>
+                        @endforeach
+                    </div>
+                </div>
+            </section>
+            <div class="tdg-lb-sk" style="height: 52px; border-radius: 14px"></div>
+            @foreach (range(1, 3) as $i)
+                <div class="tdg-lb-event">
+                    <span class="tdg-lb-dot tdg-lb-sk" aria-hidden="true"></span>
+                    <div class="tdg-lb-card tdg-lb-body">
+                        <div class="tdg-lb-sk" style="width: 45%; height: 16px"></div>
+                        <div class="tdg-lb-sk" style="width: 80%; height: 12px"></div>
+                        <div class="tdg-lb-sk" style="width: 65%; height: 12px"></div>
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @else
+    @php
+        $initialKind = array_key_exists($this->kind, $kindOptions) ? $this->kind : '';
+        $eventDay = fn (array $event): ?string => $event['at'] !== null ? \Illuminate\Support\Carbon::parse($event['at'])->timezone(config('app.timezone'))->toDateString() : null;
+        $index = $logbook === null ? [] : array_map(fn (array $event): array => [$event['kind'], $eventDay($event)], $logbook['events']);
+        $initialEmpty = $initialKind !== '' && ! in_array($initialKind, array_column($index, 0), true);
+    @endphp
+    <div class="tdg-lb"
+        x-data="{
+            box: null,
+            kind: @js($initialKind),
+            from: '',
+            until: '',
+            ev: @js($index),
+            pdfBase: @js($this->pdfUrl()),
+            match(k, d) {
+                if (this.kind !== '' && k !== this.kind) return false;
+                if ((this.from || this.until) && ! d) return false;
+                return (! this.from || d >= this.from) && (! this.until || d <= this.until);
+            },
+            get visible() { return this.ev.filter((e) => this.match(e[0], e[1])).length },
+            get filtered() { return this.kind !== '' || this.from !== '' || this.until !== '' },
+            setKind(k) { this.kind = k; this.$wire.$set('kind', k, false) },
+            clear() { this.from = ''; this.until = ''; this.setKind('') },
+            pdf() {
+                const url = new URL(this.pdfBase, window.location.origin);
+                if (this.kind) url.searchParams.set('tipo', this.kind);
+                if (this.from) url.searchParams.set('desde', this.from);
+                if (this.until) url.searchParams.set('hasta', this.until);
+                window.open(url.toString(), '_blank', 'noopener');
+            },
+        }"
+        x-on:keydown.escape.window="box = null"
+        x-on:tdg-logbook-pdf.window="pdf()">
         @if ($logbook === null)
             <div class="tdg-lb-card tdg-lb-empty">
                 <p style="font-size: 15px; font-weight: 600; color: var(--lb-text)">No se puede mostrar la bitácora</p>
@@ -97,12 +166,20 @@
                 $product = $logbook['product'];
                 $summary = $logbook['summary'];
                 $kardex = $logbook['kardex'];
-                $events = $this->events();
                 $counts = $this->kindCounts();
                 $total = count($logbook['events']);
-                $lastDay = null;
-            @endphp
+                $days = [];
 
+                foreach ($logbook['events'] as $event) {
+                    $label = $event['date'] ?? 'Sin fecha';
+
+                    if ($days === [] || $days[array_key_last($days)]['label'] !== $label) {
+                        $days[] = ['label' => $label, 'events' => []];
+                    }
+
+                    $days[array_key_last($days)]['events'][] = $event;
+                }
+            @endphp
             {{-- Encabezado: qué producto es y cuánto hay hoy. --}}
             <section class="tdg-lb-card" aria-label="Resumen del medicamento">
                 <div class="tdg-lb-head">
@@ -152,13 +229,13 @@
                 </div>
             @endif
 
-            {{-- Filtros: por tipo y por fechas. --}}
+            {{-- Filtros: por tipo y por fechas. Se aplican en el navegador, al instante. --}}
             <section class="tdg-lb-card tdg-lb-filters" aria-label="Filtros">
                 <div class="tdg-lb-chips" role="group" aria-label="Tipo de evento">
-                    <button type="button" class="tdg-lb-chip" aria-pressed="{{ $this->kind === '' ? 'true' : 'false' }}" wire:click="setKind('')">Todo <small>{{ $total }}</small></button>
+                    <button type="button" class="tdg-lb-chip" aria-pressed="{{ $initialKind === '' ? 'true' : 'false' }}" x-bind:aria-pressed="kind === '' ? 'true' : 'false'" x-on:click="setKind('')">Todo <small>{{ $total }}</small></button>
                     @foreach ($kindOptions as $value => $label)
                         @if (($counts[$value] ?? 0) > 0)
-                            <button type="button" class="tdg-lb-chip" aria-pressed="{{ $this->kind === $value ? 'true' : 'false' }}" wire:click="setKind('{{ $value }}')">
+                            <button type="button" class="tdg-lb-chip" aria-pressed="{{ $initialKind === $value ? 'true' : 'false' }}" x-bind:aria-pressed="kind === @js($value) ? 'true' : 'false'" x-on:click="setKind(@js($value))">
                                 <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 999px; background: {{ $kindStyle[$value]['color'] }}"></span>
                                 {{ $label }} <small>{{ $counts[$value] }}</small>
                             </button>
@@ -166,96 +243,99 @@
                     @endforeach
                 </div>
                 <div class="tdg-lb-dates">
-                    <label>Desde <input type="date" wire:model.live="from" max="{{ now()->toDateString() }}"></label>
-                    <label>Hasta <input type="date" wire:model.live="until" max="{{ now()->toDateString() }}"></label>
-                    @if ($this->kind !== '' || $this->from !== '' || $this->until !== '')
-                        <button type="button" class="tdg-lb-chip" wire:click="clearFilters">Quitar filtros</button>
-                    @endif
-                    <span wire:loading wire:target="setKind,clearFilters,from,until,refreshLogbook" style="display: inline-flex; gap: 6px; align-items: center">
-                        <x-filament::loading-indicator class="h-4 w-4" /> Cargando…
+                    <label>Desde <input type="date" x-model="from" max="{{ now()->toDateString() }}"></label>
+                    <label>Hasta <input type="date" x-model="until" max="{{ now()->toDateString() }}"></label>
+                    <button type="button" class="tdg-lb-chip" x-show="filtered" x-cloak x-on:click="clear()">Quitar filtros</button>
+                    <span wire:loading wire:target="refreshLogbook" style="display: inline-flex; gap: 6px; align-items: center">
+                        <x-filament::loading-indicator class="h-4 w-4" /> Actualizando con Farmadoc…
                     </span>
                 </div>
             </section>
 
-            {{-- Línea de tiempo. --}}
-            @if ($events === [])
-                <div class="tdg-lb-card tdg-lb-empty">
-                    {{ $total === 0 ? 'Este medicamento todavía no tiene movimientos registrados.' : 'No hay eventos con estos filtros.' }}
-                </div>
+            {{-- Línea de tiempo, agrupada por día. --}}
+            @if ($total === 0)
+                <div class="tdg-lb-card tdg-lb-empty">Este medicamento todavía no tiene movimientos registrados.</div>
             @else
-                <ol style="display: flex; flex-direction: column; gap: 16px; list-style: none; margin: 0; padding: 0" aria-label="Historia del medicamento">
-                    @foreach ($events as $event)
-                        @php($style = $kindStyle[$event['kind']] ?? $kindStyle[Logbook::KIND_OTHER])
-                        @if ($event['date'] !== $lastDay)
-                            @php($lastDay = $event['date'])
-                            <li class="tdg-lb-day" aria-hidden="true">{{ $event['date'] ?? 'Sin fecha' }}</li>
-                        @endif
-                        <li class="tdg-lb-event" wire:key="lb-{{ $event['id'] }}">
-                            <span class="tdg-lb-dot" style="background: {{ $style['color'] }}" aria-hidden="true">
-                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{!! $style['icon'] !!}</svg>
-                            </span>
-                            <article class="tdg-lb-card tdg-lb-body">
-                                <div class="tdg-lb-top">
-                                    <div style="min-width: 0">
-                                        <h3>{{ $event['title'] }}</h3>
-                                        <div class="tdg-lb-ref">{{ $event['time'] }}@if ($event['subtitle']) · {{ $event['subtitle'] }}@endif</div>
-                                    </div>
-                                    <div class="tdg-lb-qty">
-                                        @if ($event['quantity'] !== null)
-                                            <b class="{{ $event['quantity'] >= 0 ? 'in' : 'out' }}">{{ Logbook::signed((float) $event['quantity']) }}</b>
-                                            <span>Queda {{ Logbook::quantity((float) $event['balance']) }}</span>
-                                        @elseif ($event['pending'] !== null)
-                                            <b class="none">{{ Logbook::signed((float) $event['pending']) }}</b>
-                                            <span>sin movimiento en el kardex</span>
-                                        @else
-                                            <b class="none">No mueve existencia</b>
+                <div class="tdg-lb-card tdg-lb-empty" x-show="visible === 0" @if (! $initialEmpty) style="display: none" @endif>
+                    No hay eventos con estos filtros. <button type="button" class="tdg-lb-chip" style="margin-left: 6px" x-on:click="clear()">Quitar filtros</button>
+                </div>
+                <ol class="tdg-lb-days" aria-label="Historia del medicamento">
+                    @foreach ($days as $day)
+                        @php($dayIndex = array_map(fn (array $event): array => [$event['kind'], $eventDay($event)], $day['events']))
+                        <li wire:key="lb-day-{{ $loop->index }}-{{ $day['label'] }}" x-show="@js($dayIndex).some((e) => match(e[0], e[1]))" @if ($initialKind !== '' && ! in_array($initialKind, array_column($dayIndex, 0), true)) style="display: none" @endif>
+                            <div class="tdg-lb-day" aria-hidden="true">{{ $day['label'] }}</div>
+                            <ol>
+                            @foreach ($day['events'] as $event)
+                                @php($style = $kindStyle[$event['kind']] ?? $kindStyle[Logbook::KIND_OTHER])
+                                <li class="tdg-lb-event" wire:key="lb-{{ $event['id'] }}" x-show="match(@js($event['kind']), @js($eventDay($event)))" @if ($initialKind !== '' && $event['kind'] !== $initialKind) style="display: none" @endif>
+                                    <span class="tdg-lb-dot" style="background: {{ $style['color'] }}" aria-hidden="true">
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{!! $style['icon'] !!}</svg>
+                                    </span>
+                                    <article class="tdg-lb-card tdg-lb-body">
+                                        <div class="tdg-lb-top">
+                                            <div style="min-width: 0">
+                                                <h3>{{ $event['title'] }}</h3>
+                                                <div class="tdg-lb-ref">{{ $event['time'] }}@if ($event['subtitle']) · {{ $event['subtitle'] }}@endif</div>
+                                            </div>
+                                            <div class="tdg-lb-qty">
+                                                @if ($event['quantity'] !== null)
+                                                    <b class="{{ $event['quantity'] >= 0 ? 'in' : 'out' }}">{{ Logbook::signed((float) $event['quantity']) }}</b>
+                                                    <span>Queda {{ Logbook::quantity((float) $event['balance']) }}</span>
+                                                @elseif ($event['pending'] !== null)
+                                                    <b class="none">{{ Logbook::signed((float) $event['pending']) }}</b>
+                                                    <span>sin movimiento en el kardex</span>
+                                                @else
+                                                    <b class="none">No mueve existencia</b>
+                                                @endif
+                                            </div>
+                                        </div>
+
+                                        <div class="tdg-lb-badges">
+                                            <span class="tdg-lb-badge" style="color: {{ $style['color'] }}">{{ $event['kind_label'] }}</span>
+                                            <span class="tdg-lb-badge">{{ $sourceLabel[$event['source']] ?? $event['source'] }}</span>
+                                        </div>
+
+                                        @if ($event['flag'])
+                                            <div class="tdg-lb-flag" role="note">⚠️ {{ $event['flag'] }}</div>
                                         @endif
-                                    </div>
-                                </div>
 
-                                <div class="tdg-lb-badges">
-                                    <span class="tdg-lb-badge" style="color: {{ $style['color'] }}">{{ $event['kind_label'] }}</span>
-                                    <span class="tdg-lb-badge">{{ $sourceLabel[$event['source']] ?? $event['source'] }}</span>
-                                </div>
+                                        @if ($event['details'] !== [])
+                                            <dl class="tdg-lb-details">
+                                                @foreach ($event['details'] as $label => $value)
+                                                    <div><dt>{{ $label }}</dt><dd>{{ $value }}</dd></div>
+                                                @endforeach
+                                            </dl>
+                                        @endif
 
-                                @if ($event['flag'])
-                                    <div class="tdg-lb-flag" role="note">⚠️ {{ $event['flag'] }}</div>
-                                @endif
+                                        @if ($event['proofs'] !== [])
+                                            <div class="tdg-lb-proofs" aria-label="Comprobantes de entrega">
+                                                @foreach ($event['proofs'] as $proof)
+                                                    @if ($proof['is_image'] && $proof['url'])
+                                                        <button type="button" class="tdg-lb-proof" x-on:click="box = @js(['src' => $proof['url'], 'title' => $proof['name'].($proof['uploaded_at'] ? ' · '.$proof['uploaded_at'] : '').($proof['uploaded_by'] ? ' · '.$proof['uploaded_by'] : '')])">
+                                                            <img src="{{ $proof['url'] }}" alt="{{ $proof['name'] }}" loading="lazy">
+                                                            <span>{{ $proof['name'] }}<small>{{ $proof['uploaded_at'] }}@if ($proof['uploaded_by']) · {{ $proof['uploaded_by'] }}@endif</small><small>Toque para ampliar</small></span>
+                                                        </button>
+                                                    @elseif ($proof['url'])
+                                                        <a class="tdg-lb-proof" href="{{ $proof['url'] }}" target="_blank" rel="noopener">
+                                                            <span class="file">{{ $proof['type'] ?? 'DOC' }}</span>
+                                                            <span>{{ $proof['name'] }}<small>{{ $proof['uploaded_at'] }}@if ($proof['uploaded_by']) · {{ $proof['uploaded_by'] }}@endif</small><small>Abrir documento</small></span>
+                                                        </a>
+                                                    @endif
+                                                @endforeach
+                                            </div>
+                                        @endif
 
-                                @if ($event['details'] !== [])
-                                    <dl class="tdg-lb-details">
-                                        @foreach ($event['details'] as $label => $value)
-                                            <div><dt>{{ $label }}</dt><dd>{{ $value }}</dd></div>
-                                        @endforeach
-                                    </dl>
-                                @endif
-
-                                @if ($event['proofs'] !== [])
-                                    <div class="tdg-lb-proofs" aria-label="Comprobantes de entrega">
-                                        @foreach ($event['proofs'] as $proof)
-                                            @if ($proof['is_image'] && $proof['url'])
-                                                <button type="button" class="tdg-lb-proof" x-on:click="box = @js(['src' => $proof['url'], 'title' => $proof['name'].($proof['uploaded_at'] ? ' · '.$proof['uploaded_at'] : '').($proof['uploaded_by'] ? ' · '.$proof['uploaded_by'] : '')])">
-                                                    <img src="{{ $proof['url'] }}" alt="{{ $proof['name'] }}" loading="lazy">
-                                                    <span>{{ $proof['name'] }}<small>{{ $proof['uploaded_at'] }}@if ($proof['uploaded_by']) · {{ $proof['uploaded_by'] }}@endif</small><small>Toque para ampliar</small></span>
-                                                </button>
-                                            @elseif ($proof['url'])
-                                                <a class="tdg-lb-proof" href="{{ $proof['url'] }}" target="_blank" rel="noopener">
-                                                    <span class="file">{{ $proof['type'] ?? 'DOC' }}</span>
-                                                    <span>{{ $proof['name'] }}<small>{{ $proof['uploaded_at'] }}@if ($proof['uploaded_by']) · {{ $proof['uploaded_by'] }}@endif</small><small>Abrir documento</small></span>
-                                                </a>
-                                            @endif
-                                        @endforeach
-                                    </div>
-                                @endif
-
-                                @if ($event['links'] !== [])
-                                    <div class="tdg-lb-links">
-                                        @foreach ($event['links'] as $link)
-                                            <a href="{{ $link['url'] }}" target="_blank" rel="noopener">{{ $link['label'] }} ↗</a>
-                                        @endforeach
-                                    </div>
-                                @endif
-                            </article>
+                                        @if ($event['links'] !== [])
+                                            <div class="tdg-lb-links">
+                                                @foreach ($event['links'] as $link)
+                                                    <a href="{{ $link['url'] }}" target="_blank" rel="noopener">{{ $link['label'] }} ↗</a>
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                    </article>
+                                </li>
+                            @endforeach
+                            </ol>
                         </li>
                     @endforeach
                 </ol>
@@ -279,4 +359,5 @@
             </div>
         </template>
     </div>
+    @endif
 </x-filament-panels::page>
