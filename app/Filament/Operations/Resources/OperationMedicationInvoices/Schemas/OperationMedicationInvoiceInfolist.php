@@ -220,6 +220,7 @@ class OperationMedicationInvoiceInfolist
                                                 'FACTURADA' => 'Facturada',
                                                 'FACTURADA_REVERTIDA' => 'Marca de facturada quitada',
                                                 'IMPRESA' => 'Enviada a imprimir',
+                                                'FECHA_EMISION_CAMBIADA' => 'Fecha de emisión',
                                                 default => $state,
                                             })
                                             ->color(fn (string $state): string => match ($state) {
@@ -234,6 +235,7 @@ class OperationMedicationInvoiceInfolist
                                                 'FACTURADA' => 'info',
                                                 'FACTURADA_REVERTIDA' => 'warning',
                                                 'IMPRESA' => 'gray',
+                                                'FECHA_EMISION_CAMBIADA' => 'warning',
                                                 default => 'gray',
                                             })
                                             ->columnSpan(1),

@@ -150,6 +150,8 @@ final class BusinessFilamentActionPermissionRegistry
 
     public const MARK_MEDICATION_INVOICE_INVOICED = 'marcar-facturada-factura-medicamentos';
 
+    public const CHANGE_MEDICATION_INVOICE_ISSUE_DATE = 'cambiar-fecha-emision-factura-medicamentos';
+
     public const SET_TELEMEDICINE_CASE_CLAIM_NUMBER = 'registrar-siniestro-caso';
 
     public const MANAGE_MEDICATION_FAILURES = 'gestionar-fallas-medicamentos';
@@ -367,6 +369,11 @@ final class BusinessFilamentActionPermissionRegistry
             ],
             self::CHANGE_MEDICATION_INVOICE_PAYER => [
                 'name' => 'Facturas a pacientes: cambiar a nombre de quién va (paciente o grupo corporativo), una o varias',
+                'group' => 'COORDINACIÓN DE SERVICIOS',
+                'modules' => ['OPERACIONES'],
+            ],
+            self::CHANGE_MEDICATION_INVOICE_ISSUE_DATE => [
+                'name' => 'Facturas a pacientes: cambiar la fecha de emisión (pendientes por cobrar con N.º de siniestro; recalcula los Bs.), una o varias',
                 'group' => 'COORDINACIÓN DE SERVICIOS',
                 'modules' => ['OPERACIONES'],
             ],

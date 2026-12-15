@@ -36,6 +36,9 @@ class OperationMedicationInvoiceEvent extends Model
     /** Se quitó la marca de facturada (vuelve a PENDIENTE POR COBRAR). */
     public const EVENT_INVOICED_REVERTED = 'FACTURADA_REVERTIDA';
 
+    /** Se cambió la fecha de emisión (y los Bs. con la tasa BCV de esa fecha). */
+    public const EVENT_ISSUE_DATE_CHANGED = 'FECHA_EMISION_CAMBIADA';
+
     /** Se envió a imprimir en un lote desde la tabla de facturas. */
     public const EVENT_PRINTED = 'IMPRESA';
 

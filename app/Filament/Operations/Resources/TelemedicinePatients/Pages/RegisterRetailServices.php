@@ -33,6 +33,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Panel;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
@@ -365,15 +366,49 @@ class RegisterRetailServices extends Page
     private function medicationsSection(): Section
     {
         $hasItems = fn (Get $get): bool => collect((array) $get('medications'))->contains(fn (mixed $row): bool => filled(data_get($row, 'name')));
-        $branch = fn (Get $get): mixed => $get('../../medications_branch_id');
+        $fromTdg = fn (Get $get): bool => $get('medications_source') !== RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER;
+        // Con «Otro proveedor» no hay sucursal: la búsqueda solo ofrece agregar lo escrito y no hay precio de Farmadoc.
+        $branch = fn (Get $get): mixed => $get('../../medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER ? null : $get('../../medications_branch_id');
         $reference = fn (Get $get): ?float => RetailFarmadocMedications::referencePrice($branch($get), $get('name'));
 
         return Section::make('Medicamentos')
-            ->description('Busque en el Inventario TDG por código de barras, nombre o principio activo; si no está, agréguelo a mano. Al registrar se crea la cotización. No descuenta existencia.')
+            ->description(fn (Get $get): string => $fromTdg($get)
+                ? 'Busque en el Inventario TDG por código de barras, nombre o principio activo; si no está, agréguelo a mano. Al registrar se crea la cotización. No descuenta existencia.'
+                : 'Los surte otro proveedor: escriba cada medicamento con su costo. No salen del Inventario TDG ni se registran fallas de inventario.')
             ->icon(Heroicon::OutlinedEyeDropper)
             ->columnSpanFull()
             ->schema([
+                ToggleButtons::make('medications_source')
+                    ->label('¿De dónde salen los medicamentos?')
+                    ->options([
+                        RetailServiceRegistration::MEDICATIONS_FROM_TDG => 'Inventario TDG',
+                        RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER => 'Otro proveedor',
+                    ])
+                    ->icons([
+                        RetailServiceRegistration::MEDICATIONS_FROM_TDG => Heroicon::OutlinedArchiveBox,
+                        RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER => Heroicon::OutlinedBuildingStorefront,
+                    ])
+                    ->inline()
+                    ->required()
+                    ->live()
+                    ->afterStateUpdated(function (Set $set, Get $get, mixed $state): void {
+                        if ($state !== RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER) {
+                            return;
+                        }
+
+                        // Lo elegido del Inventario TDG no aplica a otro proveedor; lo escrito a mano se conserva.
+                        $rows = (array) $get('medications');
+
+                        foreach ($rows as $key => $row) {
+                            if (RetailFarmadocMedications::pick(data_get($row, 'name')) !== null) {
+                                $rows[$key]['name'] = null;
+                            }
+                        }
+
+                        $set('medications', $rows);
+                    }),
                 Select::make('medications_branch_id')
+                    ->visible($fromTdg)
                     ->label('Sucursal del Inventario TDG')
                     ->placeholder('Elija la sucursal')
                     ->options(fn (): array => RetailFarmadocMedications::branchOptions())
@@ -397,7 +432,7 @@ class RegisterRetailServices extends Page
                 Placeholder::make('medications_inventory_notice')
                     ->hiddenLabel()
                     ->content(fn (Get $get): ?string => RetailFarmadocMedications::notice($get('medications_branch_id')))
-                    ->visible(fn (Get $get): bool => RetailFarmadocMedications::notice($get('medications_branch_id')) !== null),
+                    ->visible(fn (Get $get): bool => $fromTdg($get) && RetailFarmadocMedications::notice($get('medications_branch_id')) !== null),
                 // Una tarjeta por medicamento que se reacomoda con el ancho: medicamento, cantidad, costo y
                 // utilidad en una línea; duración e indicaciones debajo. Venta y totales van en el resumen.
                 Repeater::make('medications')
@@ -411,16 +446,16 @@ class RegisterRetailServices extends Page
                     ->schema([
                         Select::make('name')
                             ->label('Medicamento')
-                            ->placeholder('Código de barras, nombre o principio activo')
+                            ->placeholder(fn (Get $get): string => $branch($get) === null && $get('../../medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER ? 'Escriba el nombre del medicamento' : 'Código de barras, nombre o principio activo')
                             ->options(fn (Get $get): array => RetailFarmadocMedications::options($branch($get)))
                             ->getSearchResultsUsing(fn (string $search, Get $get): array => RetailFarmadocMedications::search($branch($get), $search))
                             ->getOptionLabelUsing(fn (mixed $value, Get $get): ?string => RetailFarmadocMedications::label($branch($get), $value))
                             ->searchable()
                             ->preload()
                             ->searchDebounce(250)
-                            ->searchPrompt('Escriba el código de barras, el nombre o el principio activo')
+                            ->searchPrompt(fn (Get $get): string => $get('../../medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER ? 'Escriba el nombre del medicamento (mínimo 3 letras) y elija «➕ Agregar»' : 'Escriba el código de barras, el nombre o el principio activo')
                             ->searchingMessage('Buscando…')
-                            ->noSearchResultsMessage('No está en el inventario. Escriba al menos 3 letras para agregarlo a mano.')
+                            ->noSearchResultsMessage(fn (Get $get): string => $get('../../medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER ? 'Escriba al menos 3 letras para agregarlo.' : 'No está en el inventario. Escriba al menos 3 letras para agregarlo a mano.')
                             ->required()
                             ->validationAttribute('medicamento')
                             ->live()
@@ -448,6 +483,7 @@ class RegisterRetailServices extends Page
                             ->helperText(fn (Get $get): ?string => match (true) {
                                 ! filled($get('name')) => null,
                                 $reference($get) !== null => 'En blanco se usa el precio de Farmadoc.',
+                                $get('../../medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER => 'Costo del proveedor: obligatorio.',
                                 default => 'Sin precio en Farmadoc: escríbalo.',
                             })
                             ->required(fn (Get $get): bool => filled($get('name')) && $reference($get) === null)
@@ -494,10 +530,12 @@ class RegisterRetailServices extends Page
                         .collect(RetailFarmadocMedications::stockWarnings($get('medications_branch_id'), $get('medications')))->map(fn (string $warning): string => e($warning))->implode(' ')
                         .' Puede registrarlo igual: no se descuenta del inventario y queda en Fallas de inventario.</div>'
                     ))
-                    ->visible(fn (Get $get): bool => RetailFarmadocMedications::stockWarnings($get('medications_branch_id'), $get('medications')) !== []),
+                    ->visible(fn (Get $get): bool => $fromTdg($get) && RetailFarmadocMedications::stockWarnings($get('medications_branch_id'), $get('medications')) !== []),
                 $this->providerSelect('medications_provider', 'MEDICAMENTOS')
                     ->label('Proveedor de los medicamentos')
-                    ->helperText(fn (Get $get): ?string => $this->providerHelper($get('medications_provider'), 'Con un proveedor jurídico (empresa) se crea la cotización al registrar.'))
+                    ->helperText(fn (Get $get): ?string => $this->providerHelper($get('medications_provider'), $fromTdg($get)
+                        ? 'Con un proveedor jurídico (empresa) se crea la cotización al registrar.'
+                        : 'El proveedor que surte los medicamentos. Con un proveedor jurídico (empresa) se crea la cotización al registrar.'))
                     ->visible($hasItems)
                     ->required($hasItems),
             ]);
@@ -900,6 +938,7 @@ class RegisterRetailServices extends Page
             'specialists' => [],
             'medications' => [],
             'medications_branch_id' => RetailFarmadocMedications::defaultBranch(),
+            'medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_TDG,
             'service_prices' => [],
             'invoice_payer' => $this->payerChoices()['corporate_unavailable_reason'] === null
                 ? OperationMedicationInvoice::PAYER_CORPORATE
@@ -943,11 +982,19 @@ class RegisterRetailServices extends Page
     }
 
     /**
+     * Sucursal del Inventario TDG de la que salen los medicamentos; null si los surte otro proveedor.
+     */
+    private function medicationsBranch(Get $get): mixed
+    {
+        return $get('medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER ? null : $get('medications_branch_id');
+    }
+
+    /**
      * Totales de los medicamentos en USD y Bs a la tasa BCV del día.
      */
     private function medicationTotals(Get $get): HtmlString
     {
-        $branchId = $get('medications_branch_id');
+        $branchId = $this->medicationsBranch($get);
         $count = 0;
         $units = 0;
         $cost = 0.0;
@@ -1031,7 +1078,7 @@ class RegisterRetailServices extends Page
 
                 $items++;
                 $line = $category === 'medications'
-                    ? RetailServiceQuote::line(data_get($row, 'unit_cost'), RetailFarmadocMedications::referencePrice($get('medications_branch_id'), data_get($row, 'name')), data_get($row, 'profit_percentage'), data_get($row, 'quantity'), null)
+                    ? RetailServiceQuote::line(data_get($row, 'unit_cost'), RetailFarmadocMedications::referencePrice($this->medicationsBranch($get), data_get($row, 'name')), data_get($row, 'profit_percentage'), data_get($row, 'quantity'), null)
                     : RetailServiceQuote::line(data_get($row, 'unit_cost'), null, data_get($row, 'profit_percentage'), 1, null);
                 $total = $total === null || $line['total'] === null ? null : $total + $line['total'];
             }

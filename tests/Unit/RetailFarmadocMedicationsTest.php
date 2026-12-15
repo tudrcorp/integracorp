@@ -476,3 +476,72 @@ it('sin proveedor jurídico no pide costo; con proveedor jurídico sí, ítem po
     expect($input['services'][0]['pricing'])->toBe(['unit_cost' => 10.0, 'percentage' => 5.0])
         ->and($input['quote'])->toMatchArray(['invoice' => null, 'bcv_rate' => 40.0]);
 });
+
+it('con «Otro proveedor» registra los medicamentos sin Inventario TDG, sin fallas y con costo obligatorio', function (): void {
+    retailFdAnalyst();
+    $patient = retailFdPatient();
+    $supplierKey = retailFdSupplierKey();
+
+    $page = Livewire::test(RegisterRetailServices::class, ['record' => $patient->getKey()])
+        ->assertSet('data.medications_source', RetailServiceRegistration::MEDICATIONS_FROM_TDG)
+        ->set('data.medications', [
+            'a' => ['name' => 'fd:601:9101:ACETAMINOFEN 500MG 10 TAB', 'quantity' => 5, 'unit_cost' => null, 'profit_percentage' => 20, 'indications' => 'Cada 8 horas'],
+            'b' => ['name' => 'manual:IBUPROFENO 400', 'quantity' => 2, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Si hay dolor'],
+        ])
+        ->set('data.medications_source', RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER)
+        // Lo del Inventario TDG se quita; lo escrito a mano se conserva.
+        ->assertSet('data.medications.a.name', null)
+        ->assertSet('data.medications.b.name', 'manual:IBUPROFENO 400')
+        ->assertDontSee('Sucursal del Inventario TDG')
+        ->assertSee('No salen del Inventario TDG');
+
+    $page->set('data.medications.a', ['name' => 'manual:AMOXICILINA 500', 'quantity' => 3, 'unit_cost' => null, 'profit_percentage' => 10, 'indications' => 'Cada 12 horas'])
+        ->set('data.medications_provider', $supplierKey)
+        ->set('data.invoice_payer', 'OTRO')
+        ->set('data.invoice_name', 'Empresa QA')
+        ->call('register')
+        ->assertHasErrors(['data.medications.a.unit_cost']);
+
+    $page->set('data.medications.a.unit_cost', 4)
+        ->call('register')
+        ->assertHasNoErrors();
+
+    $quote = OperationQuoteGenerator::query()->findOrFail($page->get('pendingQuotes')[0]['id']);
+    $medications = TelemedicinePatientMedications::query()->where('operation_coordination_service_id', $quote->operation_coordination_service_id)->get();
+
+    // 3 × (4,00 + 10 %) + 2 × (2,00 + 10 %) = 13,20 + 4,40 = 17,60 USD.
+    expect((float) $quote->total)->toBe(17.6)
+        ->and($medications)->toHaveCount(2)
+        ->and($medications->every(fn (TelemedicinePatientMedications $medication): bool => $medication->farmadoc_branch_id === null && $medication->farmadoc_inventory_id === null))->toBeTrue()
+        ->and(TelemedicineInventoryShortage::query()->where('telemedicine_case_id', $medications->first()->telemedicine_case_id)->exists())->toBeFalse()
+        ->and(ObservationCase::query()->where('telemedicine_case_id', $medications->first()->telemedicine_case_id)->value('description'))->toContain('[Surtidos por otro proveedor: no salen del Inventario TDG]');
+});
+
+it('el servidor rechaza productos del Inventario TDG con «Otro proveedor» y un origen desconocido', function (): void {
+    $base = [
+        'medications_provider' => retailFdSupplierKey(),
+        'invoice_payer' => 'OTRO',
+        'invoice_name' => 'Pagador QA',
+        'medications_branch_id' => RETAIL_FD_BRANCH,
+    ];
+
+    $reject = function (array $data, string $field, string $message) use ($base): void {
+        try {
+            RetailServiceRegistration::normalize([...$base, ...$data]);
+            test()->fail('Debió rechazar el registro.');
+        } catch (RetailServiceRegistrationException $exception) {
+            expect($exception->errors)->toHaveKey($field)
+                ->and(implode(' ', (array) $exception->errors[$field]))->toContain($message);
+        }
+    };
+
+    $reject(['medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'fd:601:9101:ACETAMINOFEN 500MG 10 TAB', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications', 'es del Inventario TDG');
+    $reject(['medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications', 'que cobra el proveedor');
+    $reject(['medications_source' => 'farmacia', 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications_source', 'elija de dónde salen');
+
+    $ok = RetailServiceRegistration::normalize([...$base, 'medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]]);
+
+    expect($ok['categories']['medications']['source'])->toBe(RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER)
+        ->and($ok['categories']['medications']['rows'][0]['shortage'])->toBeNull()
+        ->and($ok['categories']['medications']['rows'][0]['farmadoc'])->toBeNull();
+});

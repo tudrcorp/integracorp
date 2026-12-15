@@ -24,7 +24,16 @@
                     $z = $index + 1;
                     $isAccessible = ($item['accessible'] ?? true) === true;
                 @endphp
-                @if ($item['kind'] === 'operations-chat')
+                @if ($item['kind'] === 'doctor-case-intake')
+                    <button
+                        type="button"
+                        class="fi-business-panel-stepper-segment fi-business-panel-stepper-segment--tone-{{ $tone }}"
+                        style="z-index: {{ $z }};"
+                        title="{{ __('Crear o asignar un caso a un paciente') }}"
+                        aria-label="{{ __('Crear o asignar un caso a un paciente') }}"
+                        x-on:click="Livewire.dispatch('telemedicine-doctor-intake-open')"
+                    >
+                @elseif ($item['kind'] === 'operations-chat')
                     <button
                         type="button"
                         class="fi-business-panel-stepper-segment fi-business-panel-stepper-segment--tone-{{ $tone }} fi-business-panel-stepper-segment--operations-chat"
@@ -73,6 +82,8 @@
                             </svg>
                         @elseif ($item['kind'] === 'operations-chat')
                             <x-filament::icon icon="heroicon-o-chat-bubble-bottom-center-text" class="size-[0.9rem]" />
+                        @elseif ($item['kind'] === 'doctor-case-intake')
+                            <x-filament::icon icon="heroicon-o-user-plus" class="size-[0.9rem]" />
                         @else
                             @switch($item['panel_id'])
                                 @case('business')
@@ -117,7 +128,7 @@
                         <span class="fi-business-panel-stepper-title">{{ $item['label'] }}</span>
                         <span class="fi-business-panel-stepper-sub">{{ $item['subtitle'] }}</span>
                     </span>
-                @if ($item['kind'] === 'operations-chat')
+                @if (in_array($item['kind'], ['operations-chat', 'doctor-case-intake'], true))
                     </button>
                 @else
                 </a>

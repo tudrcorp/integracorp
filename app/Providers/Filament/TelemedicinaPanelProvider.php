@@ -139,6 +139,13 @@ class TelemedicinaPanelProvider extends PanelProvider
                 PanelsRenderHook::BODY_END,
                 fn () => view('filament.telemedicina.hooks.case-follow-up-chat-panel')
             )
+            /** «Crear/Asignar Paciente» (óvalo de la barra superior): solo médicos. */
+            ->renderHook(
+                PanelsRenderHook::BODY_END,
+                fn (): string => \App\Support\Telemedicine\DoctorCaseIntake::doctorFor(auth()->user()) !== null
+                    ? \Livewire\Livewire::mount('telemedicina.doctor-case-intake')
+                    : ''
+            )
             /** Bitácora del panel: fallos que solo ve el navegador (Operaciones → Bitácora del panel). */
             ->renderHook(
                 PanelsRenderHook::BODY_END,
