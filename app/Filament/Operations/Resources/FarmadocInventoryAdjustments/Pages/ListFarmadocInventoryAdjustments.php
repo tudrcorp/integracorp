@@ -12,6 +12,7 @@ use App\Services\Farmadoc\FarmadocInventoryAdjustmentsClient;
 use App\Services\Farmadoc\FarmadocMeneGrandeInventoryClient;
 use App\Support\Farmadoc\FarmadocBranchTransferSubmitter;
 use App\Support\Farmadoc\FarmadocException;
+use App\Support\Farmadoc\FarmadocInventoryAdjustmentImport;
 use App\Support\Farmadoc\FarmadocInventoryAdjustmentProducts;
 use App\Support\Farmadoc\FarmadocInventoryAdjustmentReason;
 use App\Support\Farmadoc\FarmadocInventoryAdjustmentSubmitter;
@@ -19,6 +20,8 @@ use App\Support\Farmadoc\FarmadocMeneGrandeInventory;
 use App\Support\Farmadoc\FarmadocVisibleBranches;
 use App\Support\Filament\TabLoadingIndicator;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Checkbox;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
@@ -39,11 +42,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\HtmlString;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 /**
  * Ajustes de Inventario: lista de ajustes y «Nuevo ajuste» (sucursal, aumentar o disminuir, motivo,
  * productos con cantidad y, si Farmadoc no tiene costo del producto, su costo unitario; explicación
- * obligatoria). Farmadoc lo aplica al instante.
+ * obligatoria). Farmadoc lo aplica al instante. «Cargar desde archivo» arma un ajuste de aumento con
+ * un .xlsx o CSV de códigos y cantidades: el analista revisa la vista previa antes de aplicarlo.
  */
 class ListFarmadocInventoryAdjustments extends ListRecords
 {
@@ -56,6 +61,9 @@ class ListFarmadocInventoryAdjustments extends ListRecords
 
     /** @var list<array<string, mixed>>|null */
     private ?array $adjustmentBranches = null;
+
+    /** @var array<string, array{parsed: array<string, mixed>, hash: string, name: string}> archivo leído (por petición) */
+    private array $importFiles = [];
 
     public function getSubheading(): ?string
     {
@@ -88,7 +96,7 @@ class ListFarmadocInventoryAdjustments extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [$this->newAdjustmentAction()];
+        return [$this->importAdjustmentAction(), $this->newAdjustmentAction()];
     }
 
     private function newAdjustmentAction(): Action
@@ -325,6 +333,349 @@ class ListFarmadocInventoryAdjustments extends ListRecords
                 ->send();
 
         $this->redirect(FarmadocInventoryAdjustmentResource::getUrl('view', ['record' => $adjustment]), navigate: true);
+    }
+
+    /**
+     * «Cargar desde archivo»: .xlsx o CSV con código y cantidad → vista previa contra el inventario de
+     * la sucursal → un solo ajuste de aumento. Nada se envía hasta pulsar «Aplicar ajuste».
+     */
+    private function importAdjustmentAction(): Action
+    {
+        return Action::make('importAdjustment')
+            ->label('Cargar desde archivo')
+            ->icon(Heroicon::OutlinedArrowUpTray)
+            ->color('gray')
+            ->disabled(fn (): bool => $this->branchOptions() === [])
+            ->tooltip(fn (): ?string => $this->branchOptions() === [] ? $this->branchesProblem() : null)
+            ->modalHeading('Sumar existencia desde un archivo')
+            ->modalDescription('Suba un Excel (.xlsx) o CSV con las columnas «codigo» y «cantidad». Revise la vista previa: no se envía nada a Farmadoc hasta pulsar «Aplicar ajuste».')
+            ->modalIcon(Heroicon::OutlinedArrowUpTray)
+            ->modalWidth(Width::SixExtraLarge)
+            ->modalSubmitActionLabel('Aplicar ajuste')
+            ->fillForm(fn (): array => [
+                'branch_id' => count($options = $this->branchOptions()) === 1 ? array_key_first($options) : null,
+                'reason' => 'cargo_inventario_plus',
+                'merge_duplicates' => false,
+                'skip_missing' => false,
+            ])
+            ->schema([
+                Grid::make(['default' => 1, 'md' => 2])
+                    ->schema([
+                        Select::make('branch_id')
+                            ->label('Sucursal')
+                            ->options(fn (): array => $this->branchOptions())
+                            ->native(false)
+                            ->required()
+                            ->live()
+                            ->validationMessages(['required' => 'Elija la sucursal.'])
+                            ->helperText('Solo sucursales TDG que Farmadoc habilitó para ajustes.'),
+                        Select::make('reason')
+                            ->label('Motivo')
+                            ->options(FarmadocInventoryAdjustmentReason::options(FarmadocInventoryAdjustment::DIRECTION_INCREASE))
+                            ->native(false)
+                            ->required()
+                            ->validationMessages(['required' => 'Elija el motivo del ajuste.'])
+                            ->helperText('El archivo solo suma existencia (ajuste de aumento).'),
+                    ]),
+                FileUpload::make('file')
+                    ->label('Archivo')
+                    ->helperText(new HtmlString('Excel .xlsx (primera hoja) o CSV, hasta 2 MB y '.FarmadocInventoryAdjustmentImport::MAX_ROWS.' filas. Se leen todas las filas, también las ocultas por un filtro. '
+                        .'<a href="data:text/csv;charset=utf-8,'.rawurlencode("\u{FEFF}".FarmadocInventoryAdjustmentImport::TEMPLATE).'" download="plantilla_ajuste_inventario_tdg.csv" style="font-weight: 600; text-decoration: underline">Descargar plantilla</a>'))
+                    ->maxSize((int) (FarmadocInventoryAdjustmentImport::MAX_FILE_BYTES / 1024))
+                    ->storeFiles(false)
+                    ->previewable(false)
+                    ->required()
+                    ->live()
+                    ->validationMessages(['required' => 'Suba el archivo.']),
+                Grid::make(['default' => 1, 'md' => 2])
+                    ->schema([
+                        Checkbox::make('merge_duplicates')
+                            ->label('Sumar las filas repetidas del mismo producto')
+                            ->helperText('Si no lo marca y hay repetidos, no se aplica.')
+                            ->live(),
+                        Checkbox::make('skip_missing')
+                            ->label('Aplicar solo los productos encontrados')
+                            ->helperText('Los códigos que no están en la sucursal se dejan fuera.')
+                            ->live(),
+                    ]),
+                Html::make(fn (Get $get): HtmlString => $this->importPreviewHtml($get('branch_id'), $get('file'), (bool) $get('merge_duplicates'), (bool) $get('skip_missing'))),
+                Textarea::make('notes')
+                    ->label('Explicación del ajuste')
+                    ->placeholder('Ej.: carga de medicamentos no cubiertos recibidos el 14/12.')
+                    ->required()
+                    ->minLength(5)
+                    ->maxLength(900)
+                    ->rows(2)
+                    ->validationMessages(['required' => 'Explique el ajuste.', 'min' => 'Explique el ajuste un poco más (mínimo 5 caracteres).']),
+            ])
+            ->action(function (array $data, Action $action): void {
+                $this->submitImport($data, $action);
+            });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function submitImport(array $data, Action $action): void
+    {
+        abort_unless(FarmadocInventoryAdjustmentResource::canAccess(), 403);
+
+        $user = Auth::user();
+
+        if (! $user instanceof User) {
+            abort(403);
+        }
+
+        $reason = (string) ($data['reason'] ?? '');
+        $file = $this->importFile($data['file'] ?? null);
+        $halt = function (string $title, string $body) use ($action): void {
+            Notification::make()->title($title)->body($body)->danger()->persistent()->send();
+            $action->halt();
+        };
+
+        if (! in_array($reason, FarmadocInventoryAdjustmentImport::increaseReasons(), true)) {
+            $halt('Elija el motivo', 'El archivo solo puede sumar existencia: elija un motivo de aumento.');
+
+            return;
+        }
+
+        if ($file === null) {
+            $halt('Suba el archivo', 'No se recibió el archivo. Vuelva a subirlo.');
+
+            return;
+        }
+
+        $branch = FarmadocVisibleBranches::find($this->branches(fresh: true), $data['branch_id'] ?? null, FarmadocVisibleBranches::PURPOSE_ADJUSTMENTS);
+
+        if ($branch === null) {
+            $halt('Elija otra sucursal', 'Farmadoc no tiene esa sucursal habilitada para ajustes.');
+
+            return;
+        }
+
+        $merge = (bool) ($data['merge_duplicates'] ?? false);
+        $skipMissing = (bool) ($data['skip_missing'] ?? false);
+
+        // Lo que el analista vio (copia mostrada) contra el inventario vigente: si cambió, revisa de nuevo.
+        $shown = FarmadocInventoryAdjustmentImport::plan($file['parsed']['lines'], $this->inventory($branch['id'])['rows'], $merge);
+        $inventory = $this->inventory($branch['id'], fresh: true);
+
+        if ($inventory['index'] === []) {
+            $halt('No se pudo cargar el inventario', ($inventory['error'] ?? 'Intente de nuevo en unos segundos.').' No se envió nada.');
+
+            return;
+        }
+
+        $plan = FarmadocInventoryAdjustmentImport::plan($file['parsed']['lines'], $inventory['rows'], $merge);
+        $issues = FarmadocInventoryAdjustmentImport::blockingIssues($file['parsed'], $plan, $skipMissing);
+
+        if ($issues !== []) {
+            $halt('Todavía no se puede aplicar', implode(' ', array_slice($issues, 0, 3)).(count($issues) > 3 ? ' (y '.(count($issues) - 3).' más en la vista previa).' : ''));
+
+            return;
+        }
+
+        if ($this->planSignature($shown) !== $this->planSignature($plan)) {
+            $halt('El inventario cambió mientras revisaba', 'La vista previa ya muestra el inventario actualizado. Revísela y pulse «Aplicar ajuste» otra vez. No se envió nada.');
+
+            return;
+        }
+
+        if (($previous = FarmadocInventoryAdjustmentImport::previousAdjustment($file['hash'])) !== null) {
+            $halt('Este archivo ya se aplicó', 'Se usó en el ajuste '.$previous->adjustment_number.' ('.FarmadocInventoryAdjustment::statusLabel($previous->status).'). No se suma dos veces.');
+
+            return;
+        }
+
+        $limiterKey = 'farmadoc-inventory-adjustment-create:'.$user->getKey();
+
+        if (RateLimiter::tooManyAttempts($limiterKey, 10)) {
+            $halt('Espere un momento', 'Hizo varios ajustes seguidos. Intente de nuevo en '.RateLimiter::availableIn($limiterKey).' s.');
+
+            return;
+        }
+
+        try {
+            $adjustment = FarmadocInventoryAdjustmentSubmitter::create(
+                FarmadocInventoryAdjustmentImport::submitterLines($plan['items']),
+                $inventory['rows'],
+                $branch,
+                $reason,
+                FarmadocInventoryAdjustmentImport::notesWithFingerprint((string) ($data['notes'] ?? ''), $file['hash']),
+                $user,
+            );
+        } catch (FarmadocException $exception) {
+            $halt('Revise el ajuste', $exception->getMessage());
+
+            return;
+        }
+
+        RateLimiter::hit($limiterKey, 60);
+
+        $error = FarmadocInventoryAdjustmentSubmitter::send($adjustment, app(FarmadocInventoryAdjustmentsClient::class));
+        $adjustment->refresh();
+
+        if ($adjustment->status === FarmadocInventoryAdjustment::STATUS_REJECTED) {
+            $halt('Farmadoc no aplicó el ajuste', $error.' La existencia no cambió. Corrija el archivo y vuelva a cargarlo.');
+
+            return;
+        }
+
+        $error === null
+            ? Notification::make()
+                ->title('Ajuste '.$adjustment->adjustment_number.' aplicado')
+                ->body('Farmadoc sumó '.number_format((int) $adjustment->units_count, 0, ',', '.').' unidades en '.$adjustment->items_count.' '.($adjustment->items_count === 1 ? 'producto' : 'productos').' de '.$adjustment->branch_name.'.')
+                ->success()
+                ->send()
+            : Notification::make()
+                ->title('Ajuste guardado, falta confirmar en Farmadoc')
+                ->body($error.' Ábralo y pulse «Reintentar envío»: no se aplica dos veces.')
+                ->warning()
+                ->persistent()
+                ->send();
+
+        $this->redirect(FarmadocInventoryAdjustmentResource::getUrl('view', ['record' => $adjustment]), navigate: true);
+    }
+
+    /**
+     * Archivo subido, leído una vez por petición.
+     *
+     * @return array{parsed: array{lines: list<array{line: int, code: string, quantity: int, description: string, unit_cost: string|null}>, skipped: list<array{line: int, code: string, description: string, reason: string}>, errors: list<string>}, hash: string, name: string}|null
+     */
+    private function importFile(mixed $state): ?array
+    {
+        if (is_array($state)) {
+            $state = reset($state);
+        }
+
+        if (is_string($state) && TemporaryUploadedFile::canUnserialize($state)) {
+            $state = TemporaryUploadedFile::unserializeFromLivewireRequest($state);
+        }
+
+        if (! $state instanceof TemporaryUploadedFile) {
+            return null;
+        }
+
+        $path = $state->getRealPath();
+
+        if ($path === false || ! is_file($path)) {
+            return null;
+        }
+
+        $key = $path.'|'.filesize($path);
+
+        return $this->importFiles[$key] ??= [
+            'parsed' => FarmadocInventoryAdjustmentImport::parseFile($path, $state->getClientOriginalName()),
+            'hash' => (string) hash_file('sha256', $path),
+            'name' => $state->getClientOriginalName(),
+        ];
+    }
+
+    /**
+     * @param  array{items: list<array{product_id: int, quantity: int}>, missing: list<array{code: string}>, ambiguous: list<string>, duplicates: list<string>, needs_cost: list<string>}  $plan
+     */
+    private function planSignature(array $plan): string
+    {
+        return md5((string) json_encode([
+            array_map(fn (array $item): array => [$item['product_id'], $item['quantity']], $plan['items']),
+            array_column($plan['missing'], 'code'),
+            $plan['ambiguous'],
+            $plan['needs_cost'],
+        ]));
+    }
+
+    /**
+     * Vista previa: qué se suma, qué no está, qué está en cero y qué impide aplicar.
+     */
+    private function importPreviewHtml(mixed $branchId, mixed $fileState, bool $merge, bool $skipMissing): HtmlString
+    {
+        $file = $this->importFile($fileState);
+
+        if ($file === null) {
+            return new HtmlString('');
+        }
+
+        if (blank($branchId)) {
+            return $this->previewBox('gray', '<strong>Elija la sucursal</strong> para cruzar los códigos con su inventario.');
+        }
+
+        $inventory = $this->inventory($branchId);
+
+        if ($inventory['index'] === []) {
+            return $this->inventoryProblemHtml($branchId);
+        }
+
+        $parsed = $file['parsed'];
+        $plan = FarmadocInventoryAdjustmentImport::plan($parsed['lines'], $inventory['rows'], $merge);
+        $issues = FarmadocInventoryAdjustmentImport::blockingIssues($parsed, $plan, $skipMissing);
+
+        if (($previous = FarmadocInventoryAdjustmentImport::previousAdjustment($file['hash'])) !== null) {
+            $issues[] = 'Este mismo archivo ya se aplicó en el ajuste '.$previous->adjustment_number.' ('.FarmadocInventoryAdjustment::statusLabel($previous->status).'). No se suma dos veces.';
+        }
+
+        $units = array_sum(array_column($plan['items'], 'quantity'));
+        $branch = $this->branchOptions()[(int) $branchId] ?? 'la sucursal';
+        $cell = 'padding: 6px 10px; border-bottom: 1px solid color-mix(in oklab, var(--gray-500) 18%, transparent)';
+        $number = 'text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap';
+        $html = '';
+
+        $html .= '<div style="display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; font-variant-numeric: tabular-nums">'
+            .'<span style="font-size: 15px"><strong>Suma '.number_format($units, 0, ',', '.').'</strong> '.($units === 1 ? 'unidad' : 'unidades').' en <strong>'.count($plan['items']).'</strong> '.(count($plan['items']) === 1 ? 'producto' : 'productos').'</span>'
+            .'<span style="font-size: 13px; opacity: .8">en '.e($branch).' · archivo «'.e($file['name']).'»</span>'
+            .'<span style="font-size: 13px; opacity: .8">· '.count($plan['missing']).' no encontrados · '.count($parsed['skipped']).' en cero</span>'
+            .'</div>';
+
+        if ($issues !== []) {
+            $shown = array_slice($issues, 0, 30);
+            $html .= '<div role="alert" style="margin-top: 10px; padding: 10px 14px; border-radius: 12px; color: var(--danger-700); background: color-mix(in oklab, var(--danger-500) 10%, transparent)">'
+                .'<strong>Todavía no se puede aplicar:</strong><ul style="margin: 6px 0 0 18px; list-style: disc">'
+                .implode('', array_map(fn (string $issue): string => '<li>'.e($issue).'</li>', $shown))
+                .(count($issues) > count($shown) ? '<li>y '.(count($issues) - count($shown)).' más.</li>' : '')
+                .'</ul></div>';
+        } else {
+            $html .= '<div role="status" style="margin-top: 10px; padding: 10px 14px; border-radius: 12px; color: var(--success-700); background: color-mix(in oklab, var(--success-500) 10%, transparent)">'
+                .'Todo listo. Revise la tabla y pulse <strong>«Aplicar ajuste»</strong>: Farmadoc suma todo o nada.</div>';
+        }
+
+        if ($plan['items'] !== []) {
+            $html .= '<div style="margin-top: 12px; max-height: 360px; overflow: auto; border-radius: 12px; border: 1px solid color-mix(in oklab, var(--gray-500) 25%, transparent)">'
+                .'<style>.tdg-import-table thead { background: var(--gray-50) } .dark .tdg-import-table thead { background: var(--gray-800) }</style>'
+                .'<table class="tdg-import-table" style="width: 100%; border-collapse: collapse; font-size: 13px"><thead style="position: sticky; top: 0"><tr>'
+                .'<th style="'.$cell.'; text-align: left">Fila</th><th style="'.$cell.'; text-align: left">Código</th><th style="'.$cell.'; text-align: left">Producto en Inventario TDG</th>'
+                .'<th style="'.$cell.'; '.$number.'">Existencia</th><th style="'.$cell.'; '.$number.'">Suma</th><th style="'.$cell.'; '.$number.'">Queda</th></tr></thead><tbody>';
+
+            foreach ($plan['items'] as $item) {
+                $html .= '<tr><td style="'.$cell.'; white-space: nowrap">'.e(implode(', ', $item['lines'])).'</td>'
+                    .'<td style="'.$cell.'; font-family: ui-monospace, monospace">'.e($item['code']).'</td>'
+                    .'<td style="'.$cell.'">'.e($item['name']).'</td>'
+                    .'<td style="'.$cell.'; '.$number.'">'.e(FarmadocMeneGrandeInventory::quantity($item['stock_before'])).'</td>'
+                    .'<td style="'.$cell.'; '.$number.'; color: var(--success-600); font-weight: 600">+'.number_format($item['quantity'], 0, ',', '.').'</td>'
+                    .'<td style="'.$cell.'; '.$number.'; font-weight: 600">'.e(FarmadocMeneGrandeInventory::quantity($item['stock_after'])).'</td></tr>';
+            }
+
+            $html .= '</tbody></table></div>';
+        }
+
+        if ($plan['missing'] !== []) {
+            $html .= '<details style="margin-top: 10px"'.($skipMissing ? '' : ' open').'><summary style="cursor: pointer; font-weight: 600; color: var(--warning-700)">No están en '.e($branch).' ('.count($plan['missing']).')'.($skipMissing ? ': se dejan fuera' : '').'</summary>'
+                .'<ul style="margin: 6px 0 0 18px; list-style: disc; font-size: 13px">'
+                .implode('', array_map(fn (array $row): string => '<li>Fila '.$row['line'].' · <span style="font-family: ui-monospace, monospace">'.e($row['code']).'</span> · '.e($row['description']).' (cant. '.$row['quantity'].')</li>', $plan['missing']))
+                .'</ul></details>';
+        }
+
+        if ($parsed['skipped'] !== []) {
+            $html .= '<details style="margin-top: 8px"><summary style="cursor: pointer; font-weight: 600; opacity: .8">En cero, no se suman ('.count($parsed['skipped']).')</summary>'
+                .'<ul style="margin: 6px 0 0 18px; list-style: disc; font-size: 13px">'
+                .implode('', array_map(fn (array $row): string => '<li>Fila '.$row['line'].' · <span style="font-family: ui-monospace, monospace">'.e($row['code']).'</span> · '.e($row['description']).'</li>', $parsed['skipped']))
+                .'</ul></details>';
+        }
+
+        return new HtmlString('<div style="padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in oklab, var(--gray-500) 25%, transparent)">'.$html.'</div>');
+    }
+
+    private function previewBox(string $tone, string $html): HtmlString
+    {
+        return new HtmlString('<div role="status" style="padding: 10px 14px; border-radius: 12px; background: color-mix(in oklab, var(--'.$tone.'-500) 10%, transparent)">'.$html.'</div>');
     }
 
     /**

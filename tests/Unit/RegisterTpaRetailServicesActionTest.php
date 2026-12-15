@@ -110,7 +110,8 @@ it('redirige al cuadro de servicios médicos con el grupo del caso desplegado', 
         ->toContain("tab' => 'pendiente'")
         ->toContain('expand_group');
 
-    expect(tpaRetailPageSource())->toContain('$this->redirect(RegisterTpaRetailServicesAction::medicalServicesIndexUrl($case))');
+    expect(tpaRetailPageSource())->toContain('$caseUrl = RegisterTpaRetailServicesAction::medicalServicesIndexUrl($case);')
+        ->toContain('$this->redirect($caseUrl);');
 
     expect($listPage)
         ->toContain('expandRequestedTableGroup')
@@ -122,7 +123,7 @@ it('registra todo ítem RETAIL como NO CUBIERTO: el retail se cobra siempre, no 
     expect(tpaRetailRegistrationSource())
         ->toContain("public const COVERED = 'CUBIERTO';")
         ->toContain("public const NOT_COVERED = 'NO CUBIERTO';")
-        ->toContain("\$rows[] = ['name' => \$name, 'coverage' => self::NOT_COVERED];")
+        ->toContain("'coverage' => self::NOT_COVERED,")
         ->not->toContain('TelemedicineCoverageCatalog::laboratoryIsCovered');
 });
 

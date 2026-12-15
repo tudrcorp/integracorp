@@ -253,13 +253,20 @@ final class TelemedicineMedicationPicker
     }
 
     /**
-     * ¿Cada palabra buscada aparece en el nombre o en el principio activo?
+     * ¿Cada palabra buscada aparece en el nombre o en el principio activo? Con código (el de barras
+     * de Farmadoc), también coincide si lo escrito, sin espacios y de 3 caracteres o más, es parte de él.
      */
-    public static function matchesSearch(string $search, string $name, ?string $ingredients = null): bool
+    public static function matchesSearch(string $search, string $name, ?string $ingredients = null, ?string $code = null): bool
     {
         $needles = array_values(array_filter(explode(' ', self::searchKey($search))));
 
         if ($needles === []) {
+            return true;
+        }
+
+        $compact = implode('', $needles);
+
+        if ($code !== null && mb_strlen($compact) >= 3 && str_contains(str_replace(' ', '', self::searchKey($code)), $compact)) {
             return true;
         }
 

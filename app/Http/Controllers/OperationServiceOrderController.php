@@ -149,7 +149,8 @@ class OperationServiceOrderController extends Controller
                         $quantity = 1;
                         $item_unit = null;
                     } else {
-                        $item_name = null;
+                        // Servicio principal (AMD, APS, traslado…): su ítem es el propio servicio.
+                        $item_name = $record->specialty ?? $record->laboratory ?? $record->study ?? $record->medicine ?? $serviceType;
                         $category = 'OTRO';
                         $dosage_instruction = null;
                         $quantity = 1;

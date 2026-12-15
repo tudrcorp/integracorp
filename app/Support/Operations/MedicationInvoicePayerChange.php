@@ -52,9 +52,7 @@ final class MedicationInvoicePayerChange
     /** Responsable actual; una factura sin tipo (emitida desde el inventario) va a nombre del paciente. */
     public static function currentType(OperationMedicationInvoice $invoice): string
     {
-        return $invoice->payer_type === OperationMedicationInvoice::PAYER_CORPORATE
-            ? OperationMedicationInvoice::PAYER_CORPORATE
-            : OperationMedicationInvoice::PAYER_PATIENT;
+        return self::currentTypeFrom($invoice->payer_type);
     }
 
     public static function currentName(OperationMedicationInvoice $invoice): string
@@ -212,8 +210,8 @@ final class MedicationInvoicePayerChange
 
     private static function currentTypeFrom(mixed $type): string
     {
-        return $type === OperationMedicationInvoice::PAYER_CORPORATE
-            ? OperationMedicationInvoice::PAYER_CORPORATE
+        return in_array($type, [OperationMedicationInvoice::PAYER_CORPORATE, OperationMedicationInvoice::PAYER_OTHER], true)
+            ? (string) $type
             : OperationMedicationInvoice::PAYER_PATIENT;
     }
 

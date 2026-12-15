@@ -11,7 +11,27 @@ it('define encabezados csv de afiliados corporativos', function (): void {
         ->toContain('Código afiliación')
         ->toContain('Plan')
         ->toContain('Estatus')
-        ->and(count(AffiliateCorporateCsvExportService::headers()))->toBe(19);
+        ->toContain('Dirección')
+        ->and(count(AffiliateCorporateCsvExportService::headers()))->toBe(20);
+});
+
+it('exporta la direccion del afiliado corporativo en una sola linea y en su columna', function (): void {
+    $record = new \App\Models\AffiliateCorporate([
+        'first_name' => 'Ana',
+        'email' => 'ana@example.com',
+        'address' => "  Av. Principal,\r\n  Edif. Sol   Piso 2 ",
+    ]);
+
+    $row = (new ReflectionMethod(AffiliateCorporateCsvExportService::class, 'row'))->invoke(null, $record);
+    $headers = AffiliateCorporateCsvExportService::headers();
+
+    expect($row)->toHaveCount(count($headers))
+        ->and($row[array_search('Dirección', $headers, true)])->toBe('Av. Principal, Edif. Sol Piso 2')
+        ->and($row[array_search('Correo', $headers, true)])->toBe('ana@example.com');
+
+    $empty = (new ReflectionMethod(AffiliateCorporateCsvExportService::class, 'row'))->invoke(null, new \App\Models\AffiliateCorporate());
+
+    expect($empty[array_search('Dirección', $headers, true)])->toBe('');
 });
 
 it('expone exportacion csv directa para afiliados corporativos', function (): void {

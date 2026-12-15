@@ -79,7 +79,10 @@ final class QuoteInvoiceIssuer
             throw new MedicationInvoiceException('La cotización '.$quoteLabel.' es de '.$quote->type_service.': ese tipo de servicio no se factura al paciente.');
         }
 
-        if (blank($quote->invoice_payer_type) || blank($quote->invoice_payer_name) || blank($quote->invoice_payer_address)) {
+        // «Otro pagador» (RETAIL) puede facturarse sin RIF ni dirección: el analista ya fue avisado.
+        $addressRequired = $quote->invoice_payer_type !== OperationMedicationInvoice::PAYER_OTHER;
+
+        if (blank($quote->invoice_payer_type) || blank($quote->invoice_payer_name) || ($addressRequired && blank($quote->invoice_payer_address))) {
             throw new MedicationInvoiceException('La cotización '.$quoteLabel.' genera factura pero no tiene responsable de pago completo. Edítela e indique el responsable antes de aprobarla.');
         }
 
