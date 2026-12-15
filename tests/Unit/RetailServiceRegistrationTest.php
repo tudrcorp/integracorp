@@ -26,6 +26,7 @@ use App\Support\Operations\RetailServiceRegistrationException;
 use App\Support\Telemedicine\TelemedicineCaseFilamentListQuery;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 uses(Tests\TestCase::class);
@@ -36,6 +37,8 @@ uses(Tests\TestCase::class);
 beforeEach(function (): void {
     DB::beginTransaction();
     Filament::setCurrentPanel('operations');
+    // Las cotizaciones automáticas guardan su PDF: nunca en el disco real.
+    Storage::fake('public');
 });
 
 afterEach(fn () => DB::rollBack());
@@ -220,7 +223,7 @@ it('rechaza un registro vacío, sin proveedor o con proveedor inexistente', func
     'servicio no permitido' => [['services' => ['CIRUGIA']], 'services'],
     'servicio sin proveedor' => [['services' => ['TRASLADO EN AMBULANCIA']], 'service_providers.traslado_en_ambulancia'],
     'proveedor inexistente' => [['services' => ['APS'], 'service_providers' => ['aps' => 'juridico:999999999']], 'service_providers.aps'],
-    'medicamento sin proveedor' => [['medications' => [['name' => 'Ibuprofeno', 'quantity' => 1, 'indications' => 'Cada 8 horas']]], 'medications_provider'],
+    'medicamento sin proveedor' => [['medications' => [['name' => 'Ibuprofeno', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications_provider'],
 ]);
 
 it('valida los medicamentos fila por fila', function (array $row, string $message): void {
@@ -240,8 +243,8 @@ it('rechaza medicamentos repetidos aunque cambie mayúsculas o espacios', functi
 
     expect(fn () => RetailServiceRegistration::normalize([
         'medications' => [
-            ['name' => 'Ibuprofeno 400', 'quantity' => 1, 'indications' => 'Cada 8 horas'],
-            ['name' => ' IBUPROFENO   400 ', 'quantity' => 2, 'indications' => 'Cada 12 horas'],
+            ['name' => 'Ibuprofeno 400', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas'],
+            ['name' => ' IBUPROFENO   400 ', 'quantity' => 2, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 12 horas'],
         ],
         'medications_provider' => retailSupplierKey(),
     ]))->toThrow(RetailServiceRegistrationException::class, 'repetido');
@@ -254,6 +257,7 @@ it('exige el mismo equipo para Telemedicina y AMD, y el motivo cuando va a un eq
     expect(fn () => RetailServiceRegistration::normalize([
         'services' => ['TELEMEDICINA', 'AMD (ASISTENCIA MEDICA DOMICILIARIA)'],
         'service_providers' => ['telemedicina' => 'equipo:TDG', 'amd_asistencia_medica_domiciliaria' => 'juridico:'.$team['supplier_id']],
+        'service_prices' => ['amd_asistencia_medica_domiciliaria' => ['unit_cost' => 30, 'profit_percentage' => 20]],
         'reason' => 'Fiebre alta desde ayer',
     ]))->toThrow(RetailServiceRegistrationException::class, 'mismo equipo médico');
 
@@ -270,14 +274,18 @@ it('sin equipo médico: caso RETAIL solo para Operaciones, proveedor asignado y 
     $supplierKey = retailSupplierKey();
     $lab = (string) TelemedicineListLaboratory::query()->orderBy('name')->value('name');
     $usageBefore = AffiliateClinicalServiceUsage::query()->count();
+    Storage::fake('public');
 
     $result = RetailServiceRegistration::register($patient, [
         'services' => ['TRASLADO EN AMBULANCIA'],
         'service_providers' => ['traslado_en_ambulancia' => $supplierKey],
-        'labs' => [$lab],
+        'service_prices' => ['traslado_en_ambulancia' => ['unit_cost' => 40, 'profit_percentage' => 25]],
+        'labs' => [['name' => $lab, 'unit_cost' => 10, 'profit_percentage' => 30]],
         'labs_provider' => $supplierKey,
-        'medications' => [['name' => 'Acetaminofén 500 mg', 'quantity' => 10, 'duration' => 5, 'indications' => '1 tableta cada 8 horas']],
+        'medications' => [['name' => 'Acetaminofén 500 mg', 'quantity' => 10, 'unit_cost' => 1.25, 'profit_percentage' => 20, 'duration' => 5, 'indications' => '1 tableta cada 8 horas']],
         'medications_provider' => $supplierKey,
+        'invoice_payer' => 'OTRO',
+        'invoice_name' => 'Pagador QA',
     ], $actor);
 
     $case = $result['case']->refresh();
@@ -289,8 +297,10 @@ it('sin equipo médico: caso RETAIL solo para Operaciones, proveedor asignado y 
         ->and($case->telemedicine_doctor_id)->toBeNull()
         ->and($result['team'])->toBeNull()
         ->and($coordinations->keys()->sort()->values()->all())->toBe(['LABORATORIOS', 'MEDICAMENTOS', 'TRASLADO EN AMBULANCIA'])
+        // Con proveedor jurídico y tasa BCV, cada servicio queda EN GESTION con su cotización pendiente por aprobar.
+        ->and(count($result['quotes']))->toBe($result['quotes'] !== [] ? 3 : 0)
         ->and($coordinations->every(fn (OperationCoordinationService $c): bool => $c->servicie === 'TPA/RETAIL'
-            && $c->status === 'PENDIENTE'
+            && $c->status === ($result['quotes'] !== [] ? 'EN GESTION' : 'PENDIENTE')
             && $c->assigned_provider_type === 'juridico'
             && (int) $c->assigned_supplier_id === $supplierId
             && filled($c->supplier_service)))->toBeTrue()
@@ -344,8 +354,11 @@ it('AMD con un proveedor de gestión: lo ve el equipo de ese proveedor y no TDG'
     $result = RetailServiceRegistration::register($patient, [
         'services' => ['AMD (ASISTENCIA MEDICA DOMICILIARIA)'],
         'service_providers' => ['amd_asistencia_medica_domiciliaria' => 'juridico:'.$team['supplier_id']],
-        'labs' => [$lab],
+        'service_prices' => ['amd_asistencia_medica_domiciliaria' => ['unit_cost' => 30, 'profit_percentage' => 20]],
+        'labs' => [['name' => $lab, 'unit_cost' => 8, 'profit_percentage' => 20]],
         'labs_provider' => retailSupplierKey(),
+        'invoice_payer' => 'OTRO',
+        'invoice_name' => 'Pagador QA',
         'reason' => 'Paciente encamado, requiere evaluación',
     ], $actor);
 
@@ -388,6 +401,7 @@ it('si falla un paso no queda nada a medias', function (): void {
     expect(fn () => RetailServiceRegistration::register($patient, [
         'services' => ['APS'],
         'service_providers' => ['aps' => retailSupplierKey()],
+        'service_prices' => ['aps' => ['unit_cost' => 15, 'profit_percentage' => 10]],
         'labs' => ['LABORATORIO QUE NO EXISTE QA'],
         'labs_provider' => retailSupplierKey(),
     ], $actor))->toThrow(RetailServiceRegistrationException::class, 'no existe en el catálogo');
@@ -435,7 +449,9 @@ it('la página registra desde el formulario y redirige al cuadro de servicios', 
     $patient = retailPatient();
     $supplierKey = retailSupplierKey();
 
-    Livewire::test(RegisterRetailServices::class, ['record' => $patient->getKey()])
+    Storage::fake('public');
+
+    $page = Livewire::test(RegisterRetailServices::class, ['record' => $patient->getKey()])
         ->assertOk()
         ->assertSee('Servicios principales')
         ->assertSee('Aún no hay nada seleccionado')
@@ -443,8 +459,17 @@ it('la página registra desde el formulario y redirige al cuadro de servicios', 
         ->set('data.service_providers.urgen_care', $supplierKey)
         ->assertSee('El caso queda solo en Operaciones')
         ->call('register')
-        ->assertHasNoErrors()
-        ->assertRedirect();
+        ->assertHasErrors(['data.service_prices.urgen_care.unit_cost', 'data.service_prices.urgen_care.profit_percentage'])
+        ->set('data.service_prices.urgen_care', ['unit_cost' => 50, 'profit_percentage' => 20])
+        ->call('register')
+        ->assertHasNoErrors();
+
+    // Con tasa BCV queda la cotización pendiente y el analista decide; sin tasa se va directo al caso.
+    if ($page->get('pendingQuotes') !== []) {
+        $page->call('keepRetailQuotes');
+    }
+
+    $page->assertRedirect();
 
     expect(OperationCoordinationService::query()
         ->where('telemedicine_patient_id', $patient->id)

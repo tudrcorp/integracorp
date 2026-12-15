@@ -43,6 +43,7 @@ final class AffiliateCorporateCsvExportService
             'Estatus',
             'Teléfono',
             'Correo',
+            'Dirección',
             'Fecha de nacimiento',
             'Edad',
             'Sexo',
@@ -181,6 +182,7 @@ final class AffiliateCorporateCsvExportService
             (string) ($record->status ?? ''),
             (string) ($record->phone ?? ''),
             (string) ($record->email ?? ''),
+            self::singleLine($record->address),
             (string) ($record->birth_date ?? ''),
             (string) ($record->age ?? ''),
             (string) ($record->sex ?? ''),
@@ -191,5 +193,14 @@ final class AffiliateCorporateCsvExportService
             (string) ($record->coverage?->price ?? ''),
             (string) ($record->created_at ?? ''),
         ];
+    }
+
+    /**
+     * Dirección en una sola línea: los saltos y espacios repetidos que trae el formulario partirían la
+     * celda en Excel.
+     */
+    private static function singleLine(mixed $value): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', (string) ($value ?? '')));
     }
 }

@@ -79,7 +79,7 @@ final class TelemedicineFarmadocMedicationPicker
     /**
      * Medicamentos de la sucursal: id de inventario → nombre, producto y disponible.
      *
-     * @return array<int, array{name: string, product_id: int|null, available: int, ingredients: string|null}>
+     * @return array<int, array{name: string, product_id: int|null, available: int, ingredients: string|null, code: string|null, price: float|null}>
      */
     public static function items(mixed $branchId, bool $cachedOnly = false): array
     {
@@ -113,6 +113,9 @@ final class TelemedicineFarmadocMedicationPicker
                     'product_id' => (int) ($row['product_id'] ?? 0) > 0 ? (int) $row['product_id'] : null,
                     'available' => max(0, (int) floor((float) ($row['available_quantity'] ?? 0))),
                     'ingredients' => TelemedicineMedicationPicker::cleanIngredients($row['active_ingredients'] ?? null),
+                    'code' => filled($row['code'] ?? null) ? mb_substr(trim((string) $row['code']), 0, 64) : null,
+                    // Precio de venta de Farmadoc en USD (con IVA si aplica), como en las entregas directas.
+                    'price' => self::price($row['sale_price_with_vat'] ?? null) ?? self::price($row['sale_price'] ?? null),
                 ];
             }
 
@@ -256,6 +259,11 @@ final class TelemedicineFarmadocMedicationPicker
         return array_key_exists($name, self::stockByName($branchId)) ? null : $name;
     }
 
+    private static function price(mixed $value): ?float
+    {
+        return is_numeric($value) && (float) $value > 0 ? round((float) $value, 2) : null;
+    }
+
     public static function isMedication(mixed $category): bool
     {
         $normalized = TelemedicineMedicationInventoryOptions::normalizeAlphanumeric((string) $category);
@@ -285,7 +293,7 @@ final class TelemedicineFarmadocMedicationPicker
         $results = [];
 
         foreach (self::items($branchId) as $inventoryId => $item) {
-            if (! TelemedicineMedicationPicker::matchesSearch($search, $item['name'], $item['ingredients'] ?? null)) {
+            if (! TelemedicineMedicationPicker::matchesSearch($search, $item['name'], $item['ingredients'] ?? null, $item['code'] ?? null)) {
                 continue;
             }
 
@@ -323,7 +331,8 @@ final class TelemedicineFarmadocMedicationPicker
     {
         return once(static function (): array {
             try {
-                return app(FarmadocBranchesClient::class)->list();
+                // Al instante: la lista vigente o la última conocida mientras se renueva tras responder.
+                return app(FarmadocBranchesClient::class)->listForDisplay();
             } catch (Throwable $exception) {
                 report($exception);
 

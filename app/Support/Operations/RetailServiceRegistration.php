@@ -10,6 +10,7 @@ use App\Models\OperationCoordinationService;
 use App\Models\OperationServiceOrder;
 use App\Models\Supplier;
 use App\Models\TelemedicineCase;
+use App\Models\TelemedicineInventoryShortage;
 use App\Models\TelemedicineListLaboratory;
 use App\Models\TelemedicineListSpecialist;
 use App\Models\TelemedicineListStudy;
@@ -19,10 +20,12 @@ use App\Models\TelemedicinePatientMedications;
 use App\Models\TelemedicinePatientSpecialty;
 use App\Models\TelemedicinePatientStudy;
 use App\Models\User;
+use App\Support\BcvOfficialRate;
 use App\Support\Filament\Operations\OperationsSupplierScope;
 use App\Support\Telemedicine\TelemedicineCaseFactory;
 use App\Support\Telemedicine\TelemedicineCaseIdentity;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -64,6 +67,9 @@ final class RetailServiceRegistration
     public const CLOSED_ORDER_STATUSES = ['CANCELADA', 'CANCELADO', 'CADUCADA', 'ANULADA', 'ANULADO'];
 
     public const MAX_ITEMS_PER_CATEGORY = 50;
+
+    /** Prefijo de la clave del ítem de gestión de cada categoría (`lab:12`…). */
+    private const ITEM_KEY_PREFIX = ['labs' => 'lab', 'studies' => 'study', 'specialists' => 'specialty', 'medications' => 'medication'];
 
     /**
      * Categorías con ítems. `specific_service` es el tipo de servicio de la coordinación.
@@ -183,11 +189,11 @@ final class RetailServiceRegistration
      * Valida y limpia lo que llega del formulario. Los mensajes van tal cual al analista.
      *
      * @param  array<string, mixed>  $data
-     * @return array{services: list<array{name: string, field: string, provider: array<string, mixed>}>, categories: array<string, array{rows: list<array<string, mixed>>, provider: array<string, mixed>}>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, reason: string|null}
+     * @return array{services: list<array{name: string, field: string, provider: array<string, mixed>, pricing: array{unit_cost: float, percentage: float}|null}>, categories: array<string, array{rows: list<array<string, mixed>>, provider: array<string, mixed>}>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, reason: string|null, quote: array{invoice: array{snapshot: array<string, string|null>, missing: list<string>}|null, bcv_rate: float|null, skip_reason: string|null}|null}
      *
      * @throws RetailServiceRegistrationException
      */
-    public static function normalize(array $data): array
+    public static function normalize(array $data, ?TelemedicinePatient $patient = null): array
     {
         $services = [];
         $selectedServices = collect(is_array($data['services'] ?? null) ? $data['services'] : [])
@@ -202,10 +208,16 @@ final class RetailServiceRegistration
             }
 
             $field = 'service_providers.'.self::serviceFieldKey($service);
+            $provider = self::provider(data_get($data, $field), $service, $field, $service);
+            $pricesField = 'service_prices.'.self::serviceFieldKey($service);
+
             $services[] = [
                 'name' => $service,
                 'field' => $field,
-                'provider' => self::provider(data_get($data, $field), $service, $field, $service),
+                'provider' => $provider,
+                'pricing' => RetailServiceQuote::isQuotableProvider($provider)
+                    ? RetailServiceQuote::pricing(data_get($data, $pricesField.'.unit_cost'), data_get($data, $pricesField.'.profit_percentage'), $pricesField.'.unit_cost', RetailMainServiceCatalog::label($service))
+                    : null,
             ];
         }
 
@@ -213,7 +225,7 @@ final class RetailServiceRegistration
 
         foreach (self::categories() as $key => $config) {
             $rows = $key === 'medications'
-                ? self::medicationRows($data['medications'] ?? [])
+                ? self::medicationRows($data['medications'] ?? [], $data['medications_branch_id'] ?? null)
                 : self::catalogRows($data[$key] ?? [], $key);
 
             if ($rows === []) {
@@ -225,9 +237,19 @@ final class RetailServiceRegistration
             }
 
             $field = $key.'_provider';
+            $provider = self::provider($data[$field] ?? null, $config['specific_service'], $field, $config['label']);
+
+            // Con proveedor jurídico se cotiza: cada ítem del catálogo lleva su costo y su utilidad.
+            if ($key !== 'medications' && RetailServiceQuote::isQuotableProvider($provider)) {
+                $rows = array_map(fn (array $row): array => [
+                    ...$row,
+                    ...RetailServiceQuote::pricing($row['unit_cost'], $row['percentage'], $key, $config['label'].' «'.$row['name'].'»'),
+                ], $rows);
+            }
+
             $categories[$key] = [
                 'rows' => $rows,
-                'provider' => self::provider($data[$field] ?? null, $config['specific_service'], $field, $config['label']),
+                'provider' => $provider,
             ];
         }
 
@@ -260,23 +282,26 @@ final class RetailServiceRegistration
             throw RetailServiceRegistrationException::field('reason', 'Escriba el motivo de la atención: es lo primero que lee el médico de guardia.');
         }
 
+        $quote = self::quoteConfig($services, $categories, $data, $patient);
+
         return [
             'services' => $services,
             'categories' => $categories,
             'team' => $team,
             'reason' => $reason !== '' ? Str::limit($reason, 2000, '') : null,
+            'quote' => $quote,
         ];
     }
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array{case: TelemedicineCase, coordination_ids: list<int>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null}
+     * @return array{case: TelemedicineCase, coordination_ids: list<int>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, quotes: list<array{id: int, label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>}>, unquoted: list<array{service: string, reason: string}>, shortages: int}
      *
      * @throws RetailServiceRegistrationException
      */
     public static function register(TelemedicinePatient $patient, array $data, User $actor): array
     {
-        $input = self::normalize($data);
+        $input = self::normalize($data, $patient);
 
         return DB::transaction(function () use ($patient, $input, $actor): array {
             $patient = OperationsSupplierScope::applyToQuery(TelemedicinePatient::query(), 'supplier_id')
@@ -291,12 +316,15 @@ final class RetailServiceRegistration
             $case = self::createCase($patient, $input, $actor);
             $coordinationIds = [];
             $trace = [];
+            $quotes = [];
+            $unquoted = [];
+            $shortages = 0;
 
             foreach ($input['services'] as $service) {
                 $coordination = self::createCoordination($patient, $case, $service['name'], $service['provider'], $input['reason'], $actor);
                 $coordinationIds[] = $coordination->id;
 
-                TelemedicinePatientSpecialty::query()->create([
+                $item = TelemedicinePatientSpecialty::query()->create([
                     'telemedicine_patient_id' => $patient->id,
                     'telemedicine_case_id' => $case->id,
                     'type' => self::NOT_COVERED,
@@ -307,6 +335,19 @@ final class RetailServiceRegistration
                 ]);
 
                 $trace[] = '- '.$service['name'].' → '.self::providerTraceLabel($service['provider']);
+
+                // La cotización de un servicio principal lleva su nombre como tipo, igual que en «Gestionar servicio».
+                $quotes[] = self::createQuote(
+                    $coordination,
+                    RetailMainServiceCatalog::label($service['name']),
+                    $service['name'],
+                    $service['provider'],
+                    $service['pricing'] !== null ? [['key' => 'specialty:'.$item->getKey(), 'quantity' => 1, ...$service['pricing']]] : [],
+                    $input['quote'],
+                    $actor,
+                    $trace,
+                    $unquoted,
+                );
             }
 
             foreach ($input['categories'] as $key => $category) {
@@ -314,13 +355,37 @@ final class RetailServiceRegistration
                 $coordination = self::createCoordination($patient, $case, $config['specific_service'], $category['provider'], $input['reason'], $actor);
                 $coordinationIds[] = $coordination->id;
 
+                $medications = [];
+                $lines = [];
+
                 foreach ($category['rows'] as $row) {
-                    $key === 'medications'
-                        ? self::createMedication($patient, $case, $coordination, $row)
-                        : self::createCatalogItem($config, $patient, $case, $coordination, $row, $actor);
+                    if ($key === 'medications') {
+                        $medication = self::createMedication($patient, $case, $coordination, $row);
+                        $medications[] = ['row' => $row, 'medication' => $medication];
+                        $lines[] = ['key' => 'medication:'.$medication->getKey(), 'quantity' => $row['quantity'], 'unit_cost' => $row['unit_cost'], 'percentage' => $row['percentage']];
+                    } else {
+                        $item = self::createCatalogItem($config, $patient, $case, $coordination, $row, $actor);
+                        $lines[] = ['key' => self::ITEM_KEY_PREFIX[$key].':'.$item->getKey(), 'quantity' => 1, 'unit_cost' => $row['unit_cost'], 'percentage' => $row['percentage']];
+                    }
                 }
 
-                $trace[] = '- '.$config['label'].' ('.collect($category['rows'])->pluck('name')->implode(', ').') → '.self::providerTraceLabel($category['provider']);
+                $fromInventory = collect($category['rows'])->pluck('farmadoc.branch_name')->filter()->unique()->first();
+                $trace[] = '- '.$config['label'].' ('.collect($category['rows'])->pluck('name')->implode(', ').')'
+                    .($fromInventory !== null ? ' [Inventario TDG: '.$fromInventory.']' : '')
+                    .' → '.self::providerTraceLabel($category['provider']);
+
+                if ($key === 'medications') {
+                    $shortages = RetailMedicationQuote::recordShortages($patient, $case, $coordination, array_values(array_filter(array_map(
+                        fn (array $entry): ?array => $entry['row']['shortage'] !== null ? ['medication' => $entry['medication'], ...$entry['row']['shortage']] : null,
+                        $medications,
+                    ))), $actor);
+
+                    if ($shortages > 0) {
+                        $trace[] = '- Fallas de inventario registradas: '.$shortages.'.';
+                    }
+                }
+
+                $quotes[] = self::createQuote($coordination, $config['label'], $config['specific_service'], $category['provider'], $lines, $input['quote'], $actor, $trace, $unquoted);
             }
 
             ObservationCase::query()->create([
@@ -329,7 +394,14 @@ final class RetailServiceRegistration
                 'created_by' => (string) $actor->id,
             ]);
 
-            return ['case' => $case, 'coordination_ids' => $coordinationIds, 'team' => $input['team']];
+            return [
+                'case' => $case,
+                'coordination_ids' => $coordinationIds,
+                'team' => $input['team'],
+                'quotes' => array_values(array_filter($quotes)),
+                'unquoted' => $unquoted,
+                'shortages' => $shortages,
+            ];
         });
     }
 
@@ -480,8 +552,8 @@ final class RetailServiceRegistration
         OperationCoordinationService $coordination,
         array $row,
         User $actor,
-    ): void {
-        $config['model']::query()->create([
+    ): Model {
+        return $config['model']::query()->create([
             'telemedicine_patient_id' => $patient->id,
             'telemedicine_case_id' => $case->id,
             $config['column'] => $row['name'],
@@ -494,17 +566,18 @@ final class RetailServiceRegistration
 
     /**
      * Sin médico particular (lo indica el equipo del caso, o nadie si el retail no
-     * lleva telemedicina ni AMD) y sin inventario Diagnomóvil: retail no descuenta stock.
+     * lleva telemedicina ni AMD) y sin inventario Diagnomóvil. Registrar no descuenta ni
+     * reserva: el producto del Inventario TDG queda guardado para la orden de servicio.
      *
-     * @param  array{name: string, quantity: int, duration: int|null, indications: string}  $row
+     * @param  array{name: string, quantity: int, duration: int|null, indications: string, farmadoc?: array{branch_id: int, branch_name: string, inventory_id: int, product_id: int|null}|null}  $row
      */
     private static function createMedication(
         TelemedicinePatient $patient,
         TelemedicineCase $case,
         OperationCoordinationService $coordination,
         array $row,
-    ): void {
-        TelemedicinePatientMedications::query()->create([
+    ): TelemedicinePatientMedications {
+        return TelemedicinePatientMedications::query()->create([
             'telemedicine_patient_id' => $patient->id,
             'telemedicine_case_id' => $case->id,
             'telemedicine_doctor_id' => null,
@@ -516,6 +589,10 @@ final class RetailServiceRegistration
             'operation_inventory_id' => null,
             'status' => 'PENDIENTE',
             'operation_coordination_service_id' => $coordination->id,
+            'farmadoc_branch_id' => $row['farmadoc']['branch_id'] ?? null,
+            'farmadoc_branch_name' => $row['farmadoc']['branch_name'] ?? null,
+            'farmadoc_inventory_id' => $row['farmadoc']['inventory_id'] ?? null,
+            'farmadoc_product_id' => $row['farmadoc']['product_id'] ?? null,
         ]);
     }
 
@@ -540,7 +617,10 @@ final class RetailServiceRegistration
     }
 
     /**
-     * @return list<array{name: string, coverage: string}>
+     * Cada fila es una tarjeta (`name`, `unit_cost`, `profit_percentage`) o, en registros anteriores,
+     * solo el nombre. El precio se valida en {@see normalize()} cuando el proveedor cotiza.
+     *
+     * @return list<array{name: string, coverage: string, unit_cost: mixed, percentage: mixed}>
      */
     private static function catalogRows(mixed $values, string $category): array
     {
@@ -548,40 +628,122 @@ final class RetailServiceRegistration
         $allowed = self::catalogOptions($config['catalog']);
         $rows = [];
 
-        foreach (collect(is_array($values) ? $values : [])->map(fn (mixed $value): string => trim((string) $value))->filter()->unique() as $name) {
+        foreach (is_array($values) ? $values : [] as $value) {
+            $row = is_array($value) ? $value : ['name' => $value];
+            $name = is_scalar($row['name'] ?? null) ? trim((string) $row['name']) : '';
+
+            if ($name === '') {
+                continue;
+            }
+
             if (! array_key_exists($name, $allowed)) {
                 throw RetailServiceRegistrationException::field($category, "{$config['label']}: «{$name}» no existe en el catálogo.");
             }
 
+            if (isset($rows[$name])) {
+                throw RetailServiceRegistrationException::field($category, "{$config['label']}: «{$name}» está repetido.");
+            }
+
             // Retail lo paga el cliente aparte: nunca hereda la cobertura del plan (siempre cotización → orden).
-            $rows[] = ['name' => $name, 'coverage' => self::NOT_COVERED];
+            $rows[$name] = [
+                'name' => $name,
+                'coverage' => self::NOT_COVERED,
+                'unit_cost' => $row['unit_cost'] ?? null,
+                'percentage' => $row['profit_percentage'] ?? null,
+            ];
         }
 
-        return $rows;
+        return array_values($rows);
     }
 
     /**
-     * @return list<array{name: string, quantity: int, duration: int|null, indications: string}>
+     * Datos comunes de las cotizaciones automáticas: tasa BCV del día y, si algún servicio lleva
+     * factura, a nombre de quién sale. Null si ningún servicio tiene proveedor jurídico.
+     *
+     * @param  list<array{provider: array<string, mixed>}>  $services
+     * @param  array<string, array{provider: array<string, mixed>}>  $categories
+     * @param  array<string, mixed>  $data
+     * @return array{invoice: array{snapshot: array<string, string|null>, missing: list<string>}|null, bcv_rate: float|null, skip_reason: string|null}|null
+     *
+     * @throws RetailServiceRegistrationException
      */
-    private static function medicationRows(mixed $rows): array
+    private static function quoteConfig(array $services, array $categories, array $data, ?TelemedicinePatient $patient): ?array
+    {
+        $quotable = collect($services)->contains(fn (array $service): bool => RetailServiceQuote::isQuotableProvider($service['provider']));
+        $invoiceable = false;
+
+        foreach ($categories as $key => $category) {
+            if (RetailServiceQuote::isQuotableProvider($category['provider'])) {
+                $quotable = true;
+                $invoiceable = $invoiceable || RetailServiceQuote::supportsInvoice(self::categories()[$key]['specific_service']);
+            }
+        }
+
+        if (! $quotable) {
+            return null;
+        }
+
+        $bcvRate = BcvOfficialRate::cached();
+        $bcvRate = $bcvRate !== null && $bcvRate > 0 ? $bcvRate : null;
+
+        return [
+            'invoice' => $invoiceable ? RetailServiceQuote::invoice($patient ?? new TelemedicinePatient, $data) : null,
+            'bcv_rate' => $bcvRate,
+            'skip_reason' => $bcvRate === null ? 'No se pudo obtener la tasa BCV del día: cree la cotización desde «Gestionar servicio» en unos minutos.' : null,
+        ];
+    }
+
+    /**
+     * Cada fila trae un producto del Inventario TDG (`fd:…`, verificado contra la sucursal elegida) o
+     * un nombre escrito a mano ({@see RetailFarmadocMedications}).
+     *
+     * Precio: costo unitario en USD (en blanco = el de Farmadoc; obligatorio si no hay referencia) y
+     * % de utilidad del analista, como al cotizar. Falla de inventario: lo escrito a mano, lo que está
+     * en cero y lo que no alcanza en la sucursal.
+     *
+     * @return list<array{name: string, quantity: int, duration: int|null, indications: string, farmadoc: array{branch_id: int, branch_name: string, inventory_id: int, product_id: int|null}|null, unit_cost: float|null, percentage: float|null, shortage: array{reason: string, existence: int|null, branch_name: string|null}|null}>
+     */
+    private static function medicationRows(mixed $rows, mixed $branchId = null): array
     {
         $clean = [];
         $seen = [];
 
         foreach (is_array($rows) ? $rows : [] as $row) {
-            $name = Str::squish((string) data_get($row, 'name'));
+            $value = data_get($row, 'name');
+            $name = Str::squish(is_scalar($value) ? RetailFarmadocMedications::name($value) : '');
 
             if ($name === '') {
                 continue;
             }
 
             $name = Str::limit(mb_strtoupper($name), 250, '');
+            $farmadoc = null;
+
+            if (($pick = RetailFarmadocMedications::pick($value)) !== null) {
+                $branch = RetailFarmadocMedications::branch($branchId);
+
+                if ($branch === null) {
+                    throw RetailServiceRegistrationException::field('medications_branch_id', 'Medicamentos: elija la sucursal del Inventario TDG de la que sale «'.$name.'».');
+                }
+
+                if (! RetailFarmadocMedications::belongsToBranch($branch['id'], $pick['inventory_id'])) {
+                    throw RetailServiceRegistrationException::field('medications', 'Medicamentos: «'.$name.'» no está en el inventario de '.$branch['name'].'. Vuelva a elegirlo.');
+                }
+
+                $farmadoc = [
+                    'branch_id' => $branch['id'],
+                    'branch_name' => Str::limit($branch['name'], 255, ''),
+                    'inventory_id' => $pick['inventory_id'],
+                    'product_id' => $pick['product_id'],
+                ];
+            }
+
             $quantity = filter_var(data_get($row, 'quantity'), FILTER_VALIDATE_INT);
             $durationRaw = data_get($row, 'duration');
             $duration = filled($durationRaw) ? filter_var($durationRaw, FILTER_VALIDATE_INT) : null;
             $indications = trim((string) data_get($row, 'indications'));
 
-            if ($quantity === false || $quantity < 1 || $quantity > 10000) {
+            if ($quantity === false || $quantity < 1 || $quantity > QuoteLinePricing::MAX_QUANTITY) {
                 throw RetailServiceRegistrationException::field('medications', "Medicamentos: indique una cantidad válida para «{$name}».");
             }
 
@@ -597,16 +759,121 @@ final class RetailServiceRegistration
                 throw RetailServiceRegistrationException::field('medications', "Medicamentos: «{$name}» está repetido.");
             }
 
+            $item = $farmadoc !== null ? RetailFarmadocMedications::item($farmadoc['branch_id'], $value) : null;
+            $costRaw = data_get($row, 'unit_cost');
+
+            if (filled($costRaw) && (! is_numeric($costRaw) || (float) $costRaw <= 0 || (float) $costRaw > 1000000)) {
+                throw RetailServiceRegistrationException::field('medications', "Medicamentos: el costo unitario de «{$name}» debe ser un monto en USD mayor que 0.");
+            }
+
+            $unitCost = filled($costRaw) ? round((float) $costRaw, 2) : ($item['price'] ?? null);
+
+            if ($unitCost === null) {
+                throw RetailServiceRegistrationException::field('medications', "Medicamentos: escriba el costo unitario en USD de «{$name}»: Farmadoc no tiene un precio de referencia.");
+            }
+
+            $percentageRaw = data_get($row, 'profit_percentage');
+
+            if (! is_numeric($percentageRaw) || (float) $percentageRaw < 0 || (float) $percentageRaw > QuoteLinePricing::MAX_PERCENTAGE) {
+                throw RetailServiceRegistrationException::field('medications', "Medicamentos: indique el % de utilidad de «{$name}» (entre 0 y ".QuoteLinePricing::MAX_PERCENTAGE.').');
+            }
+
+            $shortage = match (true) {
+                $farmadoc === null => ['reason' => TelemedicineInventoryShortage::REASON_NOT_IN_INVENTORY, 'existence' => null, 'branch_name' => RetailFarmadocMedications::branch($branchId)['name'] ?? null],
+                $item === null => null,
+                $item['available'] <= 0 => ['reason' => TelemedicineInventoryShortage::REASON_OUT_OF_STOCK, 'existence' => 0, 'branch_name' => $farmadoc['branch_name']],
+                $quantity > $item['available'] => ['reason' => TelemedicineInventoryShortage::REASON_INSUFFICIENT_STOCK, 'existence' => $item['available'], 'branch_name' => $farmadoc['branch_name']],
+                default => null,
+            };
+
             $seen[$name] = true;
             $clean[] = [
                 'name' => $name,
                 'quantity' => $quantity,
                 'duration' => $duration,
                 'indications' => Str::limit($indications, 2000, ''),
+                'farmadoc' => $farmadoc,
+                'unit_cost' => $unitCost,
+                'percentage' => round((float) $percentageRaw, 2),
+                'shortage' => $shortage,
             ];
         }
 
         return $clean;
+    }
+
+    /**
+     * Cotización pendiente de una coordinación del registro, si su proveedor es jurídico y hay tasa
+     * BCV. Si no se puede, explica por qué en `$unquoted` y en la bitácora.
+     *
+     * @param  list<array{key: string, quantity: int, unit_cost: float|null, percentage: float|null}>  $lines
+     * @param  array<string, mixed>  $provider
+     * @param  array{invoice: array{snapshot: array<string, string|null>, missing: list<string>}|null, bcv_rate: float|null, skip_reason: string|null}|null  $config
+     * @param  list<string>  $trace
+     * @param  list<array{service: string, reason: string}>  $unquoted
+     * @return array{id: int, label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>}|null
+     */
+    private static function createQuote(
+        OperationCoordinationService $coordination,
+        string $serviceLabel,
+        string $quoteType,
+        array $provider,
+        array $lines,
+        ?array $config,
+        User $actor,
+        array &$trace,
+        array &$unquoted,
+    ): ?array {
+        if (! RetailServiceQuote::isQuotableProvider($provider)) {
+            $unquoted[] = [
+                'service' => $serviceLabel,
+                'reason' => 'el proveedor es '.mb_strtolower(RetailServiceProviderCatalog::typeLabel($provider['type'])).' y la cotización automática necesita un proveedor jurídico (empresa).',
+            ];
+            $trace[] = '- Sin cotización automática de '.$serviceLabel.': el proveedor no es jurídico; se cotiza desde «Gestionar servicio».';
+
+            return null;
+        }
+
+        if ($config === null || $config['bcv_rate'] === null || $lines === []) {
+            $reason = $config['skip_reason'] ?? 'no se pudo crear la cotización automática.';
+            $unquoted[] = ['service' => $serviceLabel, 'reason' => lcfirst($reason)];
+            $trace[] = '- Sin cotización automática de '.$serviceLabel.': '.$reason;
+
+            return null;
+        }
+
+        $invoice = RetailServiceQuote::supportsInvoice($quoteType) ? $config['invoice'] : null;
+
+        $quote = RetailServiceQuote::create(
+            $coordination,
+            array_map(fn (array $line): array => [
+                'key' => $line['key'],
+                'quantity' => $line['quantity'],
+                'unit_cost' => (float) $line['unit_cost'],
+                'percentage' => (float) $line['percentage'],
+            ], $lines),
+            $quoteType,
+            (int) $provider['supplier_id'],
+            $invoice['snapshot'] ?? null,
+            $config['bcv_rate'],
+            $actor,
+        );
+
+        $label = ServiceOrderFlowTrace::quoteLabel($quote);
+        $payer = $invoice !== null ? (string) ($invoice['snapshot']['invoice_payer_name'] ?? '') : null;
+        $trace[] = '- Cotización '.$label.' de '.$serviceLabel.' creada por '.number_format((float) $quote->total, 2, ',', '.').' USD (tasa BCV '.number_format($config['bcv_rate'], 2, ',', '.').'), pendiente por aprobar. '
+            .($payer !== null ? 'Factura a nombre de '.$payer.'.' : 'Sin factura automática.');
+
+        return [
+            'id' => (int) $quote->getKey(),
+            'label' => $label,
+            'service' => $serviceLabel,
+            'total' => (float) $quote->total,
+            'total_ves' => (float) $quote->costo_bolivares,
+            'invoice' => $invoice !== null,
+            'payer' => $payer,
+            'missing' => $invoice['missing'] ?? [],
+        ];
     }
 
     /**

@@ -44,6 +44,13 @@ class OperationMedicationInvoice extends Model
     /** Responsable de pago: el grupo corporativo (o la empresa de Nuevos Negocios) dueño de la afiliación. */
     public const PAYER_CORPORATE = 'CORPORATIVO';
 
+    /**
+     * Responsable de pago escrito a mano por el analista (registro RETAIL): nombre obligatorio, RIF y
+     * dirección opcionales. No se ofrece en {@see payerOptions()}: esas pantallas solo resuelven
+     * paciente y grupo corporativo desde la ficha.
+     */
+    public const PAYER_OTHER = 'OTRO';
+
     protected $table = 'operation_medication_invoices';
 
     protected $fillable = [
@@ -183,7 +190,7 @@ class OperationMedicationInvoice extends Model
 
     public static function payerLabel(?string $type): ?string
     {
-        return self::payerOptions()[(string) $type] ?? null;
+        return [...self::payerOptions(), self::PAYER_OTHER => 'Otro pagador'][(string) $type] ?? null;
     }
 
     public function isPendingPayment(): bool
