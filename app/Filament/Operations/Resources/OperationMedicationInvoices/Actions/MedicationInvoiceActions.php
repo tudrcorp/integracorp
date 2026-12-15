@@ -56,6 +56,11 @@ final class MedicationInvoiceActions
         return BusinessFilamentActionAccess::userCan(BusinessFilamentActionPermissionRegistry::CHANGE_MEDICATION_INVOICE_PAYER);
     }
 
+    public static function canChangeIssueDate(): bool
+    {
+        return BusinessFilamentActionAccess::userCan(BusinessFilamentActionPermissionRegistry::CHANGE_MEDICATION_INVOICE_ISSUE_DATE);
+    }
+
     public static function canMarkInvoiced(): bool
     {
         return BusinessFilamentActionAccess::userCan(BusinessFilamentActionPermissionRegistry::MARK_MEDICATION_INVOICE_INVOICED);

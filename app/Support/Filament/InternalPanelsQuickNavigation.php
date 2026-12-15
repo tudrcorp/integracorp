@@ -10,6 +10,7 @@ use App\Filament\Marketing\Resources\Helpdesks\HelpdeskResource as MarketingHelp
 use App\Filament\Operations\Resources\Helpdesks\HelpdeskResource as OperationsHelpdeskResource;
 use App\Filament\Telemedicina\Resources\Helpdesks\HelpdeskResource as TelemedicineHelpdeskResource;
 use App\Models\User;
+use App\Support\Telemedicine\DoctorCaseIntake;
 use Filament\Facades\Filament;
 use Filament\Panel;
 use Illuminate\Support\Facades\Auth;
@@ -79,6 +80,19 @@ final class InternalPanelsQuickNavigation
                 'label' => 'Chat casos',
                 'subtitle' => 'Seguimiento activo',
                 'tone' => 1,
+                'panel_id' => null,
+                'accessible' => true,
+                'denied_message' => null,
+            ];
+        }
+
+        if ($resolvedHost === 'telemedicina' && DoctorCaseIntake::doctorFor($user) !== null) {
+            $items[] = [
+                'kind' => 'doctor-case-intake',
+                'url' => '#',
+                'label' => 'Crear/Asignar Paciente',
+                'subtitle' => 'Nuevo caso',
+                'tone' => 2,
                 'panel_id' => null,
                 'accessible' => true,
                 'denied_message' => null,

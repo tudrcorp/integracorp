@@ -66,6 +66,12 @@ final class RetailServiceRegistration
     /** Órdenes que ya no se gestionan: no piden revisión aunque les falte cotización. */
     public const CLOSED_ORDER_STATUSES = ['CANCELADA', 'CANCELADO', 'CADUCADA', 'ANULADA', 'ANULADO'];
 
+    /** Los medicamentos salen del Inventario TDG (Farmadoc). */
+    public const MEDICATIONS_FROM_TDG = 'tdg';
+
+    /** Los surte otro proveedor: no se vinculan al Inventario TDG ni dejan fallas de inventario. */
+    public const MEDICATIONS_FROM_PROVIDER = 'provider';
+
     public const MAX_ITEMS_PER_CATEGORY = 50;
 
     /** Prefijo de la clave del ítem de gestión de cada categoría (`lab:12`…). */
@@ -225,7 +231,7 @@ final class RetailServiceRegistration
 
         foreach (self::categories() as $key => $config) {
             $rows = $key === 'medications'
-                ? self::medicationRows($data['medications'] ?? [], $data['medications_branch_id'] ?? null)
+                ? self::medicationRows($data['medications'] ?? [], $data['medications_branch_id'] ?? null, self::medicationsSource($data['medications_source'] ?? null))
                 : self::catalogRows($data[$key] ?? [], $key);
 
             if ($rows === []) {
@@ -250,6 +256,7 @@ final class RetailServiceRegistration
             $categories[$key] = [
                 'rows' => $rows,
                 'provider' => $provider,
+                'source' => $key === 'medications' ? self::medicationsSource($data['medications_source'] ?? null) : null,
             ];
         }
 
@@ -372,6 +379,7 @@ final class RetailServiceRegistration
                 $fromInventory = collect($category['rows'])->pluck('farmadoc.branch_name')->filter()->unique()->first();
                 $trace[] = '- '.$config['label'].' ('.collect($category['rows'])->pluck('name')->implode(', ').')'
                     .($fromInventory !== null ? ' [Inventario TDG: '.$fromInventory.']' : '')
+                    .($key === 'medications' && ($category['source'] ?? null) === self::MEDICATIONS_FROM_PROVIDER ? ' [Surtidos por otro proveedor: no salen del Inventario TDG]' : '')
                     .' → '.self::providerTraceLabel($category['provider']);
 
                 if ($key === 'medications') {
@@ -694,6 +702,22 @@ final class RetailServiceRegistration
     }
 
     /**
+     * Origen de los medicamentos; vacío = Inventario TDG (como antes de existir la opción).
+     */
+    private static function medicationsSource(mixed $source): string
+    {
+        if ($source === null || $source === '' || $source === self::MEDICATIONS_FROM_TDG) {
+            return self::MEDICATIONS_FROM_TDG;
+        }
+
+        if ($source === self::MEDICATIONS_FROM_PROVIDER) {
+            return self::MEDICATIONS_FROM_PROVIDER;
+        }
+
+        throw RetailServiceRegistrationException::field('medications_source', 'Medicamentos: elija de dónde salen (Inventario TDG u otro proveedor).');
+    }
+
+    /**
      * Cada fila trae un producto del Inventario TDG (`fd:…`, verificado contra la sucursal elegida) o
      * un nombre escrito a mano ({@see RetailFarmadocMedications}).
      *
@@ -703,8 +727,10 @@ final class RetailServiceRegistration
      *
      * @return list<array{name: string, quantity: int, duration: int|null, indications: string, farmadoc: array{branch_id: int, branch_name: string, inventory_id: int, product_id: int|null}|null, unit_cost: float|null, percentage: float|null, shortage: array{reason: string, existence: int|null, branch_name: string|null}|null}>
      */
-    private static function medicationRows(mixed $rows, mixed $branchId = null): array
+    private static function medicationRows(mixed $rows, mixed $branchId = null, string $source = self::MEDICATIONS_FROM_TDG): array
     {
+        $fromProvider = $source === self::MEDICATIONS_FROM_PROVIDER;
+
         $clean = [];
         $seen = [];
 
@@ -719,7 +745,11 @@ final class RetailServiceRegistration
             $name = Str::limit(mb_strtoupper($name), 250, '');
             $farmadoc = null;
 
-            if (($pick = RetailFarmadocMedications::pick($value)) !== null) {
+            if (($pick = RetailFarmadocMedications::pick($value)) !== null && $fromProvider) {
+                throw RetailServiceRegistrationException::field('medications', 'Medicamentos: «'.$name.'» es del Inventario TDG. Con «Otro proveedor» escriba el medicamento y elija «➕ Agregar».');
+            }
+
+            if ($pick !== null) {
                 $branch = RetailFarmadocMedications::branch($branchId);
 
                 if ($branch === null) {
@@ -769,7 +799,9 @@ final class RetailServiceRegistration
             $unitCost = filled($costRaw) ? round((float) $costRaw, 2) : ($item['price'] ?? null);
 
             if ($unitCost === null) {
-                throw RetailServiceRegistrationException::field('medications', "Medicamentos: escriba el costo unitario en USD de «{$name}»: Farmadoc no tiene un precio de referencia.");
+                throw RetailServiceRegistrationException::field('medications', $fromProvider
+                    ? "Medicamentos: escriba el costo unitario en USD de «{$name}» que cobra el proveedor."
+                    : "Medicamentos: escriba el costo unitario en USD de «{$name}»: Farmadoc no tiene un precio de referencia.");
             }
 
             $percentageRaw = data_get($row, 'profit_percentage');
@@ -779,6 +811,7 @@ final class RetailServiceRegistration
             }
 
             $shortage = match (true) {
+                $fromProvider => null,
                 $farmadoc === null => ['reason' => TelemedicineInventoryShortage::REASON_NOT_IN_INVENTORY, 'existence' => null, 'branch_name' => RetailFarmadocMedications::branch($branchId)['name'] ?? null],
                 $item === null => null,
                 $item['available'] <= 0 => ['reason' => TelemedicineInventoryShortage::REASON_OUT_OF_STOCK, 'existence' => 0, 'branch_name' => $farmadoc['branch_name']],

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Operations\Resources\OperationMedicationInvoices\Tables;
 
+use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ChangeMedicationInvoicesIssueDateBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ChangeMedicationInvoicesPayerBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ChangeMedicationInvoicesStatusBulkAction;
 use App\Filament\Operations\Resources\OperationMedicationInvoices\Actions\ExportMedicationInvoicesBulkAction;
@@ -204,6 +205,7 @@ class OperationMedicationInvoicesTable
                     ExportMedicationInvoicesBulkAction::make(),
                     PrintMedicationInvoicesBulkAction::make(),
                     ChangeMedicationInvoicesPayerBulkAction::make(),
+                    ChangeMedicationInvoicesIssueDateBulkAction::make(),
                     ChangeMedicationInvoicesStatusBulkAction::make(),
                 ]),
             ])

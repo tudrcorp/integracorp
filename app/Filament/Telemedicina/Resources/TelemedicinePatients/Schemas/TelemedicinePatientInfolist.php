@@ -11,6 +11,7 @@ use App\Support\FilamentDateDisplay;
 use App\Support\Telemedicine\AtenmediAccess;
 use App\Support\Telemedicine\TelemedicinePatientAffiliationValidity;
 use App\Support\Telemedicine\TelemedicinePatientPlanBridge;
+use App\Support\Telemedicine\DoctorCaseIntake;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
@@ -311,7 +312,14 @@ class TelemedicinePatientInfolist
                                                     ->badge()
                                                     ->color('gray')
                                                     ->placeholder('—'),
+                                                TextEntry::make('created_by')
+                                                    ->label('Registrado por')
+                                                    ->icon(Heroicon::OutlinedUser)
+                                                    ->placeholder('—'),
                                             ]),
+                                        View::make('filament.telemedicine.patient-logbook')
+                                            ->viewData(fn (mixed $record): array => ['rows' => DoctorCaseIntake::patientLogbook($record)])
+                                            ->columnSpanFull(),
                                     ])
                                     ->columnSpanFull(),
                             ]),
