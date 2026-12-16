@@ -5,19 +5,25 @@ declare(strict_types=1);
 namespace App\Support\Operations;
 
 use App\Filament\Operations\Resources\OperationCoordinationServices\Tables\OperationCoordinationServicesTable;
+use App\Models\OperationCoordinationService;
 use App\Models\OperationQuoteGenerator;
 use App\Models\Supplier;
+use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 
 final class CoordinationServiceQuoteEditForm
 {
@@ -86,7 +92,9 @@ final class CoordinationServiceQuoteEditForm
                         ->helperText('Referencia usada al crear la cotización.')
                         ->extraAttributes(['class' => 'fi-manage-quote-readonly-field'])
                         ->columnSpanFull(),
-                    QuoteLineItemsTable::make('edit_quote_line_items', '../../edit_quote_bcv_rate'),
+                    Hidden::make('edit_quote_id')->dehydrated(false),
+                    self::addItemBlock(),
+                    QuoteLineItemsTable::make('edit_quote_line_items', '../../edit_quote_bcv_rate', editableItems: true),
                     Hidden::make('edit_quote_is_courtesy')->dehydrated(false),
                     Placeholder::make('edit_quote_summary_panel')
                         ->hiddenLabel()
@@ -117,6 +125,7 @@ final class CoordinationServiceQuoteEditForm
         $legacyPercentage = (float) ($quote->porcentaje_ganancia ?? 0) > 0 ? $quote->porcentaje_ganancia : null;
 
         return [
+            'edit_quote_id' => (int) $quote->getKey(),
             'edit_quote_bcv_rate' => CoordinationServiceQuoteManager::resolveBcvRateFromQuote($quote),
             'edit_quote_supplier_id' => $quote->supplier_id,
             'edit_quote_supplier_address' => $quote->supplier_address
@@ -149,6 +158,172 @@ final class CoordinationServiceQuoteEditForm
             'edit_quote_invoice_payer_email' => $quote->invoice_payer_email,
             'edit_quote_observations' => $quote->observations,
         ];
+    }
+
+    /**
+     * «Agregar ítem»: busca en la coordinación y, si la cotización lo permite, en el catálogo (o un
+     * medicamento a mano, con cantidad e indicaciones). La fila se suma a la tabla; el servidor
+     * vuelve a validar al guardar ({@see QuoteItemsEditor::apply()}).
+     */
+    private static function addItemBlock(): Fieldset
+    {
+        $isNewMedication = fn (Get $get): bool => str_starts_with((string) $get('edit_quote_add_item'), QuoteItemsEditor::OPTION_MANUAL);
+
+        return Fieldset::make('Agregar ítem a la cotización')
+            ->columns(['default' => 1, 'md' => 6])
+            ->columnSpanFull()
+            ->schema([
+                Select::make('edit_quote_add_item')
+                    ->label('Ítem')
+                    ->placeholder('Busque un ítem de la coordinación o del catálogo')
+                    ->searchable()
+                    ->native(false)
+                    ->searchDebounce(300)
+                    ->searchPrompt(fn (Get $get, mixed $livewire): string => self::searchPrompt($get, $livewire))
+                    ->searchingMessage('Buscando…')
+                    ->noSearchResultsMessage('Nada disponible con ese nombre.')
+                    ->options(fn (Get $get, mixed $livewire): array => ($context = self::context($get, $livewire)) !== null
+                        ? collect(QuoteItemsEditor::addableExisting($context['record'], $context['quote'], QuoteItemsEditor::rowKeys($get('edit_quote_line_items'))->all()))
+                            ->map(fn (string $label): string => $label.' · de esta coordinación')
+                            ->all()
+                        : [])
+                    ->getSearchResultsUsing(fn (string $search, Get $get, mixed $livewire): array => ($context = self::context($get, $livewire)) !== null
+                        ? QuoteItemsEditor::search($context['record'], $context['quote'], $search, QuoteItemsEditor::rowKeys($get('edit_quote_line_items'))->all())
+                        : [])
+                    ->getOptionLabelUsing(fn (mixed $value): ?string => self::optionLabel($value))
+                    ->helperText('Lo que quite de la tabla vuelve a pendiente en la coordinación. Nada se guarda hasta pulsar «Guardar cotización».')
+                    ->live()
+                    ->dehydrated(false)
+                    ->columnSpan(['default' => 1, 'md' => 6]),
+                TextInput::make('edit_quote_add_quantity')
+                    ->label('Cantidad')
+                    ->integer()
+                    ->minValue(1)
+                    ->maxValue(QuoteLinePricing::MAX_QUANTITY)
+                    ->default(1)
+                    ->visible($isNewMedication)
+                    ->dehydrated(false)
+                    ->columnSpan(['default' => 1, 'md' => 1]),
+                TextInput::make('edit_quote_add_duration')
+                    ->label('Duración (días)')
+                    ->integer()
+                    ->minValue(1)
+                    ->maxValue(QuoteItemsEditor::DURATION_MAX)
+                    ->placeholder('Opcional')
+                    ->visible($isNewMedication)
+                    ->dehydrated(false)
+                    ->columnSpan(['default' => 1, 'md' => 1]),
+                TextInput::make('edit_quote_add_indications')
+                    ->label('Indicaciones')
+                    ->placeholder('Ej.: 1 tableta cada 8 horas')
+                    ->maxLength(QuoteItemsEditor::INDICATIONS_MAX)
+                    ->visible($isNewMedication)
+                    ->dehydrated(false)
+                    ->columnSpan(['default' => 1, 'md' => 4]),
+                Actions::make([
+                    Action::make('addQuoteLine')
+                        ->label('Agregar a la cotización')
+                        ->icon(Heroicon::OutlinedPlus)
+                        ->color('primary')
+                        ->disabled(fn (Get $get): bool => blank($get('edit_quote_add_item')))
+                        ->action(fn (Get $get, Set $set, mixed $livewire) => self::addLine($get, $set, $livewire)),
+                ])->key('editQuoteAddItemActions')->columnSpanFull(),
+            ]);
+    }
+
+    private static function addLine(Get $get, Set $set, mixed $livewire): void
+    {
+        $context = self::context($get, $livewire);
+        $option = (string) $get('edit_quote_add_item');
+
+        if ($context === null || $option === '') {
+            return;
+        }
+
+        $rows = is_array($get('edit_quote_line_items')) ? $get('edit_quote_line_items') : [];
+
+        try {
+            $row = QuoteItemsEditor::rowFor($context['record'], $context['quote'], $option, QuoteItemsEditor::rowKeys($rows)->all(), [
+                'quantity' => $get('edit_quote_add_quantity'),
+                'indications' => $get('edit_quote_add_indications'),
+                'duration' => $get('edit_quote_add_duration'),
+            ]);
+        } catch (ServiceOrderFlowException $exception) {
+            Notification::make()->title('No se agregó el ítem')->body($exception->getMessage())->warning()->send();
+
+            return;
+        }
+
+        $rate = OperationCoordinationServicesTable::decimalOrNull($get('edit_quote_bcv_rate'));
+        $usd = OperationCoordinationServicesTable::decimalOrNull($row['unit_price_usd'] ?? null);
+        $row['unit_price_ves'] = $row['unit_price_ves'] ?? (($rate !== null && $usd !== null) ? round($usd * $rate, 2) : null);
+        $rows[(string) Str::uuid()] = $row;
+
+        $set('edit_quote_line_items', $rows);
+        $set('edit_quote_add_item', null);
+        $set('edit_quote_add_quantity', 1);
+        $set('edit_quote_add_duration', null);
+        $set('edit_quote_add_indications', null);
+
+        Notification::make()
+            ->title('Ítem agregado')
+            ->body('«'.$row['label'].'» está en la tabla: complete su precio y pulse «Guardar cotización».')
+            ->success()
+            ->send();
+    }
+
+    /**
+     * @return array{record: OperationCoordinationService, quote: OperationQuoteGenerator}|null
+     */
+    private static function context(Get $get, mixed $livewire): ?array
+    {
+        $record = QuoteInvoiceFormFields::record($livewire);
+        $quoteId = (int) $get('edit_quote_id');
+
+        if ($record === null || $quoteId <= 0) {
+            return null;
+        }
+
+        $quote = OperationQuoteGenerator::query()->find($quoteId);
+
+        if (! $quote instanceof OperationQuoteGenerator
+            || (int) $quote->operation_coordination_service_id !== (int) $record->getKey()
+            || ! CoordinationServiceQuoteManager::isQuotePendingForApproval($quote)) {
+            return null;
+        }
+
+        return ['record' => $record, 'quote' => $quote];
+    }
+
+    private static function searchPrompt(Get $get, mixed $livewire): string
+    {
+        $context = self::context($get, $livewire);
+
+        if ($context === null || ! QuoteItemsEditor::allowsNewItems($context['record'], $context['quote'])) {
+            return 'Escriba para buscar entre los ítems pendientes de esta coordinación.';
+        }
+
+        return QuoteItemsEditor::kind($context['quote']) === 'medication'
+            ? 'Escriba el nombre: elija uno de la coordinación o «➕ Agregar» para uno nuevo (mínimo 3 letras).'
+            : 'Escriba el nombre: elija uno de la coordinación o uno nuevo del catálogo.';
+    }
+
+    private static function optionLabel(mixed $value): ?string
+    {
+        $value = (string) $value;
+
+        if (str_starts_with($value, QuoteItemsEditor::OPTION_MANUAL)) {
+            return '➕ '.substr($value, strlen(QuoteItemsEditor::OPTION_MANUAL)).' (nuevo, escrito a mano)';
+        }
+
+        if (str_starts_with($value, QuoteItemsEditor::OPTION_CATALOG)) {
+            [$kind, $id] = array_pad(explode(':', substr($value, strlen(QuoteItemsEditor::OPTION_CATALOG)), 2), 2, '');
+            $entry = ClinicalServiceCatalog::find($kind, $id);
+
+            return $entry !== null ? '➕ '.trim((string) $entry->getAttribute('name')).' · nuevo del catálogo' : null;
+        }
+
+        return $value !== '' ? $value : null;
     }
 
     public static function summaryPanel(Get $get): HtmlString

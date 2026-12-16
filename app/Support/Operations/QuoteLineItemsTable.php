@@ -6,6 +6,7 @@ namespace App\Support\Operations;
 
 use App\Filament\Operations\Resources\OperationCoordinationServices\Tables\OperationCoordinationServicesTable;
 use Closure;
+use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
@@ -26,8 +27,10 @@ final class QuoteLineItemsTable
     /**
      * @param  string  $bcvRatePath  ruta de la tasa BCV vista desde una fila (p. ej. `../../manage_quote_bcv_rate`)
      * @param  (Closure(Get, Set): void)|null  $afterLineChanged  se ejecuta al cambiar cantidad o precio
+     * @param  bool  $editableItems  la edición de una cotización pendiente permite quitar filas (y agregar desde
+     *                               {@see CoordinationServiceQuoteEditForm}); el servidor lo valida en {@see QuoteItemsEditor}
      */
-    public static function make(string $name, string $bcvRatePath, ?Closure $afterLineChanged = null): Repeater
+    public static function make(string $name, string $bcvRatePath, ?Closure $afterLineChanged = null, bool $editableItems = false): Repeater
     {
         $changed = function (Get $get, Set $set) use ($afterLineChanged): void {
             if ($afterLineChanged !== null) {
@@ -39,7 +42,11 @@ final class QuoteLineItemsTable
             ->label('Precios unitarios por ítem')
             ->helperText('La cantidad solo aplica a medicamentos y la indica el analista; los demás ítems cuentan como 1. Deje el % de utilidad vacío si el ítem no lleva utilidad.')
             ->addable(false)
-            ->deletable(false)
+            ->deletable($editableItems)
+            ->deleteAction(fn (Action $action): Action => $action->tooltip('Quitar de la cotización (vuelve a pendiente en la coordinación)'))
+            ->minItems($editableItems ? 1 : null)
+            ->maxItems($editableItems ? QuoteItemsEditor::MAX_ITEMS : null)
+            ->validationMessages(['min' => 'Deje al menos un ítem en la cotización.', 'max' => 'La cotización admite hasta '.QuoteItemsEditor::MAX_ITEMS.' ítems.'])
             ->reorderable(false)
             ->table([
                 TableColumn::make('Ítem'),
@@ -53,6 +60,15 @@ final class QuoteLineItemsTable
                 Hidden::make('key')
                     ->dehydrated(),
                 Hidden::make('category')
+                    ->dehydrated(),
+                // Solo en filas nuevas de la edición: con esto el servidor crea el ítem en la coordinación.
+                Hidden::make('new_catalog_id')
+                    ->dehydrated(),
+                Hidden::make('new_name')
+                    ->dehydrated(),
+                Hidden::make('new_indications')
+                    ->dehydrated(),
+                Hidden::make('new_duration')
                     ->dehydrated(),
                 TextInput::make('label')
                     ->label('Ítem')
