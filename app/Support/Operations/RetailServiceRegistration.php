@@ -195,7 +195,7 @@ final class RetailServiceRegistration
      * Valida y limpia lo que llega del formulario. Los mensajes van tal cual al analista.
      *
      * @param  array<string, mixed>  $data
-     * @return array{services: list<array{name: string, field: string, provider: array<string, mixed>, pricing: array{unit_cost: float, percentage: float}|null}>, categories: array<string, array{rows: list<array<string, mixed>>, provider: array<string, mixed>}>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, reason: string|null, quote: array{invoice: array{snapshot: array<string, string|null>, missing: list<string>}|null, bcv_rate: float|null, skip_reason: string|null}|null}
+     * @return array{services: list<array{name: string, field: string, provider: array<string, mixed>, pricing: array{unit_cost: float|null, percentage: float|null}|null}>, categories: array<string, array{rows: list<array<string, mixed>>, provider: array<string, mixed>}>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, reason: string|null, quote: array{invoice: array{snapshot: array<string, string|null>, missing: list<string>}|null, bcv_rate: float|null, skip_reason: string|null}|null}
      *
      * @throws RetailServiceRegistrationException
      */
@@ -302,7 +302,7 @@ final class RetailServiceRegistration
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array{case: TelemedicineCase, coordination_ids: list<int>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, quotes: list<array{id: int, label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>}>, unquoted: list<array{service: string, reason: string}>, shortages: int}
+     * @return array{case: TelemedicineCase, coordination_ids: list<int>, team: array{key: string, supplier_id: int|null, managed_by: string, label: string}|null, quotes: list<array{id: int, label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>, unpriced: int, coordination_id: int}>, unquoted: list<array{service: string, reason: string}>, shortages: int}
      *
      * @throws RetailServiceRegistrationException
      */
@@ -790,25 +790,10 @@ final class RetailServiceRegistration
             }
 
             $item = $farmadoc !== null ? RetailFarmadocMedications::item($farmadoc['branch_id'], $value) : null;
-            $costRaw = data_get($row, 'unit_cost');
-
-            if (filled($costRaw) && (! is_numeric($costRaw) || (float) $costRaw <= 0 || (float) $costRaw > 1000000)) {
-                throw RetailServiceRegistrationException::field('medications', "Medicamentos: el costo unitario de «{$name}» debe ser un monto en USD mayor que 0.");
-            }
-
-            $unitCost = filled($costRaw) ? round((float) $costRaw, 2) : ($item['price'] ?? null);
-
-            if ($unitCost === null) {
-                throw RetailServiceRegistrationException::field('medications', $fromProvider
-                    ? "Medicamentos: escriba el costo unitario en USD de «{$name}» que cobra el proveedor."
-                    : "Medicamentos: escriba el costo unitario en USD de «{$name}»: Farmadoc no tiene un precio de referencia.");
-            }
-
-            $percentageRaw = data_get($row, 'profit_percentage');
-
-            if (! is_numeric($percentageRaw) || (float) $percentageRaw < 0 || (float) $percentageRaw > QuoteLinePricing::MAX_PERCENTAGE) {
-                throw RetailServiceRegistrationException::field('medications', "Medicamentos: indique el % de utilidad de «{$name}» (entre 0 y ".QuoteLinePricing::MAX_PERCENTAGE.').');
-            }
+            // Costo y % de utilidad son opcionales: lo que falte se completa luego en «Gestionar
+            // cotizaciones». En blanco, el costo toma la referencia de Farmadoc si la hay.
+            $pricing = RetailServiceQuote::pricing(data_get($row, 'unit_cost'), data_get($row, 'profit_percentage'), 'medications', "Medicamentos: «{$name}»");
+            $unitCost = $pricing['unit_cost'] ?? (isset($item['price']) && is_numeric($item['price']) && (float) $item['price'] > 0 ? round((float) $item['price'], 2) : null);
 
             $shortage = match (true) {
                 $fromProvider => null,
@@ -827,7 +812,7 @@ final class RetailServiceRegistration
                 'indications' => Str::limit($indications, 2000, ''),
                 'farmadoc' => $farmadoc,
                 'unit_cost' => $unitCost,
-                'percentage' => round((float) $percentageRaw, 2),
+                'percentage' => $pricing['percentage'],
                 'shortage' => $shortage,
             ];
         }
@@ -844,7 +829,7 @@ final class RetailServiceRegistration
      * @param  array{invoice: array{snapshot: array<string, string|null>, missing: list<string>}|null, bcv_rate: float|null, skip_reason: string|null}|null  $config
      * @param  list<string>  $trace
      * @param  list<array{service: string, reason: string}>  $unquoted
-     * @return array{id: int, label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>}|null
+     * @return array{id: int, label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>, unpriced: int, coordination_id: int}|null
      */
     private static function createQuote(
         OperationCoordinationService $coordination,
@@ -877,13 +862,14 @@ final class RetailServiceRegistration
 
         $invoice = RetailServiceQuote::supportsInvoice($quoteType) ? $config['invoice'] : null;
 
+        $unpriced = count(array_filter($lines, fn (array $line): bool => $line['unit_cost'] === null));
         $quote = RetailServiceQuote::create(
             $coordination,
             array_map(fn (array $line): array => [
                 'key' => $line['key'],
                 'quantity' => $line['quantity'],
-                'unit_cost' => (float) $line['unit_cost'],
-                'percentage' => (float) $line['percentage'],
+                'unit_cost' => $line['unit_cost'] !== null ? (float) $line['unit_cost'] : null,
+                'percentage' => $line['percentage'] !== null ? (float) $line['percentage'] : null,
             ], $lines),
             $quoteType,
             (int) $provider['supplier_id'],
@@ -895,7 +881,8 @@ final class RetailServiceRegistration
         $label = ServiceOrderFlowTrace::quoteLabel($quote);
         $payer = $invoice !== null ? (string) ($invoice['snapshot']['invoice_payer_name'] ?? '') : null;
         $trace[] = '- Cotización '.$label.' de '.$serviceLabel.' creada por '.number_format((float) $quote->total, 2, ',', '.').' USD (tasa BCV '.number_format($config['bcv_rate'], 2, ',', '.').'), pendiente por aprobar. '
-            .($payer !== null ? 'Factura a nombre de '.$payer.'.' : 'Sin factura automática.');
+            .($payer !== null ? 'Factura a nombre de '.$payer.'.' : 'Sin factura automática.')
+            .($unpriced > 0 ? ' Precios por completar en '.($unpriced === 1 ? '1 ítem' : $unpriced.' ítems').': se completan en «Gestionar cotizaciones» antes de aprobarla.' : '');
 
         return [
             'id' => (int) $quote->getKey(),
@@ -906,6 +893,8 @@ final class RetailServiceRegistration
             'invoice' => $invoice !== null,
             'payer' => $payer,
             'missing' => $invoice['missing'] ?? [],
+            'unpriced' => $unpriced,
+            'coordination_id' => (int) $coordination->getKey(),
         ];
     }
 

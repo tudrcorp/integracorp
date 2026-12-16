@@ -2693,12 +2693,16 @@ final class CoordinationServiceItemsManager
         ?string $supplierAddressOverride = null,
         bool $useSupplierOverride = false,
         bool $allowInvoice = false,
+        bool $allowUnpriced = false,
     ): void {
         $bcvRate = OperationCoordinationServicesTable::decimalOrNull($data['manage_quote_bcv_rate'] ?? null);
         $items = self::withSalePrices($items, $bcvRate);
         $totals = QuoteLinePricing::totals($items);
+        $incomplete = $totals['cost'] === null || $totals['cost'] <= 0 || $totals['priced'] !== $totals['count'];
 
-        if ($totals['cost'] === null || $totals['cost'] <= 0 || $totals['priced'] !== $totals['count'] || $bcvRate === null || $bcvRate <= 0 || $items === []) {
+        // Con `$allowUnpriced` (registro RETAIL) la cotización queda pendiente con los precios por
+        // completar; la aprobación la bloquea hasta que se editen (ver approvalBlockReason).
+        if (($incomplete && ! $allowUnpriced) || $bcvRate === null || $bcvRate <= 0 || $items === []) {
             throw new \RuntimeException('No fue posible registrar la cotización con los datos proporcionados.');
         }
 
@@ -2706,8 +2710,8 @@ final class CoordinationServiceItemsManager
             throw new \RuntimeException((string) QuoteLinePricing::validationMessage($items));
         }
 
-        $subtotal = (float) $totals['cost'];
-        $total = (float) $totals['total'];
+        $subtotal = (float) ($totals['cost'] ?? 0);
+        $total = (float) ($totals['total'] ?? 0);
         $porcentaje = $totals['effective_percentage'] ?? 0.0;
         $costoBs = round($total * $bcvRate, 2);
         $invoiceSnapshot = $allowInvoice && is_array($data['manage_quote_invoice_snapshot'] ?? null)

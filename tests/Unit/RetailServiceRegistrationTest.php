@@ -458,8 +458,10 @@ it('la página registra desde el formulario y redirige al cuadro de servicios', 
         ->set('data.services', ['URGEN CARE'])
         ->set('data.service_providers.urgen_care', $supplierKey)
         ->assertSee('El caso queda solo en Operaciones')
+        // Costo y utilidad son opcionales; si se escriben mal, se marcan.
+        ->set('data.service_prices.urgen_care', ['unit_cost' => -5, 'profit_percentage' => 20])
         ->call('register')
-        ->assertHasErrors(['data.service_prices.urgen_care.unit_cost', 'data.service_prices.urgen_care.profit_percentage'])
+        ->assertHasErrors(['data.service_prices.urgen_care.unit_cost'])
         ->set('data.service_prices.urgen_care', ['unit_cost' => 50, 'profit_percentage' => 20])
         ->call('register')
         ->assertHasNoErrors();

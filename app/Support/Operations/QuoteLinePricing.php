@@ -282,6 +282,20 @@ final class QuoteLinePricing
         return null;
     }
 
+    /**
+     * Líneas sin costo del proveedor (precio en blanco). Una cotización así puede guardarse pendiente
+     * para completarla después, pero no puede aprobarse ni generar orden.
+     *
+     * @param  array<int|string, mixed>  $lines
+     */
+    public static function unpricedCount(array $lines): int
+    {
+        return count(array_filter(
+            $lines,
+            fn (mixed $line): bool => is_array($line) && ! is_numeric($line['unit_price_usd'] ?? null),
+        ));
+    }
+
     public static function usesItemPricing(mixed $items): bool
     {
         if (! is_array($items)) {

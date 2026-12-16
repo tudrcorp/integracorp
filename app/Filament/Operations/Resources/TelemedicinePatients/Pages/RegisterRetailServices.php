@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Operations\Resources\TelemedicinePatients\Pages;
 
+use App\Filament\Operations\Resources\OperationCoordinationServices\Pages\ManageCoordinationServiceQuotes;
 use App\Filament\Operations\Resources\OperationServiceOrders\OperationServiceOrderResource;
 use App\Filament\Operations\Resources\TelemedicinePatients\Actions\RegisterTpaRetailServicesAction;
 use App\Filament\Operations\Resources\TelemedicinePatients\TelemedicinePatientResource;
@@ -227,18 +228,16 @@ class RegisterRetailServices extends Page
                         ->columnSpan(['default' => 1, 'sm' => 2, 'lg' => 6]),
                     $this->unitCostInput('service_prices.'.$key.'.unit_cost')
                         ->visible($showPrices)
-                        ->required(fn (Get $get): bool => $isSelected($get) && $isQuotable($get))
                         ->columnSpan(['default' => 1, 'lg' => 3]),
                     $this->profitInput('service_prices.'.$key.'.profit_percentage')
                         ->visible($showPrices)
-                        ->required(fn (Get $get): bool => $isSelected($get) && $isQuotable($get))
                         ->columnSpan(['default' => 1, 'lg' => 3]),
                 ]);
         }
 
         return Section::make('Servicios principales')
             ->key('mainServices')
-            ->description('Marque uno o varios. Debajo elija el proveedor de cada uno con su costo y su % de utilidad: con un proveedor jurídico se crea la cotización al registrar.')
+            ->description('Marque uno o varios y elija el proveedor de cada uno. Con un proveedor jurídico se crea la cotización al registrar; el costo y el % de utilidad puede cargarlos ahora o después, al editar la cotización.')
             ->icon(Heroicon::OutlinedSquares2x2)
             ->afterHeader([$this->addMainServiceAction(), $this->removeMainServiceAction(), $this->mainServicesHistoryAction()])
             ->columnSpanFull()
@@ -267,7 +266,7 @@ class RegisterRetailServices extends Page
 
         return Section::make($config['label'])
             ->icon($icon)
-            ->description('Elija del catálogo con su costo y su % de utilidad. Con un proveedor jurídico se crea la cotización al registrar.')
+            ->description('Elija del catálogo. Con un proveedor jurídico se crea la cotización al registrar; el costo y el % de utilidad puede cargarlos ahora o después, al editar la cotización.')
             ->collapsible()
             ->columnSpanFull()
             ->schema([
@@ -294,11 +293,9 @@ class RegisterRetailServices extends Page
                             ->columnSpan(['default' => 1, 'sm' => 2, 'lg' => 6]),
                         $this->unitCostInput('unit_cost')
                             ->visible($showPrices)
-                            ->required($isQuotable)
                             ->columnSpan(['default' => 1, 'lg' => 3]),
                         $this->profitInput('profit_percentage')
                             ->visible($showPrices)
-                            ->required($isQuotable)
                             ->columnSpan(['default' => 1, 'lg' => 3]),
                     ])
                     ->live(),
@@ -319,7 +316,7 @@ class RegisterRetailServices extends Page
             ->minValue(0.01)
             ->maxValue(RetailServiceQuote::MAX_UNIT_COST)
             ->step(0.01)
-            ->placeholder('0.00')
+            ->placeholder('Opcional')
             ->validationAttribute('costo unitario')
             ->live(onBlur: true);
     }
@@ -333,7 +330,7 @@ class RegisterRetailServices extends Page
             ->maxValue(QuoteLinePricing::MAX_PERCENTAGE)
             ->step(0.01)
             ->suffix('%')
-            ->placeholder('Ej.: 20')
+            ->placeholder('Opcional')
             ->validationAttribute('% de utilidad')
             ->live(onBlur: true);
     }
@@ -479,14 +476,12 @@ class RegisterRetailServices extends Page
                             ->step(0.01)
                             ->hint(fn (Get $get): ?string => $reference($get) !== null ? 'Ref. Farmadoc: '.$this->money($reference($get)) : null)
                             ->hintColor('gray')
-                            ->placeholder(fn (Get $get): string => $reference($get) !== null ? number_format((float) $reference($get), 2, '.', '') : 'Obligatorio')
+                            ->placeholder(fn (Get $get): string => $reference($get) !== null ? number_format((float) $reference($get), 2, '.', '') : 'Opcional')
                             ->helperText(fn (Get $get): ?string => match (true) {
                                 ! filled($get('name')) => null,
                                 $reference($get) !== null => 'En blanco se usa el precio de Farmadoc.',
-                                $get('../../medications_source') === RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER => 'Costo del proveedor: obligatorio.',
-                                default => 'Sin precio en Farmadoc: escríbalo.',
+                                default => 'Si aún no lo tiene, déjelo en blanco y complételo al editar la cotización.',
                             })
-                            ->required(fn (Get $get): bool => filled($get('name')) && $reference($get) === null)
                             ->validationAttribute('costo unitario')
                             ->live(onBlur: true)
                             ->columnSpan(['default' => 1, 'lg' => 2]),
@@ -497,8 +492,7 @@ class RegisterRetailServices extends Page
                             ->maxValue(QuoteLinePricing::MAX_PERCENTAGE)
                             ->step(0.01)
                             ->suffix('%')
-                            ->placeholder('Ej.: 20')
-                            ->required()
+                            ->placeholder('Opcional')
                             ->validationAttribute('% de utilidad')
                             ->live(onBlur: true)
                             ->columnSpan(['default' => 1, 'lg' => 2]),
@@ -739,28 +733,90 @@ class RegisterRetailServices extends Page
         $this->pendingCaseUrl = $caseUrl;
         $this->form->fill($this->emptyFormState());
 
-        $many = count($this->pendingQuotes) > 1;
+        $approvable = count($this->approvableQuoteIds());
+        $many = $approvable > 1;
+        $incomplete = count($this->pendingQuotes) - $approvable;
+
+        if ($approvable === 0) {
+            // Todas tienen precios por completar: no hay nada que aprobar todavía.
+            Notification::make()
+                ->title('Servicios registrados')
+                ->body(e($body).'<br><br>'.$this->pendingQuotesText()
+                    .'<br><br><strong>'.($incomplete === 1 ? 'Complete los precios de la cotización en «Gestionar cotizaciones» → Editar y luego apruébela.' : 'Complete los precios de las cotizaciones en «Gestionar cotizaciones» → Editar y luego apruébelas.').'</strong>')
+                ->success()
+                ->persistent()
+                ->actions([
+                    Action::make('completeRetailQuotePrices')
+                        ->label('Completar precios')
+                        ->button()
+                        ->color('warning')
+                        ->url($this->manageQuotesUrl($this->pendingQuotes[0])),
+                    Action::make('keepRetailQuotes')
+                        ->label('Ir al caso')
+                        ->color('gray')
+                        ->dispatch('retail-quotes-keep')
+                        ->close(),
+                ])
+                ->send();
+
+            return;
+        }
 
         Notification::make()
             ->title('Todo se generó correctamente')
             ->body(e($body).'<br><br>'.$this->pendingQuotesText()
-                .'<br><br><strong>'.($many ? '¿Desea aprobar las cotizaciones y generar las órdenes de servicio ahora?' : '¿Desea aprobar la cotización y generar la orden de servicio ahora?').'</strong>')
+                .'<br><br><strong>'.($many ? '¿Desea aprobar las cotizaciones y generar las órdenes de servicio ahora?' : '¿Desea aprobar la cotización y generar la orden de servicio ahora?').'</strong>'
+                .($incomplete > 0 ? '<br>Las que tienen precios por completar quedan pendientes hasta que las edite.' : ''))
             ->success()
             ->persistent()
             ->actions([
                 Action::make('approveRetailQuotes')
-                    ->label($many ? 'Sí, aprobar todas y generar órdenes' : 'Sí, aprobar y generar orden')
+                    ->label($this->approveAllLabel())
                     ->button()
                     ->color('success')
                     ->dispatch('retail-quotes-approve')
                     ->close(),
                 Action::make('keepRetailQuotes')
-                    ->label($many ? 'No, solo las cotizaciones' : 'No, solo la cotización')
+                    ->label(count($this->pendingQuotes) > 1 ? 'No, solo las cotizaciones' : 'No, solo la cotización')
                     ->color('gray')
                     ->dispatch('retail-quotes-keep')
                     ->close(),
             ])
             ->send();
+    }
+
+    /**
+     * Cotizaciones del registro que ya tienen todos sus precios: solo esas se pueden aprobar aquí.
+     *
+     * @return list<int>
+     */
+    public function approvableQuoteIds(): array
+    {
+        return array_values(array_map(
+            fn (array $quote): int => (int) $quote['id'],
+            array_filter($this->pendingQuotes, fn (array $quote): bool => (int) ($quote['unpriced'] ?? 0) === 0),
+        ));
+    }
+
+    public function approveAllLabel(): string
+    {
+        $approvable = count($this->approvableQuoteIds());
+
+        return match (true) {
+            $approvable < count($this->pendingQuotes) => $approvable === 1 ? 'Sí, aprobar la completa y generar orden' : 'Sí, aprobar las completas y generar órdenes',
+            $approvable > 1 => 'Sí, aprobar todas y generar órdenes',
+            default => 'Sí, aprobar y generar orden',
+        };
+    }
+
+    /**
+     * «Gestionar cotizaciones» de la coordinación de la cotización, donde se edita y se aprueba.
+     *
+     * @param  array{coordination_id?: int}  $quote
+     */
+    public function manageQuotesUrl(array $quote): string
+    {
+        return ManageCoordinationServiceQuotes::getUrl(['record' => (int) ($quote['coordination_id'] ?? 0)]);
     }
 
     /**
@@ -770,8 +826,8 @@ class RegisterRetailServices extends Page
     #[On('retail-quotes-approve')]
     public function approveRetailQuotes(): void
     {
-        foreach (array_column($this->pendingQuotes, 'id') as $quoteId) {
-            $this->approveQuote((int) $quoteId, notifyEach: false);
+        foreach ($this->approvableQuoteIds() as $quoteId) {
+            $this->approveQuote($quoteId, notifyEach: false);
         }
 
         $this->finishApprovals();
@@ -782,7 +838,7 @@ class RegisterRetailServices extends Page
      */
     public function approveRetailQuote(int $quoteId): void
     {
-        if (! in_array($quoteId, array_column($this->pendingQuotes, 'id'), true)) {
+        if (! in_array($quoteId, $this->approvableQuoteIds(), true)) {
             return;
         }
 
@@ -875,8 +931,19 @@ class RegisterRetailServices extends Page
      */
     private function finishApprovals(): void
     {
-        if ($this->pendingQuotes !== [] || $this->pendingCaseUrl === null) {
+        if ($this->approvableQuoteIds() !== [] || $this->pendingCaseUrl === null) {
             return;
+        }
+
+        $incomplete = array_column($this->pendingQuotes, 'label');
+
+        if ($incomplete !== []) {
+            Notification::make()
+                ->title(count($incomplete) === 1 ? 'Cotización '.$incomplete[0].' con precios por completar' : 'Cotizaciones '.implode(', ', $incomplete).' con precios por completar')
+                ->body('Siguen pendientes: complete los precios en «Gestionar cotizaciones» → Editar y luego apruébelas.')
+                ->warning()
+                ->persistent()
+                ->send();
         }
 
         $url = count($this->approvedOrderIds) === 1
@@ -907,11 +974,17 @@ class RegisterRetailServices extends Page
     }
 
     /**
-     * @param  array{label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>}  $quote
+     * @param  array{label: string, service: string, total: float, total_ves: float, invoice: bool, payer: string|null, missing: list<string>, unpriced?: int}  $quote
      */
     public function quoteLineHtml(array $quote): string
     {
-        return 'Cotización <strong>'.e($quote['label']).'</strong> de '.e($quote['service']).': <strong>'.e($this->money($quote['total'])).'</strong> · Bs '.e(number_format($quote['total_ves'], 2, ',', '.'))
+        $unpriced = (int) ($quote['unpriced'] ?? 0);
+
+        return 'Cotización <strong>'.e($quote['label']).'</strong> de '.e($quote['service']).': '
+            .($unpriced > 0
+                ? '<strong style="color: var(--warning-600, #d97706)">precios por completar en '.($unpriced === 1 ? '1 ítem' : $unpriced.' ítems').'</strong>'
+                    .($quote['total'] > 0 ? ' (parcial '.e($this->money($quote['total'])).')' : '')
+                : '<strong>'.e($this->money($quote['total'])).'</strong> · Bs '.e(number_format($quote['total_ves'], 2, ',', '.')))
             .'. '.($quote['invoice'] ? 'Factura a nombre de '.e((string) $quote['payer']).'.' : 'Sin factura automática.')
             .($quote['missing'] !== [] ? ' <strong>La factura se generará sin '.e(implode(' ni ', $quote['missing'])).' del pagador.</strong>' : '');
     }
@@ -1034,7 +1107,7 @@ class RegisterRetailServices extends Page
             .$cell('Total Bs', $rate !== null ? 'Bs '.number_format(round($total * $rate, 2), 2, ',', '.') : 'Sin tasa BCV', true)
             .$cell('Tasa BCV', $rate !== null ? number_format($rate, 2, ',', '.') : '—')
             .'</div>'
-            .(! $complete ? '<p style="margin-top: 6px; font-size: .8rem; color: var(--warning-600, #d97706)">Complete el costo (si no hay referencia de Farmadoc) y el % de utilidad de cada medicamento para totalizar.</p>' : '')
+            .(! $complete ? '<p style="margin-top: 6px; font-size: .8rem; color: var(--warning-600, #d97706)">Hay medicamentos sin costo: puede registrar igual y completarlo al editar la cotización (no se aprueba hasta tener todos los costos).</p>' : '')
             .($rate === null ? '<p style="margin-top: 6px; font-size: .8rem; color: var(--warning-600, #d97706)">No se obtuvo la tasa BCV: se registra igual, pero la cotización se crea después desde «Gestionar servicio».</p>' : ''));
     }
 
@@ -1120,7 +1193,7 @@ class RegisterRetailServices extends Page
             $rows .= '<tr>'
                 .'<td style="'.$cell.'">'.e($quote['service']).'<div style="font-size: .75rem; opacity: .65">'.($quote['invoice'] ? 'Con factura' : 'Sin factura automática').'</div></td>'
                 .'<td style="'.$num.'">'.$quote['items'].'</td>'
-                .'<td style="'.$num.' font-weight: 600">'.e($this->money($quote['total'])).'</td>'
+                .'<td style="'.$num.' font-weight: 600">'.($quote['total'] === null ? '<span style="color: var(--warning-600, #d97706)">Precios por completar</span>' : e($this->money($quote['total']))).'</td>'
                 .'<td style="'.$num.'">'.e($bs($quote['total'])).'</td>'
                 .'</tr>';
         }
@@ -1135,7 +1208,7 @@ class RegisterRetailServices extends Page
             .'<td style="padding: 10px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap">'.e($this->money($grand)).'</td>'
             .'<td style="padding: 10px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap">'.e($bs($grand)).'</td></tr></tfoot>'
             .'</table></div>'
-            .(! $complete ? '<p style="margin-top: 6px; font-size: .8rem; color: var(--warning-600, #d97706)">Complete el costo y el % de utilidad de cada ítem para totalizar.</p>' : '')
+            .(! $complete ? '<p style="margin-top: 6px; font-size: .8rem; color: var(--warning-600, #d97706)">Hay ítems sin costo: puede registrar igual. La cotización se crea pendiente, la completa en «Gestionar cotizaciones» → Editar y luego la aprueba. El % de utilidad en blanco cuenta como 0 %.</p>' : '')
             .($rate === null ? '<p style="margin-top: 6px; font-size: .8rem; color: var(--warning-600, #d97706)">No se obtuvo la tasa BCV: se registra igual, pero las cotizaciones se crean después desde «Gestionar servicio».</p>' : ''));
     }
 

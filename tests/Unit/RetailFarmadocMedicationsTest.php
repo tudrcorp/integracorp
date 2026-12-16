@@ -327,10 +327,11 @@ it('valida costo, utilidad y pagador de la factura', function (array $row, array
             ->and($exception->getMessage())->toContain($message);
     }
 })->with([
-    'sin costo ni referencia' => [['name' => 'manual:IBUPROFENO 400', 'profit_percentage' => 10], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', 'costo unitario'],
-    'producto sin precio en Farmadoc' => [['name' => 'fd:602:9102:ACETOBEN 100MG/5ML', 'profit_percentage' => 10], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', 'costo unitario'],
+    'costo no numérico' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 'abc', 'profit_percentage' => 10], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', 'costo unitario'],
+    'costo sobre el máximo' => [['name' => 'fd:602:9102:ACETOBEN 100MG/5ML', 'unit_cost' => 2000000, 'profit_percentage' => 10], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', 'costo unitario'],
     'costo negativo' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => -1, 'profit_percentage' => 10], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', 'mayor que 0'],
-    'sin utilidad' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 2], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', '% de utilidad'],
+    'utilidad negativa' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 2, 'profit_percentage' => -5], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', '% de utilidad'],
+    'indicaciones en blanco' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => ' '], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', 'indicaciones'],
     'utilidad fuera de rango' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 2, 'profit_percentage' => 100000], ['invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA'], 'medications', '% de utilidad'],
     'sin pagador' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 2, 'profit_percentage' => 10], [], 'invoice_payer', 'a nombre de quién'],
     'otro pagador sin nombre' => [['name' => 'manual:IBUPROFENO 400', 'unit_cost' => 2, 'profit_percentage' => 10], ['invoice_payer' => 'OTRO', 'invoice_name' => ' '], 'invoice_name', 'razón social'],
@@ -396,8 +397,8 @@ it('todo el retail se cotiza: servicio principal y laboratorios con proveedor ju
         ->assertSee('Cotizaciones y factura')
         ->assertSee('$ 60,00')
         ->assertSee('Este proveedor no es jurídico')
-        ->call('register')
-        ->assertHasErrors(['data.labs.a.unit_cost']);
+        // El laboratorio sin costo no bloquea: la vista previa avisa que sus precios quedan por completar.
+        ->assertSee('Precios por completar');
 
     // 60 (urgen care) + 22 (laboratorio) = 82 USD; × 40 = 3.280 Bs.
     $page->set('data.labs.a.unit_cost', 20)
@@ -449,7 +450,7 @@ it('todo el retail se cotiza: servicio principal y laboratorios con proveedor ju
     expect(fn () => RetailServiceQuote::approve($labQuote->id, auth()->user()))->toThrow(RuntimeException::class, 'ya tiene su orden');
 });
 
-it('sin proveedor jurídico no pide costo; con proveedor jurídico sí, ítem por ítem', function (): void {
+it('el costo y el % de utilidad son opcionales al registrar, pero si se escriben se validan ítem por ítem', function (): void {
     $doctorNurseId = DoctorNurse::query()->orderBy('id')->value('id');
     $lab = (string) TelemedicineListLaboratory::query()->orderBy('name')->value('name');
 
@@ -463,12 +464,26 @@ it('sin proveedor jurídico no pide costo; con proveedor jurídico sí, ítem po
             ->and($input['categories']['labs']['rows'][0]['name'])->toBe($lab);
     }
 
-    expect(fn () => RetailServiceRegistration::normalize(['labs' => [['name' => $lab, 'profit_percentage' => 10]], 'labs_provider' => retailFdSupplierKey(), 'invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA']))
+    expect(fn () => RetailServiceRegistration::normalize(['labs' => [['name' => $lab, 'unit_cost' => 'abc', 'profit_percentage' => 10]], 'labs_provider' => retailFdSupplierKey(), 'invoice_payer' => 'OTRO', 'invoice_name' => 'Pagador QA']))
         ->toThrow(RetailServiceRegistrationException::class, 'costo unitario')
         ->and(fn () => RetailServiceRegistration::normalize(['labs' => [['name' => $lab, 'unit_cost' => 5, 'profit_percentage' => 10], ['name' => $lab, 'unit_cost' => 5, 'profit_percentage' => 10]], 'labs_provider' => retailFdSupplierKey()]))
         ->toThrow(RetailServiceRegistrationException::class, 'repetido')
-        ->and(fn () => RetailServiceRegistration::normalize(['services' => ['URGEN CARE'], 'service_providers' => ['urgen_care' => retailFdSupplierKey()], 'service_prices' => ['urgen_care' => ['unit_cost' => 10]]]))
+        ->and(fn () => RetailServiceRegistration::normalize(['services' => ['URGEN CARE'], 'service_providers' => ['urgen_care' => retailFdSupplierKey()], 'service_prices' => ['urgen_care' => ['unit_cost' => 10, 'profit_percentage' => -1]]]))
         ->toThrow(RetailServiceRegistrationException::class, '% de utilidad');
+
+    // En blanco se acepta: la cotización se crea con los precios por completar.
+    $blank = RetailServiceRegistration::normalize([
+        'services' => ['URGEN CARE'],
+        'service_providers' => ['urgen_care' => retailFdSupplierKey()],
+        'service_prices' => ['urgen_care' => ['unit_cost' => '', 'profit_percentage' => null]],
+        'labs' => [['name' => $lab]],
+        'labs_provider' => retailFdSupplierKey(),
+        'invoice_payer' => 'OTRO',
+        'invoice_name' => 'Pagador QA',
+    ]);
+
+    expect($blank['services'][0]['pricing'])->toBe(['unit_cost' => null, 'percentage' => null])
+        ->and($blank['categories']['labs']['rows'][0])->toMatchArray(['unit_cost' => null, 'percentage' => null]);
 
     // Solo servicios principales: se cotizan sin factura, así que no se pide el pagador.
     $input = RetailServiceRegistration::normalize(['services' => ['URGEN CARE'], 'service_providers' => ['urgen_care' => retailFdSupplierKey()], 'service_prices' => ['urgen_care' => ['unit_cost' => 10, 'profit_percentage' => 5]]]);
@@ -477,7 +492,7 @@ it('sin proveedor jurídico no pide costo; con proveedor jurídico sí, ítem po
         ->and($input['quote'])->toMatchArray(['invoice' => null, 'bcv_rate' => 40.0]);
 });
 
-it('con «Otro proveedor» registra los medicamentos sin Inventario TDG, sin fallas y con costo obligatorio', function (): void {
+it('con «Otro proveedor» registra los medicamentos sin Inventario TDG, sin fallas y con el costo por completar si falta', function (): void {
     retailFdAnalyst();
     $patient = retailFdPatient();
     $supplierKey = retailFdSupplierKey();
@@ -499,18 +514,21 @@ it('con «Otro proveedor» registra los medicamentos sin Inventario TDG, sin fal
         ->set('data.medications_provider', $supplierKey)
         ->set('data.invoice_payer', 'OTRO')
         ->set('data.invoice_name', 'Empresa QA')
+        ->assertSee('Precios por completar')
         ->call('register')
-        ->assertHasErrors(['data.medications.a.unit_cost']);
+        ->assertHasNoErrors()
+        ->assertSee('Completar precios')
+        ->assertDontSee('Sí, aprobar');
 
-    $page->set('data.medications.a.unit_cost', 4)
-        ->call('register')
-        ->assertHasNoErrors();
-
-    $quote = OperationQuoteGenerator::query()->findOrFail($page->get('pendingQuotes')[0]['id']);
+    $pending = $page->get('pendingQuotes')[0];
+    $quote = OperationQuoteGenerator::query()->findOrFail($pending['id']);
     $medications = TelemedicinePatientMedications::query()->where('operation_coordination_service_id', $quote->operation_coordination_service_id)->get();
 
-    // 3 × (4,00 + 10 %) + 2 × (2,00 + 10 %) = 13,20 + 4,40 = 17,60 USD.
-    expect((float) $quote->total)->toBe(17.6)
+    // La amoxicilina queda sin costo: solo cuenta 2 × (2,00 + 10 %) = 4,40 USD hasta que la editen.
+    expect($pending['unpriced'])->toBe(1)
+        ->and($page->instance()->approvableQuoteIds())->toBe([])
+        ->and((float) $quote->total)->toBe(4.4)
+        ->and($quote->status)->toBe(OperationQuoteGenerator::STATUS_PENDING)
         ->and($medications)->toHaveCount(2)
         ->and($medications->every(fn (TelemedicinePatientMedications $medication): bool => $medication->farmadoc_branch_id === null && $medication->farmadoc_inventory_id === null))->toBeTrue()
         ->and(TelemedicineInventoryShortage::query()->where('telemedicine_case_id', $medications->first()->telemedicine_case_id)->exists())->toBeFalse()
@@ -536,7 +554,7 @@ it('el servidor rechaza productos del Inventario TDG con «Otro proveedor» y un
     };
 
     $reject(['medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'fd:601:9101:ACETAMINOFEN 500MG 10 TAB', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications', 'es del Inventario TDG');
-    $reject(['medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications', 'que cobra el proveedor');
+    $reject(['medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'unit_cost' => 0, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications', 'mayor que 0');
     $reject(['medications_source' => 'farmacia', 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]], 'medications_source', 'elija de dónde salen');
 
     $ok = RetailServiceRegistration::normalize([...$base, 'medications_source' => RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER, 'medications' => [['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'unit_cost' => 2, 'profit_percentage' => 10, 'indications' => 'Cada 8 horas']]]);
@@ -544,4 +562,88 @@ it('el servidor rechaza productos del Inventario TDG con «Otro proveedor» y un
     expect($ok['categories']['medications']['source'])->toBe(RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER)
         ->and($ok['categories']['medications']['rows'][0]['shortage'])->toBeNull()
         ->and($ok['categories']['medications']['rows'][0]['farmadoc'])->toBeNull();
+});
+
+it('una cotización con precios por completar no se aprueba hasta editarla; ya completa, sí', function (): void {
+    retailFdAnalyst();
+    $user = auth()->user();
+
+    $page = Livewire::test(RegisterRetailServices::class, ['record' => retailFdPatient()->getKey()])
+        ->set('data.medications_source', RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER)
+        ->set('data.medications', ['a' => ['name' => 'manual:IBUPROFENO 400', 'quantity' => 2, 'unit_cost' => null, 'profit_percentage' => null, 'indications' => 'Si hay dolor']])
+        ->set('data.medications_provider', retailFdSupplierKey())
+        ->set('data.invoice_payer', 'OTRO')
+        ->set('data.invoice_name', 'Empresa QA')
+        ->call('register')
+        ->assertHasNoErrors();
+
+    $pending = $page->get('pendingQuotes')[0];
+    $quote = OperationQuoteGenerator::query()->findOrFail($pending['id']);
+    $coordination = OperationCoordinationService::query()->findOrFail($quote->operation_coordination_service_id);
+
+    expect((float) $quote->total)->toBe(0.0)
+        ->and(collect($quote->items)->pluck('unit_price_usd')->all())->toBe([null])
+        ->and($quote->observations)->toContain('Precios por completar en 1 ítem')
+        ->and(ObservationCase::query()->where('telemedicine_case_id', $coordination->telemedicine_case_id)->value('description'))->toContain('Precios por completar en 1 ítem')
+        ->and($page->instance()->manageQuotesUrl($pending))->toContain('/manage-quotes');
+
+    // Ni el botón de la página ni el servidor la aprueban.
+    $page->call('approveRetailQuote', $quote->id);
+    expect($quote->refresh()->status)->toBe(OperationQuoteGenerator::STATUS_PENDING)
+        ->and(fn () => RetailServiceQuote::approve($quote->id, $user))->toThrow(RuntimeException::class, 'sin precio del proveedor')
+        ->and(App\Support\Operations\CoordinationServiceQuoteManager::approvalBlockReason($coordination, $quote))->toContain('sin precio del proveedor');
+
+    // «Ir al caso» la deja pendiente.
+    $page->call('keepRetailQuotes')->assertRedirect();
+
+    // Se edita en «Gestionar cotizaciones» con los precios y ya se puede aprobar.
+    $data = App\Support\Operations\CoordinationServiceQuoteEditForm::defaults($quote);
+    $data['edit_quote_line_items'][0]['unit_price_usd'] = 3;
+    $data['edit_quote_line_items'][0]['profit_percentage'] = 10;
+
+    expect(App\Support\Operations\CoordinationServiceQuoteManager::updatePendingQuote($quote, $coordination, $data))->toBeTrue();
+
+    // 2 × (3,00 + 10 %) = 6,60 USD.
+    expect((float) $quote->refresh()->total)->toBe(6.6)
+        ->and(App\Support\Operations\CoordinationServiceQuoteManager::approvalBlockReason($coordination, $quote))->toBeNull();
+
+    $order = RetailServiceQuote::approve($quote->id, $user);
+
+    expect($order['order_id'])->toBeGreaterThan(0)
+        ->and($quote->refresh()->status)->toBe(OperationQuoteGenerator::STATUS_APPROVED);
+});
+
+it('con cotizaciones completas e incompletas solo aprueba las completas y avisa de las otras', function (): void {
+    retailFdAnalyst();
+    $lab = (string) TelemedicineListLaboratory::query()->orderBy('name')->value('name');
+
+    $page = Livewire::test(RegisterRetailServices::class, ['record' => retailFdPatient()->getKey()])
+        ->set('data.medications_source', RetailServiceRegistration::MEDICATIONS_FROM_PROVIDER)
+        ->set('data.medications', ['a' => ['name' => 'manual:IBUPROFENO 400', 'quantity' => 1, 'unit_cost' => 3, 'profit_percentage' => 0, 'indications' => 'Si hay dolor']])
+        ->set('data.medications_provider', retailFdSupplierKey())
+        ->set('data.labs', ['l' => ['name' => $lab, 'unit_cost' => null, 'profit_percentage' => null]])
+        ->set('data.labs_provider', retailFdSupplierKey())
+        ->set('data.invoice_payer', 'OTRO')
+        ->set('data.invoice_name', 'Empresa QA')
+        ->call('register')
+        ->assertHasNoErrors()
+        ->assertSee('Sí, aprobar la completa y generar orden')
+        ->assertSee('Completar precios');
+
+    $quotes = collect($page->get('pendingQuotes'))->keyBy(fn (array $quote): string => $quote['unpriced'] > 0 ? 'incomplete' : 'complete');
+
+    $page->call('approveRetailQuotes')->assertRedirect();
+
+    expect(OperationQuoteGenerator::query()->whereKey($quotes['complete']['id'])->value('status'))->toBe(OperationQuoteGenerator::STATUS_APPROVED)
+        ->and(OperationQuoteGenerator::query()->whereKey($quotes['incomplete']['id'])->value('status'))->toBe(OperationQuoteGenerator::STATUS_PENDING)
+        ->and(OperationQuoteGenerator::query()->whereKey($quotes['incomplete']['id'])->value('operation_service_order_id'))->toBeNull();
+});
+
+it('al editar una cotización con «Otro pagador» se conserva ese pagador', function (): void {
+    $fields = file_get_contents(app_path('Support/Operations/QuoteInvoiceFormFields.php'));
+    $manager = file_get_contents(app_path('Support/Operations/CoordinationServiceQuoteManager.php'));
+
+    expect($fields)->toContain("OperationMedicationInvoice::PAYER_OTHER => 'Otro pagador (el registrado en la cotización)'")
+        ->and($fields)->toContain('[...self::allowedPayerTypes($livewire), OperationMedicationInvoice::PAYER_OTHER]')
+        ->and($manager)->toContain('$keepsOtherPayer');
 });
