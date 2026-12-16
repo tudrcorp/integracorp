@@ -8,6 +8,8 @@ use App\Models\TelemedicineInventoryShortage;
 use App\Support\Farmadoc\FarmadocShortageSync;
 use App\Support\Filament\BusinessFilamentActionAccess;
 use App\Support\Filament\BusinessFilamentActionPermissionRegistry;
+use App\Support\Operations\InventoryShortageLogbook;
+use App\Support\SecurityAudit;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Textarea;
@@ -218,7 +220,12 @@ final class InventoryShortageActions
             $action->halt();
         }
 
-        $ids = $records->filter(fn (TelemedicineInventoryShortage $record): bool => $record->isPending())->modelKeys();
+        // La acción individual pasa una colección simple (sin modelKeys()): se toman los ids a mano.
+        $ids = $records
+            ->filter(fn (TelemedicineInventoryShortage $record): bool => $record->isPending())
+            ->map(fn (TelemedicineInventoryShortage $record): int => (int) $record->getKey())
+            ->values()
+            ->all();
 
         if ($ids === []) {
             return 0;
@@ -241,11 +248,26 @@ final class InventoryShortageActions
                 ]);
 
             // La actualización masiva no dispara eventos: la revisión también llega a Farmadoc.
-            TelemedicineInventoryShortage::query()
+            $reviewed = TelemedicineInventoryShortage::query()
                 ->whereKey($ids)
                 ->where('status', TelemedicineInventoryShortage::STATUS_REVIEWED)
-                ->get()
-                ->each(fn (TelemedicineInventoryShortage $shortage) => FarmadocShortageSync::queue($shortage));
+                ->when($user !== null, fn ($query) => $query->where('reviewed_by_user_id', $user->id))
+                ->get();
+
+            $reviewed->each(fn (TelemedicineInventoryShortage $shortage) => FarmadocShortageSync::queue($shortage));
+
+            // Traza de auditoría: quién la revisó, cuándo y con qué nota.
+            InventoryShortageLogbook::record(
+                $reviewed,
+                InventoryShortageLogbook::EVENT_REVIEWED,
+                'Marcada como revisada por '.($user?->name ?? 'SISTEMA').'.'.($notes !== '' ? ' Nota: '.$notes : ''),
+                ['notes' => $notes !== '' ? $notes : null, 'bulk' => count($ids) > 1],
+            );
+
+            SecurityAudit::log('AUDIT_OPERATIONS_INVENTORY_SHORTAGE_REVIEWED', 'operations.inventory-shortages', [
+                'shortage_ids' => $reviewed->modelKeys(),
+                'notes' => $notes !== '' ? $notes : null,
+            ], $user);
 
             return $updated;
         });

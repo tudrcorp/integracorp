@@ -77,6 +77,15 @@ final class FarmadocTransferOrderSync
             $attributes['destination_branch_name'] = self::text($data['destination'] ?? null, 255) ?? $order->destination_branch_name;
         }
 
+        if (array_key_exists('manual_resolution', $data)) {
+            $resolution = is_array($data['manual_resolution']) ? $data['manual_resolution'] : null;
+            $attributes['manual_resolution'] = $resolution !== null && self::date($resolution['resolved_at'] ?? null) !== null ? [
+                'resolved_at' => self::date($resolution['resolved_at'])?->toIso8601String(),
+                'resolved_by' => self::text($resolution['resolved_by'] ?? null, 200),
+                'note' => self::text($resolution['note'] ?? null, 1000),
+            ] : null;
+        }
+
         if (array_key_exists('documents', $data)) {
             $attributes['documents'] = self::documents($data['documents']);
         }

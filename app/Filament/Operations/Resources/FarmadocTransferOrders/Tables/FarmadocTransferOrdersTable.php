@@ -45,9 +45,15 @@ final class FarmadocTransferOrdersTable
                     ->label('Productos')
                     ->numeric()
                     ->alignEnd()
-                    ->description(fn (FarmadocTransferOrder $record): ?string => $record->items_without_stock > 0
-                        ? $record->items_without_stock.' sin existencia'
-                        : null),
+                    ->description(function (FarmadocTransferOrder $record): ?string {
+                        $manual = is_array($record->manual_items) ? count($record->manual_items) : 0;
+                        $parts = array_filter([
+                            $record->items_without_stock > 0 ? $record->items_without_stock.' sin existencia' : null,
+                            $manual > 0 ? '+'.$manual.' no catalogado(s)' : null,
+                        ]);
+
+                        return $parts === [] ? null : implode(' · ', $parts);
+                    }),
                 TextColumn::make('created_by_name')
                     ->label('Pedido por')
                     ->placeholder('—')

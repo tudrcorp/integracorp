@@ -64,6 +64,15 @@
         .fi-mg-review-table .name { font-weight: 600; }
         .fi-mg-review-table .code { font-size: .7rem; color: rgb(107 114 128); font-family: ui-monospace, monospace; }
         .fi-mg-review-table tr.is-warn td { background: rgb(255 251 235); }
+        .fi-mg-cart-manual-bar { padding: .625rem 1rem; border-bottom: 1px solid rgb(3 7 18 / .06); display: flex; flex-direction: column; gap: .375rem; }
+        .dark .fi-mg-cart-manual-bar { border-color: rgb(255 255 255 / .08); }
+        .fi-mg-cart-manual-hint { font-size: .7rem; color: rgb(107 114 128); }
+        .fi-mg-badge-manual { display: inline-block; margin-right: .25rem; padding: 0 .375rem; border-radius: 999px; font-size: .65rem; font-weight: 700; letter-spacing: .02em; color: rgb(67 56 202); background: rgb(224 231 255); }
+        .dark .fi-mg-badge-manual { color: rgb(199 210 254); background: rgb(99 102 241 / .2); }
+        .fi-mg-cart-line.is-manual { background: rgb(238 242 255 / .6); }
+        .dark .fi-mg-cart-line.is-manual { background: rgb(99 102 241 / .07); }
+        .fi-mg-review-table tr.is-manual td { background: rgb(238 242 255 / .6); }
+        .dark .fi-mg-review-table tr.is-manual td { background: rgb(99 102 241 / .07); }
         .dark .fi-mg-review-table tr.is-warn td { background: rgb(245 158 11 / .08); }
     </style>
 
@@ -71,6 +80,12 @@
         'label' => 'Sucursal destino',
         'hint' => 'Cada sucursal guarda su propio pedido mientras lo arma.',
     ])
+
+    @if (($loadedShortages = $this->getLoadedShortagesCount()) > 0)
+        <div class="fi-mg-alert" role="status">
+            {{ $loadedShortages === 1 ? '1 falla de inventario está' : $loadedShortages.' fallas de inventario están' }} en este pedido. Al enviarlo quedan ligadas a él; si quita su línea, la falla vuelve a quedar libre.
+        </div>
+    @endif
 
     @if ($notice = $this->getCatalogNotice())
         <div class="fi-mg-alert" role="status">{{ $notice }}</div>
@@ -94,11 +109,18 @@
                 @endif
             </div>
 
+            @if ($this->currentBranch() !== null)
+                <div class="fi-mg-cart-manual-bar">
+                    {{ $this->addManualAction }}
+                    <span class="fi-mg-cart-manual-hint">¿No está en el catálogo? Escríbalo a mano: va en el pedido, pero no en el traslado.</span>
+                </div>
+            @endif
+
             @if ($this->currentBranch() === null)
                 <div class="fi-mg-cart-empty">
                     Elija la <strong>sucursal destino</strong> para empezar el pedido.
                 </div>
-            @elseif ($lines === [])
+            @elseif ($lines === [] && $this->manualItems === [])
                 <div class="fi-mg-cart-empty">
                     Busque un producto y pulse <strong>Agregar</strong>.<br>Puede ajustar la cantidad aquí o en la tabla.
                 </div>
@@ -136,6 +158,26 @@
                             </div>
                         </div>
                     @endforeach
+
+                    @foreach ($this->manualItems as $manual)
+                        <div class="fi-mg-cart-line is-manual" wire:key="manual-{{ $manual['key'] }}">
+                            <div class="min-w-0">
+                                <div class="fi-mg-cart-name"><span class="fi-mg-badge-manual">MANUAL</span>{{ $this->manualTitle($manual) }}</div>
+                                <div class="fi-mg-cart-meta">{{ $this->manualLabel($manual) }} · No catalogado: no va en el traslado</div>
+                            </div>
+                            <div class="flex items-center gap-1">
+                                <div class="fi-mg-stepper" role="group" aria-label="Cantidad de {{ $this->manualTitle($manual) }}">
+                                    <input type="number" min="0" max="{{ \App\Support\Farmadoc\FarmadocMeneGrandeCatalog::MAX_QUANTITY }}" step="1" inputmode="numeric"
+                                        class="fi-mg-stepper-input" value="{{ $manual['quantity'] }}"
+                                        wire:change="setManualQuantity('{{ $manual['key'] }}', $event.target.value)"
+                                        x-on:keydown.enter.prevent="$event.target.blur()" aria-label="Cantidad">
+                                </div>
+                                <button type="button" class="fi-mg-link" wire:click="removeManual('{{ $manual['key'] }}')" aria-label="Quitar {{ $this->manualTitle($manual) }}">
+                                    <x-filament::icon icon="heroicon-m-x-mark" class="h-4 w-4" />
+                                </button>
+                            </div>
+                        </div>
+                    @endforeach
                 </div>
             @endif
 
@@ -144,6 +186,12 @@
                 <div class="fi-mg-cart-totals"><span>Unidades</span><strong>{{ number_format($summary['units'], 0, ',', '.') }}</strong></div>
                 @if ($summary['without_stock'] > 0)
                     <div class="fi-mg-cart-totals"><span>Sin existencia suficiente</span><strong style="color: rgb(180 83 9)">{{ $summary['without_stock'] }}</strong></div>
+                @endif
+                @if ($summary['manual'] > 0)
+                    <div class="fi-mg-cart-totals"><span>No catalogados (manuales)</span><strong>{{ $summary['manual'] }}</strong></div>
+                @endif
+                @if ($lines === [] && $this->manualItems !== [])
+                    <div class="fi-mg-cart-manual-hint">Solo no catalogados: Farmadoc no arma traslado, los gestiona aparte y marca el pedido como atendido.</div>
                 @endif
                 {{ $this->sendAction }}
             </div>

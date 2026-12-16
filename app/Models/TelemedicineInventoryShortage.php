@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Support\Farmadoc\FarmadocShortageSync;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Falla de inventario: medicamento recetado en una consulta de telemedicina que no está
@@ -65,6 +66,9 @@ class TelemedicineInventoryShortage extends Model
         'telemedicine_consultation_patient_id',
         'telemedicine_patient_medication_id',
         'operation_service_order_id',
+        'farmadoc_transfer_order_id',
+        'added_to_order_at',
+        'added_to_order_by',
         'status',
         'reviewed_by_user_id',
         'reviewed_by_name',
@@ -83,6 +87,7 @@ class TelemedicineInventoryShortage extends Model
             'existence' => 'integer',
             'requested_quantity' => 'integer',
             'reviewed_at' => 'datetime',
+            'added_to_order_at' => 'datetime',
             'farmadoc_synced_at' => 'datetime',
             'farmadoc_sync_attempts' => 'integer',
         ];
@@ -232,6 +237,32 @@ class TelemedicineInventoryShortage extends Model
     public function operationInventory(): BelongsTo
     {
         return $this->belongsTo(OperationInventory::class);
+    }
+
+    /**
+     * @return BelongsTo<FarmadocTransferOrder, $this>
+     */
+    public function farmadocTransferOrder(): BelongsTo
+    {
+        return $this->belongsTo(FarmadocTransferOrder::class);
+    }
+
+    /**
+     * Bitácora de la falla, la más reciente primero.
+     *
+     * @return HasMany<TelemedicineInventoryShortageEvent, $this>
+     */
+    public function events(): HasMany
+    {
+        return $this->hasMany(TelemedicineInventoryShortageEvent::class)->orderByDesc('id');
+    }
+
+    /**
+     * Revisada y aún sin pedido: se puede agregar a un Pedido de Medicamentos.
+     */
+    public function canBeOrdered(): bool
+    {
+        return $this->status === self::STATUS_REVIEWED && $this->farmadoc_transfer_order_id === null;
     }
 
     /**

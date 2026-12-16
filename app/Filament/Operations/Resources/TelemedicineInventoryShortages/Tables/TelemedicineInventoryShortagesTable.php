@@ -2,6 +2,8 @@
 
 namespace App\Filament\Operations\Resources\TelemedicineInventoryShortages\Tables;
 
+use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
+use App\Filament\Operations\Resources\TelemedicineInventoryShortages\Actions\AddShortagesToOrderAction;
 use App\Filament\Operations\Resources\TelemedicineInventoryShortages\Actions\InventoryShortageActions;
 use App\Models\TelemedicineInventoryShortage;
 use Filament\Actions\ActionGroup;
@@ -94,6 +96,17 @@ class TelemedicineInventoryShortagesTable
                     ->formatStateUsing(fn (?string $state): string => TelemedicineInventoryShortage::statusLabel($state))
                     ->color(fn (?string $state): string => TelemedicineInventoryShortage::statusColor($state))
                     ->sortable(),
+                TextColumn::make('farmadocTransferOrder.order_number')
+                    ->label('Pedido')
+                    ->badge()
+                    ->color('primary')
+                    ->fontFamily('mono')
+                    ->url(fn (TelemedicineInventoryShortage $record): ?string => $record->farmadoc_transfer_order_id !== null && FarmadocTransferOrderResource::canAccess()
+                        ? FarmadocTransferOrderResource::getUrl('view', ['record' => $record->farmadoc_transfer_order_id])
+                        : null)
+                    ->description(fn (TelemedicineInventoryShortage $record): ?string => $record->added_to_order_at?->format('d/m/Y H:i'))
+                    ->placeholder(fn (TelemedicineInventoryShortage $record): string => $record->canBeOrdered() ? 'Sin pedido' : '—')
+                    ->toggleable(),
                 TextColumn::make('farmadoc_sync_status')
                     ->label('Farmadoc')
                     ->badge()
@@ -120,6 +133,16 @@ class TelemedicineInventoryShortagesTable
                     ->label('Estado')
                     ->options(TelemedicineInventoryShortage::statusOptions())
                     ->default(TelemedicineInventoryShortage::STATUS_PENDING),
+                TernaryFilter::make('in_order')
+                    ->label('Pedido')
+                    ->trueLabel('Con pedido')
+                    ->falseLabel('Sin pedido')
+                    ->placeholder('Todas')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->whereNotNull('farmadoc_transfer_order_id'),
+                        false: fn (Builder $query): Builder => $query->whereNull('farmadoc_transfer_order_id'),
+                        blank: fn (Builder $query): Builder => $query,
+                    ),
                 SelectFilter::make('reason')
                     ->label('Motivo')
                     ->options(TelemedicineInventoryShortage::reasonOptions()),
@@ -174,8 +197,10 @@ class TelemedicineInventoryShortagesTable
                         return $indicators;
                     }),
             ])
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('farmadocTransferOrder:id,order_number,status'))
             ->recordActions([
                 ViewAction::make()->label('Ver')->modalWidth(Width::FourExtraLarge),
+                AddShortagesToOrderAction::make(),
                 ActionGroup::make([
                     InventoryShortageActions::markReviewed(),
                     InventoryShortageActions::resyncFarmadoc(),
@@ -184,6 +209,7 @@ class TelemedicineInventoryShortagesTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     InventoryShortageActions::markReviewedBulk(),
+                    AddShortagesToOrderAction::makeBulk(),
                     InventoryShortageActions::syncFarmadocBulk(),
                 ]),
             ])
