@@ -12,6 +12,7 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
@@ -19,8 +20,10 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
+use Illuminate\Validation\ValidationException;
 
 class DoctorNurseForm
 {
@@ -29,6 +32,13 @@ class DoctorNurseForm
     private const INNER_CARD = 'rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-inner dark:border-white/10 dark:bg-white/5 sm:p-5';
 
     private const TABS_CONTAINER = 'rounded-[1.75rem] border border-slate-200/85 bg-gradient-to-br from-white via-slate-50/90 to-white p-2 shadow-[0_24px_60px_-26px_rgba(15,23,42,0.2)] ring-1 ring-slate-200/55 dark:border-white/10 dark:from-slate-900/95 dark:via-slate-950/95 dark:to-slate-900/95 dark:ring-white/10 dark:shadow-[0_24px_60px_-24px_rgba(0,0,0,0.55)]';
+
+    /** Estatus del convenio y del sistema. */
+    public const STATUS_OPTIONS = [
+        'ACTIVO' => 'Activo',
+        'PENDIENTE' => 'Pendiente',
+        'INACTIVO' => 'Inactivo',
+    ];
 
     /**
      * @return array<string, list<array{key: string, desc: string, label: string}>>
@@ -258,6 +268,7 @@ class DoctorNurseForm
                 ->placeholder('J-12345678-9')
                 ->prefixIcon('heroicon-o-identification')
                 ->helperText('Formato recomendado: J-12345678-9')
+                ->validationMessages(['required' => 'Escriba el RIF o la cédula del proveedor.'])
                 ->afterStateUpdatedJs(<<<'JS'
                     $set('rif', ($state ?? '').toUpperCase());
                 JS),
@@ -335,20 +346,12 @@ class DoctorNurseForm
                 ->prefixIcon('heroicon-o-clock'),
             Select::make('status_convenio')
                 ->label('Estatus del convenio')
-                ->options([
-                    'ACTIVO' => 'Activo',
-                    'PENDIENTE' => 'Pendiente',
-                    'INACTIVO' => 'Inactivo',
-                ])
+                ->options(fn (?Model $record): array => self::statusOptions($record?->getAttribute('status_convenio')))
                 ->searchable()
                 ->placeholder('Seleccione estatus'),
             Select::make('status_sistema')
                 ->label('Estatus en sistema')
-                ->options([
-                    'ACTIVO' => 'Activo',
-                    'PENDIENTE' => 'Pendiente',
-                    'INACTIVO' => 'Inactivo',
-                ])
+                ->options(fn (?Model $record): array => self::statusOptions($record?->getAttribute('status_sistema')))
                 ->searchable()
                 ->placeholder('Seleccione estatus'),
         ];
@@ -363,19 +366,23 @@ class DoctorNurseForm
             TextInput::make('personal_phone')
                 ->label('Teléfono personal')
                 ->tel()
-                ->maxLength(30)
+                ->maxLength(255)
                 ->placeholder('0414-0000000')
                 ->prefixIcon('heroicon-o-device-phone-mobile'),
             TextInput::make('local_phone')
                 ->label('Teléfono local')
                 ->tel()
-                ->maxLength(30)
+                ->maxLength(255)
                 ->placeholder('0212-0000000')
                 ->prefixIcon('heroicon-o-phone'),
             TextInput::make('correo_principal')
                 ->label('Correo principal')
                 ->email()
                 ->maxLength(255)
+                // Muchos registros importados traen «correo;» o espacios: se limpian al abrir y al guardar.
+                ->formatStateUsing(fn (mixed $state): ?string => self::cleanEmail($state))
+                ->dehydrateStateUsing(fn (mixed $state): ?string => self::cleanEmail($state))
+                ->validationMessages(['email' => 'Escriba un solo correo válido (ej.: nombre@dominio.com). Si tiene varios, deje el principal.'])
                 ->placeholder('correo@dominio.com')
                 ->prefixIcon('heroicon-o-envelope')
                 ->columnSpan(['default' => 1, 'lg' => 2, 'xl' => 2]),
@@ -394,5 +401,69 @@ class DoctorNurseForm
                 ->prefixIcon('heroicon-o-credit-card'),
             ...OutsourcingMedicalDepartmentFields::formFields(),
         ];
+    }
+
+    /**
+     * Opciones de estatus más el valor que ya trae el registro si es de los anteriores (CONTADO,
+     * General, NO CONVENIDO…): así se conserva y no bloquea el guardado.
+     *
+     * @return array<string, string>
+     */
+    public static function statusOptions(mixed $current): array
+    {
+        $current = is_string($current) ? $current : null;
+
+        return filled($current) && ! array_key_exists($current, self::STATUS_OPTIONS)
+            ? [...self::STATUS_OPTIONS, $current => $current.' (valor anterior)']
+            : self::STATUS_OPTIONS;
+    }
+
+    public static function cleanEmail(mixed $state): ?string
+    {
+        $clean = trim(preg_replace('/^[\s;,]+|[\s;,]+$/u', '', (string) $state) ?? '');
+
+        return $clean !== '' ? $clean : null;
+    }
+
+    /**
+     * Pestaña del formulario donde está un campo, para decirle al analista dónde corregir.
+     */
+    public static function tabForField(string $field): ?string
+    {
+        $field = (string) preg_replace('/^data\./', '', $field);
+        $names = fn (array $components): array => array_map(fn (mixed $component): string => $component->getName(), $components);
+
+        return match (true) {
+            in_array($field, $names(self::identityFields()), true) => 'Datos principales',
+            in_array($field, $names(self::locationFields()), true) => 'Ubicación y operación',
+            in_array($field, $names(self::contactFields()), true) => 'Contacto y condiciones',
+            str_starts_with($field, 'equip_') => 'Equipamiento',
+            str_starts_with($field, 'local_beneficiary') || str_starts_with($field, 'extra_beneficiary') => 'Datos bancarios',
+            default => null,
+        };
+    }
+
+    /**
+     * Aviso al pulsar Guardar con errores: los campos están repartidos en pestañas y el error de una
+     * pestaña cerrada no se ve, así que se lista cada problema con la pestaña donde está.
+     */
+    public static function notifyValidationErrors(ValidationException $exception): void
+    {
+        $lines = collect($exception->errors())
+            ->map(function (array $messages, string $field): string {
+                $tab = self::tabForField($field);
+
+                return '• '.($tab !== null ? $tab.': ' : '').($messages[0] ?? 'Revise este campo.');
+            })
+            ->unique()
+            ->take(8)
+            ->values();
+
+        Notification::make()
+            ->title('No se guardó: revise los datos')
+            ->body(implode('<br>', array_map(fn (string $line): string => e($line), $lines->all())))
+            ->danger()
+            ->persistent()
+            ->send();
     }
 }

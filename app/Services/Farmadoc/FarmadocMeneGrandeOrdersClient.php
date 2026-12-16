@@ -6,6 +6,7 @@ namespace App\Services\Farmadoc;
 
 use App\Models\FarmadocTransferOrder;
 use App\Support\Farmadoc\FarmadocException;
+use App\Support\Farmadoc\FarmadocManualOrderItems;
 use App\Support\Farmadoc\FarmadocMeneGrandeCatalog;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
@@ -125,7 +126,7 @@ final class FarmadocMeneGrandeOrdersClient
             $items[] = ['product_id' => (int) $item['product_id'], 'quantity' => (int) $item['quantity']];
         }
 
-        return $this->data($this->http->send('post', self::ORDERS_PATH, [
+        $payload = [
             'partner_company' => $partner,
             'client_id' => $clientId,
             'order_number' => $order->order_number,
@@ -133,7 +134,37 @@ final class FarmadocMeneGrandeOrdersClient
             'requested_by' => mb_substr((string) $order->created_by_name, 0, 200),
             'notes' => $order->notes !== null ? mb_substr($order->notes, 0, 1000) : null,
             'items' => $items,
-        ], 30), 'Farmadoc no confirmó el pedido.');
+        ];
+
+        // Productos no catalogados: solo informativos, Farmadoc los muestra a su analista.
+        $manual = FarmadocManualOrderItems::clean($order->manual_items);
+
+        if ($manual !== []) {
+            $payload['manual_items'] = $manual;
+        }
+
+        return $this->data($this->http->send('post', self::ORDERS_PATH, $payload, 30), 'Farmadoc no confirmó el pedido.');
+    }
+
+    /**
+     * Agrega productos (del catálogo y/o no catalogados) a un pedido pendiente. Idempotente por
+     * referencia: reintentar el mismo envío no agrega dos veces. Farmadoc lo rechaza (409) si ya creó el
+     * traslado o el pedido dejó de estar pendiente.
+     *
+     * @param  list<array{product_id: int, quantity: int}>  $items
+     * @param  list<array{name: string|null, active_ingredient: string|null, code: string|null, quantity: int}>  $manualItems
+     * @return array<string, mixed>
+     *
+     * @throws FarmadocException
+     */
+    public function appendItems(FarmadocTransferOrder $order, array $items, array $manualItems, string $reference, string $requestedBy): array
+    {
+        return $this->data($this->http->send('post', self::ORDERS_PATH.'/'.rawurlencode($order->order_number).'/items', [
+            'reference' => $reference,
+            'requested_by' => mb_substr($requestedBy, 0, 200),
+            'items' => $items,
+            'manual_items' => $manualItems,
+        ], 30), 'Farmadoc no confirmó los productos agregados.');
     }
 
     /**

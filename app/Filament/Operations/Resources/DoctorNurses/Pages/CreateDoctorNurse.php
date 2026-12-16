@@ -3,8 +3,10 @@
 namespace App\Filament\Operations\Resources\DoctorNurses\Pages;
 
 use App\Filament\Operations\Resources\DoctorNurses\DoctorNurseResource;
+use App\Filament\Operations\Resources\DoctorNurses\Schemas\DoctorNurseForm;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
+use Illuminate\Validation\ValidationException;
 
 class CreateDoctorNurse extends CreateRecord
 {
@@ -15,6 +17,12 @@ class CreateDoctorNurse extends CreateRecord
     protected function getRedirectUrl(): string
     {
         return $this->getResource()::getUrl('index');
+    }
+
+    protected function onValidationError(ValidationException $exception): void
+    {
+        parent::onValidationError($exception);
+        DoctorNurseForm::notifyValidationErrors($exception);
     }
 
     protected function getCreatedNotification(): ?Notification

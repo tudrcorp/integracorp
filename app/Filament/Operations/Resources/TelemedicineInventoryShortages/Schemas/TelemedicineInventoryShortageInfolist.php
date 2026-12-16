@@ -2,8 +2,11 @@
 
 namespace App\Filament\Operations\Resources\TelemedicineInventoryShortages\Schemas;
 
+use App\Filament\Operations\Resources\FarmadocTransferOrders\FarmadocTransferOrderResource;
+use App\Models\FarmadocTransferOrder;
 use App\Models\TelemedicineInventoryShortage;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontWeight;
@@ -79,6 +82,38 @@ class TelemedicineInventoryShortageInfolist
                         TextEntry::make('review_notes')->label('Nota')->placeholder('—')->columnSpan(3),
                     ])
                     ->columns(4)
+                    ->columnSpanFull(),
+                Section::make('Pedido de Medicamentos')
+                    ->icon(Heroicon::OutlinedShoppingCart)
+                    ->visible(fn (TelemedicineInventoryShortage $record): bool => $record->farmadoc_transfer_order_id !== null)
+                    ->schema([
+                        TextEntry::make('farmadocTransferOrder.order_number')
+                            ->label('Pedido')
+                            ->badge()
+                            ->color('primary')
+                            ->url(fn (TelemedicineInventoryShortage $record): ?string => FarmadocTransferOrderResource::canAccess()
+                                ? FarmadocTransferOrderResource::getUrl('view', ['record' => $record->farmadoc_transfer_order_id])
+                                : null),
+                        TextEntry::make('farmadocTransferOrder.status')
+                            ->label('Estado del pedido')
+                            ->badge()
+                            ->formatStateUsing(fn (?string $state): string => FarmadocTransferOrder::statusLabel($state))
+                            ->color(fn (?string $state): string => FarmadocTransferOrder::statusColor($state)),
+                        TextEntry::make('added_to_order_by')
+                            ->label('Agregada por')
+                            ->helperText(fn (TelemedicineInventoryShortage $record): ?string => $record->added_to_order_at?->format('d/m/Y H:i'))
+                            ->placeholder('—'),
+                    ])
+                    ->columns(4)
+                    ->columnSpanFull(),
+                Section::make('Bitácora')
+                    ->icon(Heroicon::OutlinedClock)
+                    ->description('Traza de auditoría: quién hizo qué y cuándo. No se edita ni se borra.')
+                    ->schema([
+                        ViewEntry::make('logbook')
+                            ->hiddenLabel()
+                            ->view('filament.operations.inventory-shortages.logbook'),
+                    ])
                     ->columnSpanFull(),
             ]);
     }

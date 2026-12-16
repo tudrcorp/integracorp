@@ -6,6 +6,12 @@
         <div class="{{ $summary['without_stock'] > 0 ? 'is-warn' : '' }}"><span>Sin existencia suficiente</span><strong>{{ $summary['without_stock'] }}</strong></div>
     </div>
 
+    @if (($summary['manual'] ?? 0) > 0)
+        <p class="fi-mg-review-warn">
+            {{ $summary['manual'] === 1 ? 'Un producto no catalogado va' : $summary['manual'].' productos no catalogados van' }} en el pedido como informativo: Farmadoc los verá, pero no entran en el traslado.
+        </p>
+    @endif
+
     @if ($summary['without_stock'] > 0)
         <p class="fi-mg-review-warn">
             {{ $summary['without_stock'] === 1 ? 'Un producto no tiene' : $summary['without_stock'].' productos no tienen' }} existencia suficiente en Las Delicias.
@@ -27,6 +33,16 @@
                         </td>
                         <td class="num strong">{{ number_format($line['quantity'], 0, ',', '.') }}</td>
                         <td class="num">{{ $line['origin_available'] > 0 ? $page->formatQuantity($line['origin_available']) : 'Sin existencia' }}</td>
+                    </tr>
+                @endforeach
+                @foreach ($manualLines ?? [] as $manual)
+                    <tr wire:key="review-manual-{{ $manual['key'] }}" class="is-manual">
+                        <td>
+                            <div class="name">{{ $page->manualTitle($manual) }}</div>
+                            <div class="code">{{ $page->manualLabel($manual) }}</div>
+                        </td>
+                        <td class="num strong">{{ number_format($manual['quantity'], 0, ',', '.') }}</td>
+                        <td class="num">No catalogado</td>
                     </tr>
                 @endforeach
             </tbody>

@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * aquí y, al aprobarlo, Farmadoc mueve el inventario.
  *
  * @property array<int, array<string, mixed>> $items
+ * @property list<array{name: string|null, active_ingredient: string|null, code: string|null, quantity: int}>|null $manual_items
  * @property array<int, array<string, mixed>>|null $transfer_lines
  * @property list<array<string, mixed>>|null $documents  notas de entrega y de recibido emitidas por Farmadoc
  */
@@ -47,6 +48,8 @@ class FarmadocTransferOrder extends Model
         'order_number',
         'status',
         'items',
+        'manual_items',
+        'manual_resolution',
         'items_count',
         'units_count',
         'items_without_stock',
@@ -83,6 +86,8 @@ class FarmadocTransferOrder extends Model
     {
         return [
             'items' => 'array',
+            'manual_items' => 'array',
+            'manual_resolution' => 'array',
             'items_count' => 'integer',
             'units_count' => 'decimal:3',
             'items_without_stock' => 'integer',
@@ -193,7 +198,9 @@ class FarmadocTransferOrder extends Model
                 : 'Traslado '.$this->transfer_code.' creado. Se podrá validar cuando salga de Las Delicias (En proceso).',
             self::STATUS_IN_PROGRESS => 'El traslado va en camino. Compare lo recibido con lo pedido y apruébelo, o reporte una diferencia.',
             self::STATUS_DIFFERENCE => 'Reportó una diferencia. Farmadoc debe corregir el traslado; cuando lo haga, vuelva a validarlo.',
-            self::STATUS_COMPLETED => 'Traslado aprobado: lo recibido ya está en el inventario de la sucursal.',
+            self::STATUS_COMPLETED => $this->isManuallyResolved()
+                ? 'Farmadoc atendió el pedido (solo no catalogados, sin traslado): '.($this->manual_resolution['note'] ?? 'sin nota').'.'
+                : 'Traslado aprobado: lo recibido ya está en el inventario de la sucursal.',
             self::STATUS_CANCELLED => 'Farmadoc canceló el traslado. Puede crear uno nuevo para este pedido.',
             self::STATUS_REJECTED => 'Farmadoc no aceptó el pedido. Revise el detalle y haga uno nuevo.',
             default => '—',
@@ -245,6 +252,14 @@ class FarmadocTransferOrder extends Model
      */
     public function isMissingDocuments(): bool
     {
-        return $this->status === self::STATUS_COMPLETED && $this->activeDocument(self::DOCUMENT_RECEIPT) === null;
+        return $this->status === self::STATUS_COMPLETED && ! $this->isManuallyResolved() && $this->activeDocument(self::DOCUMENT_RECEIPT) === null;
+    }
+
+    /**
+     * Pedido solo con no catalogados que Farmadoc marcó como atendido (no lleva traslado ni notas).
+     */
+    public function isManuallyResolved(): bool
+    {
+        return is_array($this->manual_resolution) && filled($this->manual_resolution['resolved_at'] ?? null);
     }
 }

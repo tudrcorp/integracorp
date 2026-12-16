@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Operations\Resources\FarmadocTransferOrders\Schemas;
 
 use App\Models\FarmadocTransferOrder;
+use App\Support\Farmadoc\FarmadocManualOrderItems;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\ViewEntry;
 use Filament\Schemas\Components\Grid;
@@ -50,7 +51,8 @@ final class FarmadocTransferOrderInfolist
                                     ->helperText(fn (FarmadocTransferOrder $record): ?string => $record->created_at?->format('d/m/Y h:i a')),
                                 TextEntry::make('items_count')
                                     ->label('Productos')
-                                    ->helperText(fn (FarmadocTransferOrder $record): string => number_format((float) $record->units_count, 0, ',', '.').' unidades'),
+                                    ->helperText(fn (FarmadocTransferOrder $record): string => number_format((float) $record->units_count, 0, ',', '.').' unidades'
+                                        .(($manual = count(FarmadocManualOrderItems::clean($record->manual_items))) > 0 ? ' · '.$manual.' no catalogado(s)' : '')),
                                 TextEntry::make('items_without_stock')
                                     ->label('Sin existencia al pedir')
                                     ->badge()
@@ -96,7 +98,28 @@ final class FarmadocTransferOrderInfolist
                             ->hiddenLabel()
                             ->view('filament.operations.farmadoc-transfer-orders.comparison'),
                     ]),
-                Section::make('Diferencia reportada')
+                Section::make('Atendido por Farmadoc')
+                    ->icon(Heroicon::OutlinedCheckBadge)
+                    ->description('Pedido solo con productos no catalogados: no lleva traslado. Farmadoc lo gestionó aparte.')
+                    ->visible(fn (FarmadocTransferOrder $record): bool => $record->isManuallyResolved())
+                    ->columnSpanFull()
+                    ->schema([
+                        TextEntry::make('manual_resolution.note')
+                            ->label('Cómo se atendió')
+                            ->helperText(fn (FarmadocTransferOrder $record): string => 'Por '.($record->manual_resolution['resolved_by'] ?? '—')
+                                .(isset($record->manual_resolution['resolved_at']) ? ' el '.\Illuminate\Support\Carbon::parse($record->manual_resolution['resolved_at'])->timezone((string) config('app.timezone'))->format('d/m/Y h:i a') : '')),
+                    ]),
+                Section::make('Productos no catalogados')
+                    ->icon(Heroicon::OutlinedPencilSquare)
+                    ->description('Escritos a mano porque no existen en Farmadoc. Van en el pedido como informativos: Farmadoc los gestiona aparte y no entran en el traslado.')
+                    ->visible(fn (FarmadocTransferOrder $record): bool => FarmadocManualOrderItems::clean($record->manual_items) !== [])
+                    ->columnSpanFull()
+                    ->schema([
+                        ViewEntry::make('manual_items')
+                            ->hiddenLabel()
+                            ->view('filament.operations.farmadoc-transfer-orders.manual-items'),
+                    ]),
+                                Section::make('Diferencia reportada')
                     ->icon(Heroicon::OutlinedExclamationTriangle)
                     ->visible(fn (FarmadocTransferOrder $record): bool => filled($record->difference_note))
                     ->columnSpanFull()

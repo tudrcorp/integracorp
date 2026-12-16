@@ -20,7 +20,8 @@ use Throwable;
  *    analista reintenta sin duplicar (Farmadoc reconoce el número). Si Farmadoc no acepta los datos
  *    (422) → «Rechazado».
  *
- * Los productos sin existencia en Las Delicias SÍ se piden: Farmadoc avisa a su analista.
+ * Los productos sin existencia en Las Delicias SÍ se piden: Farmadoc avisa a su analista. Los no
+ * catalogados (escritos a mano) viajan en el mismo pedido como informativos: no entran al traslado.
  */
 final class FarmadocTransferOrderSubmitter
 {
@@ -28,10 +29,11 @@ final class FarmadocTransferOrderSubmitter
      * @param  array<int, int>  $cart  product_id → cantidad
      * @param  array<int, array<string, mixed>>  $catalog  catálogo de esa sucursal, indexado por product_id
      * @param  array{id: int, name: string}  $branch  sucursal destino ya validada con Farmadoc
+     * @param  array<int, array<string, mixed>>  $manualItems  productos no catalogados (solo informativos, no van en el traslado)
      *
      * @throws FarmadocException si el pedido no es válido
      */
-    public static function create(array $cart, array $catalog, ?string $notes, User $user, array $branch): FarmadocTransferOrder
+    public static function create(array $cart, array $catalog, ?string $notes, User $user, array $branch, array $manualItems = []): FarmadocTransferOrder
     {
         $branchId = FarmadocVisibleBranches::positiveInt($branch['id'] ?? null);
         $branchName = trim((string) ($branch['name'] ?? ''));
@@ -40,12 +42,19 @@ final class FarmadocTransferOrderSubmitter
             throw new FarmadocException('Elija la sucursal destino del pedido.');
         }
 
-        if ($cart === []) {
+        // Un pedido puede ir solo con no catalogados: Farmadoc lo atiende aparte y lo marca como atendido.
+        if ($cart === [] && $manualItems === []) {
             throw new FarmadocException('Agregue al menos un producto al pedido.');
         }
 
-        if (count($cart) > FarmadocMeneGrandeCatalog::MAX_LINES) {
-            throw new FarmadocException('Un pedido puede tener hasta '.FarmadocMeneGrandeCatalog::MAX_LINES.' productos distintos.');
+        $manual = FarmadocManualOrderItems::clean($manualItems);
+
+        if (count($manual) !== count($manualItems)) {
+            throw new FarmadocException('Revise los productos no catalogados: cada uno necesita el nombre, el principio activo o el código, y una cantidad entre 1 y '.number_format(FarmadocMeneGrandeCatalog::MAX_QUANTITY, 0, ',', '.').'.');
+        }
+
+        if (count($cart) + count($manual) > FarmadocMeneGrandeCatalog::MAX_LINES) {
+            throw new FarmadocException('Un pedido puede tener hasta '.FarmadocMeneGrandeCatalog::MAX_LINES.' líneas entre productos y no catalogados.');
         }
 
         $items = [];
@@ -86,6 +95,7 @@ final class FarmadocTransferOrderSubmitter
             'order_number' => self::newOrderNumber(),
             'status' => FarmadocTransferOrder::STATUS_SENDING,
             'items' => $items,
+            'manual_items' => $manual !== [] ? $manual : null,
             'items_count' => count($items),
             'units_count' => $units,
             'items_without_stock' => $withoutStock,

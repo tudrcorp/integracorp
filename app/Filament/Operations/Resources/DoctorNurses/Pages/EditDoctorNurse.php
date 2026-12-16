@@ -3,6 +3,7 @@
 namespace App\Filament\Operations\Resources\DoctorNurses\Pages;
 
 use App\Filament\Operations\Resources\DoctorNurses\DoctorNurseResource;
+use App\Filament\Operations\Resources\DoctorNurses\Schemas\DoctorNurseForm;
 use App\Models\DoctorNurse;
 use App\Support\Operations\ProviderDeletion;
 use App\Support\SecurityAudit;
@@ -10,6 +11,7 @@ use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 
 class EditDoctorNurse extends EditRecord
 {
@@ -50,6 +52,12 @@ class EditDoctorNurse extends EditRecord
             'changes' => $this->auditChanges,
             'changed_fields_count' => count($this->auditChanges),
         ]);
+    }
+
+    protected function onValidationError(ValidationException $exception): void
+    {
+        parent::onValidationError($exception);
+        DoctorNurseForm::notifyValidationErrors($exception);
     }
 
     protected function getSavedNotification(): ?Notification
