@@ -560,13 +560,21 @@ final class CoordinationServiceQuoteManager
             return false;
         }
 
-        $updatedItems = CoordinationServiceItemsManager::withSalePrices(
-            self::mergeQuoteLineItemsIntoItemsPayload($quote, $lineItems, (float) ($bcvRate ?? 0)),
-            $bcvRate,
-        );
-        $totals = QuoteLinePricing::totals($updatedItems);
+        // Se valida con las filas del formulario antes de escribir nada; los ítems se aplican después,
+        // en la transacción (ver QuoteItemsEditor).
+        $rows = array_values(array_filter($lineItems, fn (mixed $row): bool => is_array($row) && filled($row['key'] ?? null)));
 
-        if ($totals['cost'] === null || $totals['cost'] <= 0 || $totals['priced'] !== $totals['count'] || $bcvRate === null || $bcvRate <= 0) {
+        if ($rows === []) {
+            Notification::make()
+                ->title('Cotización sin ítems')
+                ->body('Deje al menos un ítem en la cotización.')
+                ->warning()
+                ->send();
+
+            return false;
+        }
+
+        if (! self::pricesAreComplete($rows, $bcvRate)) {
             Notification::make()
                 ->title('Datos incompletos')
                 ->body('Indique el precio del proveedor (mayor a cero) de cada ítem y revise la tasa BCV de la cotización.')
@@ -630,29 +638,84 @@ final class CoordinationServiceQuoteManager
             $invoice = $quote->only(array_keys($invoice));
         }
 
-        $subtotal = (float) $totals['cost'];
-        $total = (float) $totals['total'];
-        $porcentaje = $totals['effective_percentage'] ?? 0.0;
-        $costoBs = round($total * $bcvRate, 2);
         $supplierAddress = filled($data['edit_quote_supplier_address'] ?? null)
             ? trim((string) $data['edit_quote_supplier_address'])
             : CoordinationServiceItemsManager::resolveManageQuoteSupplierAddress($supplierId);
+        $observations = filled($data['edit_quote_observations'] ?? null) ? trim((string) $data['edit_quote_observations']) : null;
+        $actor = Auth::user();
+        $actorId = $actor !== null ? (int) $actor->getKey() : null;
+        $userName = filled($actor?->name) ? (string) $actor->name : 'SISTEMA';
 
-        $quote->update([
-            'supplier_id' => $supplierId,
-            'supplier_address' => $supplierAddress,
-            'observations' => filled($data['edit_quote_observations'] ?? null)
-                ? trim((string) $data['edit_quote_observations'])
-                : null,
-            'items' => $updatedItems,
-            'costo_dolares' => $subtotal,
-            'costo_bolivares' => $costoBs,
-            'porcentaje_ganancia' => $porcentaje,
-            'subtotal' => $subtotal,
-            'total' => $total,
-            ...$invoice,
-            'updated_by' => Auth::user()?->name,
-        ]);
+        try {
+            // Todo o nada: crear los ítems nuevos, cambiar estados y guardar la cotización.
+            $outcome = DB::transaction(function () use ($quote, $record, $rows, $bcvRate, $supplierId, $supplierAddress, $observations, $invoice, $actorId, $userName): array {
+                $locked = OperationQuoteGenerator::query()->whereKey($quote->getKey())->lockForUpdate()->first();
+
+                if (! $locked instanceof OperationQuoteGenerator || ! self::isQuotePendingForApproval($locked)) {
+                    throw new ServiceOrderFlowException('La cotización ya no está pendiente por aprobar: otro analista la aprobó o la cambió. Recargue la página.');
+                }
+
+                $plan = QuoteItemsEditor::apply($record, $locked, $rows, $actorId);
+                $byKey = collect([
+                    ...self::mergeQuoteLineItemsIntoItemsPayload($locked, $plan['rows'], (float) $bcvRate),
+                    ...CoordinationServiceItemsManager::buildManageQuoteItemsPayload($record, $plan['added_keys'], $plan['rows']),
+                ])->keyBy('key');
+                $ordered = collect($plan['rows'])
+                    ->map(fn (array $row): ?array => $byKey->get((string) $row['key']))
+                    ->filter()
+                    ->map(fn (array $item): array => [
+                        ...$item,
+                        'unit_price_ves' => $item['unit_price_ves'] ?? (is_numeric($item['unit_price_usd'] ?? null) ? round((float) $item['unit_price_usd'] * (float) $bcvRate, 2) : null),
+                    ])
+                    ->values()
+                    ->all();
+
+                if (count($ordered) !== count($plan['rows'])) {
+                    throw new ServiceOrderFlowException('Algunos ítems ya no están en la coordinación. Recargue la página e intente de nuevo.');
+                }
+
+                $updatedItems = CoordinationServiceItemsManager::withSalePrices($ordered, $bcvRate);
+                $totals = QuoteLinePricing::totals($updatedItems);
+
+                if (! self::pricesAreComplete($updatedItems, $bcvRate)) {
+                    throw new ServiceOrderFlowException('Indique el precio del proveedor (mayor a cero) de cada ítem y revise la tasa BCV de la cotización.');
+                }
+
+                $changes = $plan['added'] !== [] || $plan['removed'] !== []
+                    ? QuoteItemsEditor::changesText($locked, $plan['added'], $plan['removed'], $userName)
+                    : null;
+
+                ServiceOrderFlowTrace::withContext(['action' => 'Editar cotización', 'reason' => $changes], fn (): bool => $locked->update([
+                    'supplier_id' => $supplierId,
+                    'supplier_address' => $supplierAddress,
+                    'observations' => $observations,
+                    'items' => $updatedItems,
+                    'costo_dolares' => (float) $totals['cost'],
+                    'costo_bolivares' => round((float) $totals['total'] * (float) $bcvRate, 2),
+                    'porcentaje_ganancia' => $totals['effective_percentage'] ?? 0.0,
+                    'subtotal' => (float) $totals['cost'],
+                    'total' => (float) $totals['total'],
+                    ...$invoice,
+                    'updated_by' => $userName,
+                ]));
+
+                QuoteItemsEditor::logChanges($locked, $plan['added'], $plan['removed'], $userName, $actorId);
+
+                return ['quote' => $locked, 'totals' => $totals];
+            });
+        } catch (ServiceOrderFlowException $exception) {
+            Notification::make()
+                ->title('No se guardó la cotización')
+                ->body($exception->getMessage().' No se cambió nada.')
+                ->warning()
+                ->persistent()
+                ->send();
+
+            return false;
+        }
+
+        $quote = $outcome['quote'];
+        $totals = $outcome['totals'];
 
         $quote->update([
             'quote_pdf_path' => OperationQuoteGeneratorPdfService::store($quote->fresh(), $record, $bcvRate),
@@ -660,13 +723,28 @@ final class CoordinationServiceQuoteManager
 
         AccountsReceivableManager::syncFromQuote($quote->fresh() ?? $quote);
 
-        $record->neto = $subtotal;
-        $record->porcen_tdec = $porcentaje;
-        $record->quote_price = $total;
-        $record->updated_by = Auth::user()?->name;
+        $record->neto = (float) $totals['cost'];
+        $record->porcen_tdec = $totals['effective_percentage'] ?? 0.0;
+        $record->quote_price = (float) $totals['total'];
+        $record->updated_by = $userName;
         $record->save();
 
         return true;
+    }
+
+    /**
+     * Todas las líneas con precio del proveedor y cantidad, total mayor que cero y tasa BCV.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     */
+    private static function pricesAreComplete(array $lines, ?float $bcvRate): bool
+    {
+        $totals = QuoteLinePricing::totals(CoordinationServiceItemsManager::withSalePrices($lines, $bcvRate));
+
+        return $lines !== []
+            && $totals['cost'] !== null && $totals['cost'] > 0
+            && $totals['priced'] === $totals['count']
+            && $bcvRate !== null && $bcvRate > 0;
     }
 
     /**
