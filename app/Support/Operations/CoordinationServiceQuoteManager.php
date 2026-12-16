@@ -13,6 +13,7 @@ use App\Models\OperationQuoteGenerator;
 use App\Models\OperationServiceOrder;
 use App\Models\TelemedicinePatientMedications;
 use App\Services\OperationQuoteGeneratorPdfService;
+use App\Support\BcvOfficialRate;
 use App\Support\Operations\PatientWhatsApp\ServiceOrderPatientNotifier;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
@@ -450,7 +451,11 @@ final class CoordinationServiceQuoteManager
             return round((float) $quote->costo_bolivares / $totalUsd, 4);
         }
 
-        return OperationCoordinationServicesTable::referenciaTasaBcvDesdeApi();
+        // Sin total (p. ej. una cotización RETAIL registrada con los precios por completar) no hay de
+        // dónde deducir la tasa: la oficial del día en caché y, si no, la API.
+        $rate = BcvOfficialRate::cached() ?? OperationCoordinationServicesTable::referenciaTasaBcvDesdeApi();
+
+        return $rate !== null && $rate > 0 ? $rate : null;
     }
 
     /**
@@ -596,7 +601,13 @@ final class CoordinationServiceQuoteManager
             && QuoteInvoiceIssuer::supportsServiceType($quote->type_service)
             && MedicationInvoiceWizard::userCanInvoice();
 
-        if ($wantsInvoice) {
+        $keepsOtherPayer = ($data['edit_quote_invoice_payer_type'] ?? null) === OperationMedicationInvoice::PAYER_OTHER
+            && $quote->invoice_payer_type === OperationMedicationInvoice::PAYER_OTHER;
+
+        if ($wantsInvoice && $keepsOtherPayer) {
+            // «Otro pagador» (registro RETAIL): no se edita aquí; se conservan los datos congelados.
+            $invoice = ['generates_invoice' => true, ...$quote->only(array_diff(array_keys($invoice), ['generates_invoice']))];
+        } elseif ($wantsInvoice) {
             try {
                 $invoice = ['generates_invoice' => true, ...QuoteInvoicePayer::snapshot(
                     $record,
@@ -1187,6 +1198,12 @@ final class CoordinationServiceQuoteManager
 
         if ($quoteItems->isEmpty()) {
             return 'La cotización '.$label.' no tiene ítems: no se puede generar una orden con ella.';
+        }
+
+        $unpriced = QuoteLinePricing::usesItemPricing($quote->items) ? QuoteLinePricing::unpricedCount($quoteItems->all()) : 0;
+
+        if ($unpriced > 0) {
+            return 'La cotización '.$label.' tiene '.($unpriced === 1 ? '1 ítem' : $unpriced.' ítems').' sin precio del proveedor. Edítela, complete los precios y luego apruébela.';
         }
 
         $records = OperationCoordinationServicesTable::selectedServiceOrderRecordsByType(

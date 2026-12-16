@@ -91,12 +91,15 @@ it('persistManageQuote acepta un proveedor explícito y cuenta el subtotal desde
     $reflection = new ReflectionMethod(CoordinationServiceItemsManager::class, 'persistManageQuote');
     $parameters = $reflection->getParameters();
 
-    expect($parameters)->toHaveCount(8)
+    expect($parameters)->toHaveCount(9)
         ->and($parameters[4]->getName())->toBe('supplierIdOverride')
         ->and($parameters[5]->getName())->toBe('supplierAddressOverride')
         ->and($parameters[6]->getName())->toBe('useSupplierOverride')
         ->and($parameters[7]->getName())->toBe('allowInvoice')
-        ->and($parameters[7]->getDefaultValue())->toBeFalse();
+        ->and($parameters[7]->getDefaultValue())->toBeFalse()
+        // Solo el registro RETAIL crea cotizaciones con precios por completar; por defecto se exigen.
+        ->and($parameters[8]->getName())->toBe('allowUnpriced')
+        ->and($parameters[8]->getDefaultValue())->toBeFalse();
 
     expect(coveredQuoteManagerSource())
         ->toContain('$totals = QuoteLinePricing::totals($items)')

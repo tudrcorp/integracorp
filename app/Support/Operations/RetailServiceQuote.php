@@ -137,23 +137,37 @@ final class RetailServiceQuote
     }
 
     /**
-     * Costo unitario y % de utilidad de un ítem cotizable; los mensajes van tal cual al analista.
+     * Costo unitario y % de utilidad de un ítem cotizable. Ambos son opcionales al registrar: en blanco
+     * la cotización se crea pendiente y se completa luego en «Gestionar cotizaciones» (no se puede
+     * aprobar mientras falte un costo). Si se escriben, deben ser válidos. Los mensajes van tal cual
+     * al analista.
      *
-     * @return array{unit_cost: float, percentage: float}
+     * @return array{unit_cost: float|null, percentage: float|null}
      *
      * @throws RetailServiceRegistrationException
      */
     public static function pricing(mixed $cost, mixed $percentage, string $field, string $item): array
     {
-        if (! is_numeric($cost) || (float) $cost <= 0 || (float) $cost > self::MAX_UNIT_COST) {
-            throw RetailServiceRegistrationException::field($field, "{$item}: escriba el costo unitario en USD (mayor que 0).");
+        $cost = is_string($cost) ? trim($cost) : $cost;
+        $percentage = is_string($percentage) ? trim($percentage) : $percentage;
+
+        if (! self::isBlank($cost) && (! is_numeric($cost) || (float) $cost <= 0 || (float) $cost > self::MAX_UNIT_COST)) {
+            throw RetailServiceRegistrationException::field($field, "{$item}: el costo unitario debe ser un monto en USD mayor que 0 (o déjelo en blanco y complételo después).");
         }
 
-        if (! is_numeric($percentage) || (float) $percentage < 0 || (float) $percentage > QuoteLinePricing::MAX_PERCENTAGE) {
-            throw RetailServiceRegistrationException::field($field, "{$item}: indique el % de utilidad (entre 0 y ".QuoteLinePricing::MAX_PERCENTAGE.').');
+        if (! self::isBlank($percentage) && (! is_numeric($percentage) || (float) $percentage < 0 || (float) $percentage > QuoteLinePricing::MAX_PERCENTAGE)) {
+            throw RetailServiceRegistrationException::field($field, "{$item}: el % de utilidad debe estar entre 0 y ".QuoteLinePricing::MAX_PERCENTAGE.' (o déjelo en blanco y complételo después).');
         }
 
-        return ['unit_cost' => round((float) $cost, 2), 'percentage' => round((float) $percentage, 2)];
+        return [
+            'unit_cost' => self::isBlank($cost) ? null : round((float) $cost, 2),
+            'percentage' => self::isBlank($percentage) ? null : round((float) $percentage, 2),
+        ];
+    }
+
+    public static function isBlank(mixed $value): bool
+    {
+        return $value === null || (is_string($value) && trim($value) === '');
     }
 
     /**
@@ -186,7 +200,7 @@ final class RetailServiceQuote
      * Cotización pendiente de los ítems recién registrados de una coordinación. Va dentro de la
      * transacción del registro: si falla, no queda nada.
      *
-     * @param  list<array{key: string, quantity: int, unit_cost: float, percentage: float}>  $lines  clave del ítem de gestión (`lab:12`, `medication:5`…)
+     * @param  list<array{key: string, quantity: int, unit_cost: float|null, percentage: float|null}>  $lines  clave del ítem de gestión (`lab:12`, `medication:5`…); costo o % en null quedan por completar
      * @param  array<string, string|null>|null  $invoiceSnapshot  null: la cotización no genera factura
      */
     public static function create(
@@ -219,7 +233,7 @@ final class RetailServiceQuote
                 'key' => $line['key'],
                 QuoteLinePricing::QUANTITY_KEY => $line['quantity'],
                 'unit_price_usd' => $line['unit_cost'],
-                'unit_price_ves' => round($line['unit_cost'] * $bcvRate, 2),
+                'unit_price_ves' => $line['unit_cost'] !== null ? round($line['unit_cost'] * $bcvRate, 2) : null,
                 'profit_percentage' => $line['percentage'],
             ];
         }
@@ -239,12 +253,15 @@ final class RetailServiceQuote
             throw new RuntimeException('No se encontraron los ítems registrados para cotizarlos.');
         }
 
+        $unpriced = count(array_filter($lines, fn (array $line): bool => $line['unit_cost'] === null));
+
         CoordinationServiceItemsManager::persistManageQuote($coordination, [
             'manage_quote_bcv_rate' => $bcvRate,
             'manage_quote_supplier_id' => $supplierId,
-            'manage_quote_observations' => 'Cotización creada desde el registro de servicios RETAIL por '.$actor->name.'.',
+            'manage_quote_observations' => 'Cotización creada desde el registro de servicios RETAIL por '.$actor->name.'.'
+                .($unpriced > 0 ? ' Precios por completar en '.($unpriced === 1 ? '1 ítem' : $unpriced.' ítems').': edítela antes de aprobarla.' : ''),
             'manage_quote_invoice_snapshot' => $invoiceSnapshot,
-        ], $quoteType, $items, allowInvoice: $invoiceSnapshot !== null && self::supportsInvoice($quoteType));
+        ], $quoteType, $items, allowInvoice: $invoiceSnapshot !== null && self::supportsInvoice($quoteType), allowUnpriced: true);
 
         return OperationQuoteGenerator::query()
             ->where('operation_coordination_service_id', $coordination->getKey())
@@ -276,6 +293,12 @@ final class RetailServiceQuote
 
             if ($quote->status !== OperationQuoteGenerator::STATUS_PENDING) {
                 throw new RuntimeException('La cotización '.ServiceOrderFlowTrace::quoteLabel($quote).' ya no está pendiente por aprobar (está '.mb_strtolower((string) $quote->status).').');
+            }
+
+            $unpriced = QuoteLinePricing::unpricedCount(is_array($quote->items) ? $quote->items : []);
+
+            if ($unpriced > 0) {
+                throw new RuntimeException('La cotización '.ServiceOrderFlowTrace::quoteLabel($quote).' tiene '.($unpriced === 1 ? '1 ítem' : $unpriced.' ítems').' sin precio del proveedor. Complete los precios en «Gestionar cotizaciones» y luego apruébela.');
             }
 
             $coordination = OperationCoordinationService::query()->whereKey($quote->operation_coordination_service_id)->first();

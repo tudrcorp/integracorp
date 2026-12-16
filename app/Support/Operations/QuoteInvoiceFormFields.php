@@ -58,7 +58,11 @@ final class QuoteInvoiceFormFields
                         : 'Sin factura: la cotización sigue el proceso de siempre.'),
                 Radio::make($payerType)
                     ->label('Responsable de pago')
-                    ->options(OperationMedicationInvoice::payerOptions())
+                    // «Otro pagador» solo existe en cotizaciones del registro RETAIL: si ya lo trae, se
+                    // ofrece para conservarlo (sus datos quedaron congelados en la cotización).
+                    ->options(fn (Get $get): array => $get($payerType) === OperationMedicationInvoice::PAYER_OTHER
+                        ? [...OperationMedicationInvoice::payerOptions(), OperationMedicationInvoice::PAYER_OTHER => 'Otro pagador (el registrado en la cotización)']
+                        : OperationMedicationInvoice::payerOptions())
                     ->descriptions(fn (mixed $livewire): array => self::payerDescriptions($livewire))
                     ->disableOptionWhen(fn (string $value, mixed $livewire): bool => $value === OperationMedicationInvoice::PAYER_CORPORATE
                         && self::payerFor($livewire, OperationMedicationInvoice::PAYER_CORPORATE) === null)
@@ -66,7 +70,9 @@ final class QuoteInvoiceFormFields
                     ->live()
                     ->visible($generatesInvoice)
                     ->required($generatesInvoice)
-                    ->in(fn (mixed $livewire): array => self::allowedPayerTypes($livewire))
+                    ->in(fn (Get $get, mixed $livewire): array => $get($payerType) === OperationMedicationInvoice::PAYER_OTHER
+                        ? [...self::allowedPayerTypes($livewire), OperationMedicationInvoice::PAYER_OTHER]
+                        : self::allowedPayerTypes($livewire))
                     ->validationMessages([
                         'required' => 'Indique quién paga la factura.',
                         'in' => 'Ese responsable de pago no está disponible para este paciente.',
