@@ -196,14 +196,20 @@ class NumerosWhatsapp extends Page
 
                 $result = CrmEvolutionLines::logout($line);
 
-                if ($result['ok']) {
-                    SecurityAudit::log('AUDIT_CRM_WHATSAPP_LINE_UNLINKED', 'business.numeros-whatsapp.unlink', ['line' => $line]);
-                }
+                SecurityAudit::log($result['ok'] ? 'AUDIT_CRM_WHATSAPP_LINE_UNLINKED' : 'AUDIT_CRM_WHATSAPP_LINE_UNLINK_FAILED', 'business.numeros-whatsapp.unlink', [
+                    'line' => $line,
+                    'recreated' => $result['recreated'],
+                    'note' => $result['note'],
+                    'error' => $result['error'],
+                ]);
 
                 Notification::make()
                     ->title($result['ok'] ? 'Línea «'.$line.'» desvinculada' : 'No se pudo desvincular')
-                    ->body($result['ok'] ? 'Cuando quieras, pulsa «Vincular número» para escanear un QR nuevo.' : $result['error'])
+                    ->body($result['ok']
+                        ? trim(($result['note'] ?? '').' Cuando quieras, pulsa «Vincular número» para escanear un QR nuevo.')
+                        : $result['error'])
                     ->status($result['ok'] ? 'success' : 'danger')
+                    ->persistent(! $result['ok'])
                     ->send();
             });
     }
@@ -323,7 +329,7 @@ class NumerosWhatsapp extends Page
                 return;
             }
 
-            SecurityAudit::log('AUDIT_CRM_WHATSAPP_LINE_UNLINKED', 'business.numeros-whatsapp.unlink', ['line' => $line, 'relink' => true]);
+            SecurityAudit::log('AUDIT_CRM_WHATSAPP_LINE_UNLINKED', 'business.numeros-whatsapp.unlink', ['line' => $line, 'relink' => true, 'recreated' => $logout['recreated'], 'note' => $logout['note']]);
         }
 
         $prepared = CrmEvolutionLines::prepare($line);
