@@ -39,6 +39,19 @@ final class CrmEvolutionLines
 
     private const SNAPSHOT_SECONDS = 8;
 
+    /** Veces que se verifica el estado tras desvincular (con pausa entre una y otra). */
+    private const VERIFY_ATTEMPTS = 4;
+
+    private const VERIFY_PAUSE_MICROSECONDS = 700_000;
+
+    /**
+     * Nombre real de cada instancia en Evolution (distingue mayúsculas), por su nombre en minúsculas.
+     * Se llena una vez por petición, solo cuando Evolution responde 404 con el nombre en minúsculas.
+     *
+     * @var array<string, string>|null
+     */
+    private static ?array $realNames = null;
+
     public static function isConfigured(): bool
     {
         return self::baseUrl() !== '' && self::key() !== '';
@@ -144,7 +157,7 @@ final class CrmEvolutionLines
             return ['state' => self::STATE_UNREACHABLE, 'detail' => 'Falta CRM_EVOLUTION_API_KEY en el .env de IntegraCorp.'];
         }
 
-        $result = self::request('get', 'instance/connectionState/'.rawurlencode($name), [], 8);
+        $result = self::instanceRequest('get', 'instance/connectionState/', $name, [], 8, logNotFound: false);
 
         if ($result['status'] === 0) {
             return ['state' => self::STATE_UNREACHABLE, 'detail' => 'Evolution API no responde.'];
@@ -175,6 +188,7 @@ final class CrmEvolutionLines
      */
     public static function prepare(string $name): array
     {
+        $name = self::realName($name) ?? $name;
         $state = self::connectionState($name);
         $created = false;
 
@@ -216,16 +230,16 @@ final class CrmEvolutionLines
      */
     public static function repair(string $name): array
     {
-        $webhook = self::request('post', 'webhook/set/'.rawurlencode($name), ['webhook' => self::webhookPayload()], 15);
+        $webhook = self::instanceRequest('post', 'webhook/set/', $name, ['webhook' => self::webhookPayload()], 15);
 
         if (! $webhook['ok']) {
             return ['ok' => false, 'error' => 'No se pudo configurar el webhook: '.$webhook['error']];
         }
 
-        $current = self::request('get', 'settings/find/'.rawurlencode($name), [], 8);
+        $current = self::instanceRequest('get', 'settings/find/', $name, [], 8);
         $settings = $current['ok'] ? $current['body'] : [];
 
-        $result = self::request('post', 'settings/set/'.rawurlencode($name), [
+        $result = self::instanceRequest('post', 'settings/set/', $name, [
             'rejectCall' => (bool) ($settings['rejectCall'] ?? false),
             'msgCall' => (string) ($settings['msgCall'] ?? ''),
             'groupsIgnore' => true,
@@ -245,9 +259,17 @@ final class CrmEvolutionLines
      *
      * @return array{qr: string|null, pairing_code: string|null, error: string|null}
      */
-    public static function qrCode(string $name): array
+    public static function qrCode(string $name, bool $retried = false): array
     {
-        $result = self::request('get', 'instance/connect/'.rawurlencode($name), [], 30);
+        $result = self::instanceRequest('get', 'instance/connect/', $name, [], 30);
+
+        // Sesión trabada («conectando» sin QR): se cierra una vez y se vuelve a pedir el código.
+        if (! $retried && ($result['ok'] ? ! is_string($result['body']['base64'] ?? null) || $result['body']['base64'] === '' : true)
+            && self::connectionState($name)['state'] === self::STATE_CONNECTING) {
+            self::instanceRequest('delete', 'instance/logout/', $name, [], 20);
+
+            return self::qrCode($name, retried: true);
+        }
 
         if (! $result['ok']) {
             return ['qr' => null, 'pairing_code' => null, 'error' => 'No se pudo generar el código QR: '.$result['error']];
@@ -271,21 +293,151 @@ final class CrmEvolutionLines
     /**
      * Cierra la sesión de WhatsApp de la línea. La instancia, su webhook y sus ajustes se conservan.
      *
-     * @return array{ok: bool, error: string|null}
+     * Robusto: si la línea no existe o ya estaba desconectada no hay nada que hacer (éxito). Si no,
+     * cierra la sesión y verifica que quedó cerrada. Si Evolution no la cierra (proxy que bloquea la
+     * ruta, versión distinta, sesión trabada), plan B: guarda los ajustes, elimina la instancia y la
+     * vuelve a crear con webhook y ajustes, y verifica de nuevo.
+     *
+     * @return array{ok: bool, error: string|null, note: string|null, recreated: bool}
      */
     public static function logout(string $name): array
     {
-        $result = self::request('delete', 'instance/logout/'.rawurlencode($name), [], 20);
+        try {
+            if (! self::isConfigured()) {
+                return ['ok' => false, 'error' => 'Evolution API no está configurada en IntegraCorp.', 'note' => null, 'recreated' => false];
+            }
 
-        self::forget();
+            $real = self::realName($name, fresh: true);
 
-        if ($result['ok']) {
-            return ['ok' => true, 'error' => null];
+            if ($real === null && self::$realNames === null) {
+                return ['ok' => false, 'error' => 'No se pudo consultar Evolution API ('.self::baseUrl().'). Intenta de nuevo en unos segundos.', 'note' => null, 'recreated' => false];
+            }
+
+            if ($real === null) {
+                return ['ok' => true, 'error' => null, 'note' => 'La línea «'.$name.'» no existe en Evolution: no había ningún teléfono que desvincular.', 'recreated' => false];
+            }
+
+            $state = self::connectionState($real)['state'];
+
+            if (in_array($state, [self::STATE_CLOSED, self::STATE_MISSING], true)) {
+                return ['ok' => true, 'error' => null, 'note' => 'La línea ya estaba desvinculada.', 'recreated' => false];
+            }
+
+            $result = self::instanceRequest('delete', 'instance/logout/', $real, [], 20);
+
+            if (self::waitUntilUnlinked($real)) {
+                return ['ok' => true, 'error' => null, 'note' => null, 'recreated' => false];
+            }
+
+            Log::warning('Números WhatsApp: el cierre de sesión no surtió efecto; se recrea la línea', [
+                'line' => $real,
+                'logout_status' => $result['status'],
+                'logout_error' => $result['error'],
+            ]);
+
+            $recreated = self::recreate($real);
+
+            if ($recreated['ok'] && self::waitUntilUnlinked($real)) {
+                return ['ok' => true, 'error' => null, 'note' => 'Evolution no cerró la sesión por la vía normal: se reinició la línea conservando su webhook y sus ajustes.', 'recreated' => true];
+            }
+
+            return [
+                'ok' => false,
+                'error' => 'No se pudo desvincular. Cierre de sesión: '.($result['error'] ?? 'sin respuesta').' Reinicio de la línea: '.($recreated['error'] ?? 'la sesión sigue abierta').'. Revisa que CRM_EVOLUTION_URL apunte a Evolution y que el proxy permita el método DELETE.',
+                'note' => null,
+                'recreated' => $recreated['ok'],
+            ];
+        } finally {
+            self::forget();
+        }
+    }
+
+    /**
+     * Nombre real de la instancia en Evolution para un nombre sin importar mayúsculas, o null si no
+     * existe (o si Evolution no respondió: en ese caso $realNames queda en null).
+     */
+    public static function realName(string $name, bool $fresh = false): ?string
+    {
+        $key = mb_strtolower(trim($name));
+
+        if ($fresh || self::$realNames === null || ! array_key_exists($key, self::$realNames)) {
+            $fetched = self::request('get', 'instance/fetchInstances', [], 10);
+
+            if (! $fetched['ok']) {
+                self::$realNames = null;
+
+                return null;
+            }
+
+            self::$realNames = [];
+
+            foreach ($fetched['body'] as $row) {
+                $real = is_array($row) ? trim((string) ($row['name'] ?? $row['instance']['instanceName'] ?? '')) : '';
+
+                if ($real !== '') {
+                    self::$realNames[mb_strtolower($real)] = $real;
+                }
+            }
         }
 
-        return self::connectionState($name)['state'] === self::STATE_CLOSED
-            ? ['ok' => true, 'error' => null]
-            : ['ok' => false, 'error' => 'No se pudo desvincular: '.$result['error']];
+        return self::$realNames[$key] ?? null;
+    }
+
+    /**
+     * Espera unos segundos a que Evolution reporte la línea sin sesión.
+     */
+    private static function waitUntilUnlinked(string $name): bool
+    {
+        for ($attempt = 1; $attempt <= self::VERIFY_ATTEMPTS; $attempt++) {
+            if (in_array(self::connectionState($name)['state'], [self::STATE_CLOSED, self::STATE_MISSING], true)) {
+                return true;
+            }
+
+            if ($attempt < self::VERIFY_ATTEMPTS) {
+                usleep(self::VERIFY_PAUSE_MICROSECONDS);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Plan B del desvincular: elimina la instancia y la crea de nuevo (sin sesión), con el webhook
+     * del bot y los mismos ajustes que tenía.
+     *
+     * @return array{ok: bool, error: string|null}
+     */
+    private static function recreate(string $name): array
+    {
+        $current = self::instanceRequest('get', 'settings/find/', $name, [], 8);
+        $settings = $current['ok'] && is_array($current['body']) ? $current['body'] : [];
+
+        $deleted = self::instanceRequest('delete', 'instance/delete/', $name, [], 20);
+
+        if (! $deleted['ok'] && $deleted['status'] !== 404) {
+            return ['ok' => false, 'error' => 'no se pudo eliminar la sesión ('.$deleted['error'].')'];
+        }
+
+        self::$realNames = null;
+        $prepared = self::prepare($name);
+
+        if (! $prepared['ok']) {
+            return ['ok' => false, 'error' => (string) $prepared['error']];
+        }
+
+        if ($settings !== []) {
+            self::instanceRequest('post', 'settings/set/', $name, [
+                'rejectCall' => (bool) ($settings['rejectCall'] ?? false),
+                'msgCall' => (string) ($settings['msgCall'] ?? ''),
+                'groupsIgnore' => true,
+                'alwaysOnline' => (bool) ($settings['alwaysOnline'] ?? false),
+                'readMessages' => (bool) ($settings['readMessages'] ?? false),
+                'readStatus' => (bool) ($settings['readStatus'] ?? false),
+                'syncFullHistory' => (bool) ($settings['syncFullHistory'] ?? false),
+            ], 15);
+        }
+
+        return ['ok' => true, 'error' => null];
     }
 
     /**
@@ -299,7 +451,7 @@ final class CrmEvolutionLines
             return ['ok' => false, 'error' => 'Escribe un teléfono válido, por ejemplo 04121234567 o 584121234567.'];
         }
 
-        $result = self::request('post', 'message/sendText/'.rawurlencode($name), [
+        $result = self::instanceRequest('post', 'message/sendText/', $name, [
             'number' => $number,
             'text' => mb_substr($text, 0, 1000),
             'linkPreview' => false,
@@ -382,8 +534,10 @@ final class CrmEvolutionLines
         $owner = (string) ($row['ownerJid'] ?? $row['instance']['owner'] ?? '');
         $phone = $state === self::STATE_OPEN && $owner !== '' ? (string) preg_replace('/\D+/', '', explode('@', explode(':', $owner)[0])[0]) : null;
 
-        $webhook = $exists ? self::request('get', 'webhook/find/'.rawurlencode($name), [], 6) : null;
-        $settings = $exists ? self::request('get', 'settings/find/'.rawurlencode($name), [], 6) : null;
+        // Evolution distingue mayúsculas: se consulta con el nombre real de la instancia.
+        $real = $exists ? trim((string) ($row['name'] ?? $row['instance']['instanceName'] ?? $name)) : $name;
+        $webhook = $exists ? self::request('get', 'webhook/find/'.rawurlencode($real), [], 6) : null;
+        $settings = $exists ? self::request('get', 'settings/find/'.rawurlencode($real), [], 6) : null;
         $hook = is_array($webhook['body'] ?? null) ? $webhook['body'] : [];
         $set = is_array($settings['body'] ?? null) ? $settings['body'] : [];
         $events = is_array($hook['events'] ?? null) ? array_map('strval', $hook['events']) : [];
@@ -460,10 +614,36 @@ final class CrmEvolutionLines
     }
 
     /**
+     * Petición sobre una instancia. Si Evolution responde 404 con ese nombre, busca el nombre real
+     * (Evolution distingue mayúsculas: «Sol» ≠ «sol») y reintenta con él.
+     *
      * @param  array<string, mixed>  $body
      * @return array{ok: bool, status: int, body: array<int|string, mixed>, error: string|null}
      */
-    private static function request(string $method, string $path, array $body, int $timeout): array
+    private static function instanceRequest(string $method, string $prefix, string $name, array $body, int $timeout, bool $logNotFound = true): array
+    {
+        $result = self::request($method, $prefix.rawurlencode($name), $body, $timeout, logNotFound: false);
+
+        if ($result['status'] !== 404) {
+            return $result;
+        }
+
+        $real = self::realName($name);
+
+        if ($real !== null && $real !== $name) {
+            $result = self::request($method, $prefix.rawurlencode($real), $body, $timeout, logNotFound: $logNotFound);
+        } elseif ($logNotFound) {
+            Log::warning('Números WhatsApp: Evolution respondió 404', ['path' => mb_substr($prefix.$name, 0, 120), 'error' => $result['error'], 'instance_exists' => $real !== null]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     * @return array{ok: bool, status: int, body: array<int|string, mixed>, error: string|null}
+     */
+    private static function request(string $method, string $path, array $body, int $timeout, bool $logNotFound = true): array
     {
         if (! self::isConfigured()) {
             return ['ok' => false, 'status' => 0, 'body' => [], 'error' => 'Evolution API no está configurada en IntegraCorp.'];
@@ -476,7 +656,8 @@ final class CrmEvolutionLines
             /** @var Response $response */
             $response = match ($method) {
                 'get' => $pending->get($url),
-                'delete' => $pending->delete($url),
+                // Sin cuerpo: algunos proxies rechazan un DELETE con cuerpo JSON.
+                'delete' => $pending->send('DELETE', $url),
                 default => $pending->asJson()->post($url, $body),
             };
         } catch (Throwable $exception) {
@@ -492,10 +673,17 @@ final class CrmEvolutionLines
             return ['ok' => true, 'status' => $response->status(), 'body' => $json, 'error' => null];
         }
 
-        $error = self::errorText($json) ?? 'Evolution respondió con el código '.$response->status().'.';
+        $error = self::errorText($json)
+            ?? 'Evolution respondió con el código '.$response->status().($json === [] ? ' sin detalle (posible proxy o ruta distinta de Evolution)' : '').'.';
 
-        if ($response->status() !== 404) {
-            Log::warning('Números WhatsApp: Evolution respondió con error', ['path' => mb_substr($path, 0, 120), 'status' => $response->status(), 'error' => mb_substr($error, 0, 300)]);
+        if ($response->status() !== 404 || $logNotFound) {
+            Log::warning('Números WhatsApp: Evolution respondió con error', [
+                'method' => mb_strtoupper($method),
+                'path' => mb_substr($path, 0, 120),
+                'status' => $response->status(),
+                'error' => mb_substr($error, 0, 300),
+                'body' => mb_substr((string) $response->body(), 0, 300),
+            ]);
         }
 
         return ['ok' => false, 'status' => $response->status(), 'body' => $json, 'error' => mb_substr($error, 0, 255)];
