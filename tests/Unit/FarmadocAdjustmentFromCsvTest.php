@@ -346,3 +346,18 @@ it('la pantalla aplica un solo ajuste con el archivo y bloquea volver a cargarlo
 
     expect($sent)->toHaveCount(1);
 });
+
+it('un costo en 0 cuenta como sin costo: usa el de Farmadoc o lo pide, nunca carga costo 0 (17/12/2026)', function (): void {
+    $parsed = FarmadocInventoryAdjustmentImport::parseCsv(($this->csv)("codigo;cantidad;descripcion;costo_unitario\n7591585271785;10;Nifedipina;0\n0730170649005;2;Domperidona;0,00\n7590000000001;3;Sin costo;0\n7592616375014;1;Meloxicam;-1\n"));
+
+    expect($parsed['lines'])->toHaveCount(3)
+        ->and(array_column($parsed['lines'], 'unit_cost'))->toBe([null, null, null])
+        ->and($parsed['errors'])->toHaveCount(1)
+        ->and($parsed['errors'][0])->toContain('«-1» no es un monto válido');
+
+    $plan = FarmadocInventoryAdjustmentImport::plan($parsed['lines'], $this->rows, false);
+
+    expect($plan['needs_cost'])->toHaveCount(1)
+        ->and($plan['needs_cost'][0])->toContain('SIN COSTO', 'no tiene costo en Farmadoc')
+        ->and(collect($plan['items'])->firstWhere('code', '7591585271785')['unit_cost'])->toBeNull();
+});

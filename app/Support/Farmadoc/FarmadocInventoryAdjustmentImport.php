@@ -166,6 +166,12 @@ final class FarmadocInventoryAdjustmentImport
             $costText = $row['costo_unitario'] ?? '';
             $unitCost = $costText !== '' ? str_replace(',', '.', $costText) : null;
 
+            // Un costo en 0 (Excel lo pone en celdas vacías, y así sale en el respaldo de un producto sin
+            // costo) es «sin costo en el archivo»: se usa el de Farmadoc, y si Farmadoc no tiene, se pide.
+            if ($unitCost !== null && is_numeric($unitCost) && abs((float) $unitCost) < 0.000001) {
+                $unitCost = null;
+            }
+
             if ($code === '') {
                 $errors[] = 'Fila '.$number.': no tiene código.';
 

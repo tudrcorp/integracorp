@@ -40,6 +40,15 @@ final class FarmadocMeneGrandeInventory
 
     public const PRICE_CALCULATED = 'calculated';
 
+    /** Precio del cliente del API: costo + su % de ganancia (+ IVA si aplica), calculado en Farmadoc. */
+    public const PRICE_CLIENT_MARGIN = 'client_margin';
+
+    /** El cliente del API no tiene % de ganancia configurado en Farmadoc: no hay precio. */
+    public const PRICE_MISSING_MARGIN = 'missing_margin';
+
+    /** El producto no tiene costo en Farmadoc: no hay precio. */
+    public const PRICE_MISSING_COST = 'missing_cost';
+
     /** Columnas que solo puede ver (ni ordenar) quien tiene el permiso de costos. */
     public const COST_COLUMNS = ['cost_price', 'cost_with_vat'];
 
@@ -86,11 +95,14 @@ final class FarmadocMeneGrandeInventory
             self::PRICE_SPECIAL => 'Precio especial de la sucursal',
             self::PRICE_DIRECT => 'Precio directo del producto',
             self::PRICE_CALCULATED => 'Precio calculado',
+            self::PRICE_CLIENT_MARGIN => 'Costo + % de ganancia',
+            self::PRICE_MISSING_MARGIN => 'Falta el % de ganancia en Farmadoc',
+            self::PRICE_MISSING_COST => 'Sin costo en Farmadoc',
         ];
     }
 
     /**
-     * Segunda línea de la columna de precio: solo cuando no es el calculado, que es lo normal.
+     * Segunda línea de la columna de precio: de dónde sale (costo + %) o por qué no hay precio.
      *
      * @param  array<string, mixed>  $row
      */
@@ -98,7 +110,32 @@ final class FarmadocMeneGrandeInventory
     {
         $source = $row['price_source'] ?? null;
 
-        return in_array($source, [self::PRICE_SPECIAL, self::PRICE_DIRECT], true) ? self::priceSourceOptions()[$source] : null;
+        return match ($source) {
+            self::PRICE_CLIENT_MARGIN => is_numeric($row['profit_percentage'] ?? null) ? 'Costo + '.self::percentage((float) $row['profit_percentage']) : self::priceSourceOptions()[$source],
+            self::PRICE_MISSING_MARGIN, self::PRICE_MISSING_COST, self::PRICE_SPECIAL, self::PRICE_DIRECT => self::priceSourceOptions()[$source],
+            default => null,
+        };
+    }
+
+    /**
+     * Aviso para la pantalla cuando Farmadoc no envía precios porque falta el % del cliente del API.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     */
+    public static function missingMarginNotice(array $rows): ?string
+    {
+        foreach ($rows as $row) {
+            if (($row['price_source'] ?? null) === self::PRICE_MISSING_MARGIN) {
+                return 'Sin precios: en Farmadoc falta el % de ganancia del cliente del API de IntegraCorp (Clientes API → «Precio para el cliente»). El precio es el costo más ese porcentaje.';
+            }
+        }
+
+        return null;
+    }
+
+    public static function percentage(float $value): string
+    {
+        return rtrim(rtrim(number_format($value, 2, ',', '.'), '0'), ',').' %';
     }
 
     public static function money(mixed $value): string
@@ -400,6 +437,7 @@ final class FarmadocMeneGrandeInventory
             'price_source' => is_string($raw['price_source'] ?? null) && array_key_exists($raw['price_source'], self::priceSourceOptions()) ? $raw['price_source'] : null,
             'cost_price' => self::amount($raw['cost_price'] ?? null),
             'cost_with_vat' => self::amount($raw['cost_with_vat'] ?? null),
+            'profit_percentage' => self::amount($raw['profit_percentage'] ?? null),
         ];
 
         $row['search_text'] = Str::lower(implode(' ', array_filter(
