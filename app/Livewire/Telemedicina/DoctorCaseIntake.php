@@ -10,7 +10,9 @@ use App\Models\Country;
 use App\Models\State;
 use App\Models\User;
 use App\Support\Telemedicine\DoctorCaseIntake as Intake;
+use App\Support\Telemedicine\TelemedicinePatientDataEditor;
 use App\Support\Telemedicine\TelemedicinePatientIdentity;
+use Filament\Schemas\Components\Actions;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
@@ -48,7 +50,7 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
     use InteractsWithActions;
     use InteractsWithSchemas;
 
-    /** @var array<string, array<string, mixed>> búsqueda por cédula (por petición) */
+    /** @var array<string, array<string, mixed>> lo elegido en el buscador, resuelto (por petición) */
     private array $lookups = [];
 
     #[On('telemedicine-doctor-intake-open')]
@@ -66,7 +68,7 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
         return Action::make('intake')
             ->label('Crear/Asignar Paciente')
             ->modalHeading('Crear/Asignar Paciente')
-            ->modalDescription('Busque al paciente por cédula. Si no existe, regístrelo; luego cree el caso y asígnelo a usted o a un médico de su equipo.')
+            ->modalDescription('Busque al paciente por cédula o por nombre. Si no existe, regístrelo; luego cree el caso y asígnelo a usted o a un médico de su equipo.')
             ->modalIcon(Heroicon::OutlinedUserPlus)
             ->modalWidth(Width::FourExtraLarge)
             ->modalSubmitActionLabel('Crear caso')
@@ -79,30 +81,41 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
                 'ambulanceParking' => false,
             ])
             ->schema([
-                TextInput::make('document')
-                    ->label('Cédula del paciente')
-                    ->placeholder('Ej.: 12345678')
-                    ->prefixIcon(Heroicon::OutlinedIdentification)
+                Select::make('selection')
+                    ->label('Paciente')
+                    ->placeholder('Cédula o nombre del paciente')
+                    ->searchable()
+                    ->allowHtml()
+                    ->native(false)
+                    ->searchDebounce(400)
+                    ->getSearchResultsUsing(fn (?string $search): array => Intake::searchOptions($search))
+                    ->getOptionLabelUsing(fn (mixed $value): ?string => ($label = Intake::selectionLabel($value)) !== null ? e($label) : null)
+                    ->searchPrompt('Escriba la cédula o el nombre (mínimo 3 caracteres).')
+                    ->searchingMessage('Buscando en pacientes, afiliados y Nuevos Negocios…')
+                    ->noSearchResultsMessage('Sin resultados. Si es un paciente nuevo, escriba su cédula para registrarlo.')
                     ->required()
-                    ->maxLength(20)
-                    ->autofocus()
-                    ->live(debounce: 500)
-                    ->helperText('Búsqueda por cédula exacta, sin puntos.')
-                    ->validationMessages(['required' => 'Escriba la cédula.']),
-                Html::make(fn (Get $get): HtmlString => $this->lookupHtml($get('document'))),
+                    ->live()
+                    ->afterStateUpdated(fn (Set $set, mixed $state) => $this->prefillFromSelection($set, $state))
+                    ->helperText('Busca en pacientes de telemedicina, afiliados individuales, corporativos y Nuevos Negocios. El nombre puede ir en cualquier orden.')
+                    ->validationMessages(['required' => 'Busque y elija al paciente.']),
+                Html::make(fn (Get $get): HtmlString => $this->lookupHtml($get('selection'))),
 
                 Select::make('affiliate_sex')
                     ->label('Sexo del paciente')
                     ->options(TelemedicinePatientIdentity::canonicalSexOptions())
                     ->native(false)
                     ->required()
-                    ->visible(fn (Get $get): bool => ($this->lookup($get('document'))['affiliate']['needs_sex'] ?? false) === true)
+                    ->visible(fn (Get $get): bool => ($this->lookup($get('selection'))['affiliate']['needs_sex'] ?? false) === true)
                     ->helperText('La afiliación no tiene el sexo registrado.'),
 
+                $this->patientDataSection(),
+
                 Section::make('Datos del paciente nuevo')
-                    ->description('Quedará registrado como paciente particular (sin afiliación).')
+                    ->description(fn (Get $get): string => $this->status($get('selection')) === 'inactive'
+                        ? 'Su afiliación no está vigente: quedará registrado como paciente particular. Revise los datos traídos de la afiliación y complete los que faltan.'
+                        : 'Quedará registrado como paciente particular (sin afiliación).')
                     ->icon(Heroicon::OutlinedUser)
-                    ->visible(fn (Get $get): bool => $this->status($get('document')) === 'new')
+                    ->visible(fn (Get $get): bool => in_array($this->status($get('selection')), ['new', 'inactive'], true))
                     ->schema([
                         Grid::make(['default' => 1, 'md' => 3])->schema([
                             TextInput::make('full_name')->label('Nombre y apellido')->required()->maxLength(255)->columnSpan(['md' => 2]),
@@ -133,7 +146,7 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
 
                 Section::make('Caso')
                     ->icon(Heroicon::OutlinedClipboardDocumentList)
-                    ->visible(fn (Get $get): bool => $this->canCreateCase($get('document')))
+                    ->visible(fn (Get $get): bool => $this->canCreateCase($get('selection')))
                     ->schema([
                         Textarea::make('reason')
                             ->label('Motivo de la consulta')
@@ -200,14 +213,14 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
             return;
         }
 
-        if (! $this->canCreateCase($data['document'] ?? null)) {
-            Notification::make()->title('No se puede crear el caso')->body($this->blockedMessage($data['document'] ?? null))->danger()->send();
+        if (! $this->canCreateCase($data['selection'] ?? null)) {
+            Notification::make()->title('No se puede crear el caso')->body('Busque y elija al paciente, o escriba una cédula válida para registrarlo.')->danger()->send();
             $action->halt();
 
             return;
         }
 
-        if ($this->status($data['document'] ?? null) === 'affiliate') {
+        if ($this->status($data['selection'] ?? null) === 'affiliate') {
             $data['sex'] = $data['affiliate_sex'] ?? null;
         }
 
@@ -235,6 +248,8 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
         Notification::make()
             ->title('Caso '.$case->code.' creado')
             ->body(($result['patient_created'] ? ($result['linked_affiliation'] ? 'Paciente registrado con su afiliación. ' : 'Paciente registrado. ') : '')
+                .(($result['data_changes'] ?? []) !== [] ? 'Datos corregidos: '.implode(', ', array_column($result['data_changes'], 'label')).'. ' : '')
+                .(($result['other_open_cases'] ?? []) !== [] ? 'El paciente tiene otros casos abiertos: '.implode(', ', $result['other_open_cases']).'. ' : '')
                 .($toSelf ? 'El caso quedó asignado a usted.' : 'El caso quedó asignado a '.($case->telemedicineDoctor?->full_name ?? 'el médico elegido').' y se le envió el aviso.'))
             ->success()
             ->send();
@@ -254,65 +269,199 @@ class DoctorCaseIntake extends Component implements HasActions, HasSchemas
     /**
      * @return array<string, mixed>
      */
-    private function lookup(mixed $document): array
+    private function lookup(mixed $selection): array
     {
-        $document = is_string($document) ? trim($document) : '';
+        $selection = is_string($selection) ? trim($selection) : '';
 
-        if ($document === '') {
+        if ($selection === '') {
             return ['status' => 'empty'];
         }
 
-        return $this->lookups[$document] ??= Intake::lookup($document);
+        return $this->lookups[$selection] ??= Intake::resolve($selection);
     }
 
-    private function status(mixed $document): string
+    private function status(mixed $selection): string
     {
-        return (string) $this->lookup($document)['status'];
+        return (string) $this->lookup($selection)['status'];
     }
 
-    private function canCreateCase(mixed $document): bool
+    private function canCreateCase(mixed $selection): bool
     {
-        $lookup = $this->lookup($document);
+        return in_array($this->status($selection), ['new', 'affiliate', 'patient', 'inactive'], true);
+    }
 
-        return match ($lookup['status']) {
-            'new', 'affiliate' => true,
-            'patient' => ($lookup['open_case'] ?? null) === null,
-            default => false,
+    /**
+     * Afiliación no vigente: trae sus datos al formulario de paciente nuevo para no reescribirlos.
+     */
+    private function prefillFromSelection(Set $set, mixed $selection): void
+    {
+        $lookup = $this->lookup($selection);
+        $prefill = match ($lookup['status']) {
+            'patient' => TelemedicinePatientDataEditor::prefillForPatient($lookup['patient']),
+            'affiliate' => TelemedicinePatientDataEditor::prefillForAffiliate($lookup['affiliate']),
+            default => array_fill_keys(TelemedicinePatientDataEditor::FIELDS, null),
         };
+
+        foreach ($prefill as $field => $value) {
+            $set($field, $value);
+        }
+
+        if ($lookup['status'] !== 'inactive') {
+            return;
+        }
+
+        foreach ($lookup['prefill'] as $field => $value) {
+            if ($value !== null) {
+                $set($field, $value);
+            }
+        }
     }
 
-    private function blockedMessage(mixed $document): string
+    private function lookupHtml(mixed $selection): HtmlString
     {
-        $lookup = $this->lookup($document);
-
-        return match ($lookup['status']) {
-            'patient' => 'El paciente ya tiene el caso abierto '.($lookup['open_case']->code ?? '').'. Gestione ese caso.',
-            'invalid' => 'Escriba una cédula válida.',
-            default => 'Escriba la cédula del paciente.',
-        };
-    }
-
-    private function lookupHtml(mixed $document): HtmlString
-    {
-        $lookup = $this->lookup($document);
+        $lookup = $this->lookup($selection);
         $box = fn (string $tone, string $html): HtmlString => new HtmlString('<div role="status" style="padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in oklab, var(--'.$tone.'-500) 35%, transparent); background: color-mix(in oklab, var(--'.$tone.'-500) 8%, transparent); font-size: 14px; line-height: 1.45">'.$html.'</div>');
+        $sources = ['individual' => 'individual', 'corporate' => 'corporativo', 'associate' => 'de Nuevos Negocios'];
 
         return match ($lookup['status']) {
             'empty' => new HtmlString(''),
-            'invalid' => $box('warning', 'Escriba una cédula válida (al menos 5 números).'),
+            'invalid' => $box('warning', 'No se encontró ese registro. Búsquelo de nuevo, o escriba una cédula válida (al menos 5 números) para registrarlo.'),
             'new' => $box('primary', '<strong>No hay paciente ni afiliado con la cédula '.e($lookup['document']).'.</strong> Complete sus datos para registrarlo.'),
-            'affiliate' => $box('success', '<strong>'.e($lookup['affiliate']['name']).'</strong> es afiliado '.($lookup['affiliate']['type'] === 'individual' ? 'individual' : 'corporativo').' activo'
-                .(filled($lookup['affiliate']['plan']) ? ' · Plan '.e($lookup['affiliate']['plan']) : '')
+            'inactive' => $box('warning', '<strong>'.e($lookup['prefill']['full_name']).'</strong> · C.I. '.e($lookup['document'])
+                .'<br>Su afiliación '.e($sources[$lookup['source']] ?? '').' no está vigente ('.e($lookup['affiliation_status']).'): se registrará como paciente particular.'),
+            'affiliate' => $box('success', '<strong>'.e($lookup['affiliate']['name']).'</strong> es afiliado '.e($sources[$lookup['affiliate']['type']] ?? '').' activo'
+                .(filled($lookup['affiliate']['plan']) ? ($lookup['affiliate']['type'] === 'associate' ? ' · '.e($lookup['affiliate']['plan']) : ' · Plan '.e($lookup['affiliate']['plan'])) : '')
                 .'.<br>Se registrará como paciente con su afiliación; solo falta el caso.'),
-            'patient' => $lookup['open_case'] !== null
-                ? $box('danger', '<strong>'.e($lookup['patient']->full_name).'</strong> ya tiene el caso abierto <strong>'.e($lookup['open_case']->code).'</strong> ('.e($lookup['open_case']->status).'). '
-                    .'No se crea otro: <a href="'.e(TelemedicineCaseResource::getUrl('view', ['record' => $lookup['open_case']->id])).'" style="font-weight: 600; text-decoration: underline">abrir ese caso</a>.')
-                : $box('success', '<strong>'.e($lookup['patient']->full_name).'</strong> · C.I. '.e($lookup['patient']->nro_identificacion)
-                    .(filled($lookup['patient']->age) ? ' · '.e((string) $lookup['patient']->age).' años' : '')
-                    .(filled($lookup['patient']->type_affiliation) ? ' · '.e($lookup['patient']->type_affiliation) : ' · Particular')
-                    .'<br>Paciente registrado: solo falta el caso.'),
+            'patient' => $box($lookup['open_cases']->isEmpty() ? 'success' : 'warning', '<strong>'.e($lookup['patient']->full_name).'</strong> · C.I. '.e($lookup['patient']->nro_identificacion)
+                .(filled($lookup['patient']->age) ? ' · '.e((string) $lookup['patient']->age).' años' : '')
+                .(filled($lookup['patient']->type_affiliation) ? ' · '.e($lookup['patient']->type_affiliation) : ' · Particular')
+                .'<br>Paciente registrado: solo falta el caso.'
+                .$this->openCasesHtml($lookup['open_cases'])),
             default => new HtmlString(''),
         };
+    }
+
+    /**
+     * Aviso (no bloqueo) de los casos que el paciente ya tiene abiertos, con enlace a cada uno.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\TelemedicineCase>  $cases
+     */
+    private function openCasesHtml(\Illuminate\Support\Collection $cases): string
+    {
+        if ($cases->isEmpty()) {
+            return '';
+        }
+
+        $items = $cases->take(5)->map(fn ($case): string => '<li><a href="'.e(TelemedicineCaseResource::getUrl('view', ['record' => $case->id])).'" style="font-weight: 600; text-decoration: underline">'.e($case->code).'</a> · '.e($case->status)
+            .(filled($case->telemedicineDoctor?->full_name) ? ' · '.e($case->telemedicineDoctor->full_name) : '')
+            .' · '.e($case->created_at?->format('d/m/Y') ?? '').'</li>')->implode('');
+        $more = $cases->count() > 5 ? '<li>y '.($cases->count() - 5).' más</li>' : '';
+
+        return '<div style="margin-top: 8px"><strong>Tiene '.$cases->count().' caso'.($cases->count() === 1 ? '' : 's').' abierto'.($cases->count() === 1 ? '' : 's').'.</strong> Puede crear otro; si es el mismo motivo, gestione el existente.'
+            .'<ul style="margin: 4px 0 0 18px; list-style: disc">'.$items.$more.'</ul></div>';
+    }
+
+    /**
+     * «Datos del paciente»: lo encontrado (paciente o afiliado), para que el médico lo corrija. Solo
+     * datos de la persona; la afiliación no se toca.
+     */
+    private function patientDataSection(): Section
+    {
+        return Section::make('Datos del paciente')
+            ->description('Revíselos y corrija lo que haga falta. Se guardan con el caso o con «Guardar datos del paciente», y cada cambio queda en la bitácora.')
+            ->icon(Heroicon::OutlinedPencilSquare)
+            ->collapsible()
+            ->visible(fn (Get $get): bool => in_array($this->status($get('selection')), ['patient', 'affiliate'], true))
+            ->schema([
+                Grid::make(['default' => 1, 'md' => 3])->schema([
+                    TextInput::make('pd_full_name')->label('Nombre y apellido')->maxLength(255)->columnSpan(['md' => 2]),
+                    TextInput::make('pd_nro_identificacion')->label('Cédula')->maxLength(20),
+                    DatePicker::make('pd_birth_date')->label('Fecha de nacimiento')->native(false)->displayFormat('d/m/Y')->maxDate(now())->live(),
+                    Select::make('pd_sex')->label('Sexo')->options(TelemedicinePatientIdentity::canonicalSexOptions())->native(false)
+                        ->visible(fn (Get $get): bool => ($this->lookup($get('selection'))['affiliate']['needs_sex'] ?? false) !== true),
+                    TextInput::make('pd_phone')->label('Teléfono')->tel()->maxLength(255),
+                    TextInput::make('pd_email')->label('Correo')->email()->maxLength(255),
+                    TextInput::make('pd_phone_contact')->label('Teléfono de contacto')->tel()->maxLength(255),
+                    TextInput::make('pd_email_contact')->label('Correo de contacto')->email()->maxLength(255),
+                    Select::make('pd_country_id')->label('País')->options(fn (): array => $this->countries())->searchable()->live()->afterStateUpdated(function (Set $set): void {
+                        $set('pd_state_id', null);
+                        $set('pd_city_id', null);
+                    }),
+                    Select::make('pd_state_id')->label('Estado')->options(fn (Get $get): array => $this->states($get('pd_country_id')))->searchable()->live()->afterStateUpdated(fn (Set $set) => $set('pd_city_id', null)),
+                    Select::make('pd_city_id')->label('Ciudad')->options(fn (Get $get): array => $this->cities($get('pd_country_id'), $get('pd_state_id')))->searchable(),
+                    Textarea::make('pd_address')->label('Dirección')->rows(2)->maxLength(2000)->columnSpanFull(),
+                ]),
+                Section::make('Representante')
+                    ->description('Obligatorio si el paciente es menor de edad.')
+                    ->compact()
+                    ->visible(fn (Get $get): bool => TelemedicinePatientDataEditor::representativesEnabled() && ($this->isMinor($get('pd_birth_date')) || filled($get('pd_re_full_name'))))
+                    ->schema([
+                        Grid::make(['default' => 1, 'md' => 2])->schema([
+                            TextInput::make('pd_re_full_name')->label('Nombre y apellido')->maxLength(255),
+                            TextInput::make('pd_re_nro_identificacion')->label('Cédula')->maxLength(30),
+                            TextInput::make('pd_re_phone')->label('Teléfono')->tel()->maxLength(255),
+                            Select::make('pd_re_relationship')->label('Parentesco')->options(TelemedicinePatientDataEditor::RELATIONSHIPS)->native(false),
+                            TextInput::make('pd_re_email')->label('Correo (opcional)')->email()->maxLength(255),
+                        ]),
+                    ]),
+                Actions::make([
+                    Action::make('savePatientData')
+                        ->label('Guardar datos del paciente')
+                        ->icon(Heroicon::OutlinedCheck)
+                        ->color('gray')
+                        ->action(fn (Get $get, Set $set) => $this->savePatientData($get, $set)),
+                ])->key('patientDataActions')->alignEnd(),
+            ]);
+    }
+
+    /**
+     * Guarda solo las correcciones, sin crear caso. La ventana sigue abierta.
+     */
+    private function savePatientData(Get $get, Set $set): void
+    {
+        $user = $this->user();
+
+        if (! $user instanceof User || Intake::doctorFor($user) === null) {
+            abort(403);
+        }
+
+        $data = ['selection' => $get('selection'), 'sex' => $get('affiliate_sex')];
+
+        foreach (TelemedicinePatientDataEditor::FIELDS as $field) {
+            $data[$field] = $get($field);
+        }
+
+        try {
+            $result = Intake::savePatientData($user, $data);
+        } catch (ValidationException $exception) {
+            Notification::make()->title('No se guardaron los datos')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+            return;
+        } catch (Throwable $exception) {
+            report($exception);
+            Notification::make()->title('No se guardaron los datos')->body('Ocurrió un error inesperado y no se guardó nada. Intente de nuevo.')->danger()->send();
+
+            return;
+        }
+
+        $this->lookups = [];
+
+        if ($result['changes'] === [] && ! $result['patient_created']) {
+            Notification::make()->title('Sin cambios')->body('Los datos del paciente ya estaban así.')->info()->send();
+
+            return;
+        }
+
+        // Si era un afiliado, ahora es paciente: se elige su ficha y se recargan sus datos.
+        $set('selection', 'patient:'.$result['patient']->id);
+        $this->prefillFromSelection($set, 'patient:'.$result['patient']->id);
+
+        Notification::make()
+            ->title('Datos del paciente guardados')
+            ->body(($result['patient_created'] ? 'Paciente registrado con su afiliación. ' : '')
+                .($result['changes'] !== [] ? 'Corregido: '.implode(', ', array_column($result['changes'], 'label')).'. Quedó en la bitácora.' : ''))
+            ->success()
+            ->send();
     }
 
     private function isMinor(mixed $birthDate): bool

@@ -267,6 +267,39 @@ final class ServiceOrderQuoteSync
      * Regenera el PDF de la cotización y lo enlaza en la orden. Va después del commit: si falla, el cambio ya está
      * guardado y el PDF se vuelve a generar la próxima vez que se pida.
      */
+    /**
+     * Lleva a la cotización el proveedor de la orden (de la red o externo) y la dirección del nuevo
+     * proveedor. No toca precios ni totales. Devuelve el cambio para la bitácora, o null si ya
+     * coincidían. El llamador guarda dentro de su transacción y regenera el PDF.
+     */
+    public static function syncProvider(OperationServiceOrder $order, OperationQuoteGenerator $quote): ?string
+    {
+        $supplierId = filled($order->supplier_id) ? (int) $order->supplier_id : null;
+        $external = filled($order->supplier_external) ? mb_substr(trim((string) $order->supplier_external), 0, 255) : null;
+
+        if (filled($order->doctor_nurse_id) || filled($quote->annulled_at)) {
+            return null;
+        }
+
+        $currentId = filled($quote->supplier_id) ? (int) $quote->supplier_id : null;
+        $currentExternal = filled($quote->supplier_external) ? trim((string) $quote->supplier_external) : null;
+
+        if ($currentId === $supplierId && $currentExternal === $external) {
+            return null;
+        }
+
+        $before = $quote->providerName() ?? '—';
+
+        $quote->forceFill([
+            'supplier_id' => $supplierId,
+            'supplier_external' => $supplierId === null ? $external : null,
+            'supplier_address' => $supplierId !== null ? CoordinationServiceItemsManager::resolveManageQuoteSupplierAddress($supplierId) : null,
+        ])->save();
+        $quote->unsetRelation('supplier');
+
+        return 'Cotización '.ServiceOrderFlowTrace::quoteLabel($quote).' · proveedor: '.$before.' → '.($quote->providerName() ?? '—');
+    }
+
     public static function refreshPdf(OperationServiceOrder $order, OperationQuoteGenerator $quote): void
     {
         try {
