@@ -61,9 +61,9 @@ use UnitEnum;
 
 /**
  * Inventario TDG: inventario de una sucursal de Farmadoc (de las que Farmadoc habilitó para IntegraCorp),
- * en solo lectura: existencias y precio de venta que se cobra. Los datos vienen del API de Farmadoc ({@see FarmadocMeneGrandeInventoryClient});
- * acceso con el permiso de menú `inventario-mene-grande` de Operaciones. Los costos se muestran (y se
- * pueden ordenar) solo con el permiso aparte `ver-costos-mene-grande`.
+ * en solo lectura: existencias y precio de venta (sin IVA). Los datos vienen del API de Farmadoc ({@see FarmadocMeneGrandeInventoryClient});
+ * acceso con el permiso de menú `inventario-mene-grande` de Operaciones. Desde el 17/12/2026 la tabla no
+ * muestra costos ni el precio con IVA (siguen llegando: los usan el selector de medicamentos y las entregas).
  *
  * «Trasladar seleccionados» (acción masiva, permiso de menú `traslados-inventario-tdg`) solicita a Farmadoc
  * mover los productos marcados de la sucursal que se está viendo a otra sucursal TDG; Farmadoc lo aprueba ({@see FarmadocBranchTransferSubmitter}).
@@ -131,13 +131,18 @@ class InventarioMeneGrande extends Page implements HasTable
     public function getNotice(): ?string
     {
         $snapshot = $this->snapshot();
+        $notices = [];
 
-        if ($snapshot['error'] === null || ! $snapshot['stale']) {
-            return null;
+        if ($snapshot['error'] !== null && $snapshot['stale']) {
+            $notices[] = 'No fue posible actualizar desde Farmadoc ('.$snapshot['error'].'). Se muestra el inventario consultado '
+                .$this->dateLabel($snapshot['fetched_at']).'.';
         }
 
-        return 'No fue posible actualizar desde Farmadoc ('.$snapshot['error'].'). Se muestra el inventario consultado '
-            .$this->dateLabel($snapshot['fetched_at']).'.';
+        if (($margin = FarmadocMeneGrandeInventory::missingMarginNotice($snapshot['rows'])) !== null) {
+            $notices[] = $margin;
+        }
+
+        return $notices === [] ? null : implode(' ', $notices);
     }
 
     public function getError(): ?string
@@ -301,40 +306,16 @@ class InventarioMeneGrande extends Page implements HasTable
                 TextColumn::make('sale_price')
                     ->label('Precio de venta')
                     ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::money($state))
-                    ->description(fn (array $record): ?string => FarmadocMeneGrandeInventory::priceSourceNote($record))
-                    ->tooltip('Precio unitario sin IVA que se cobra hoy en la sucursal')
+                    // Solo se explica cuando no hay precio (falta el % del cliente o el costo en Farmadoc).
+                    ->description(fn (array $record): ?string => in_array($record['price_source'] ?? null, [FarmadocMeneGrandeInventory::PRICE_MISSING_MARGIN, FarmadocMeneGrandeInventory::PRICE_MISSING_COST], true)
+                        ? FarmadocMeneGrandeInventory::priceSourceNote($record)
+                        : null)
+                    ->tooltip('Precio unitario en USD, sin IVA')
                     ->placeholder('—')
                     ->weight(FontWeight::Medium)
                     ->alignEnd()
                     ->sortable()
                     ->toggleable(),
-                TextColumn::make('sale_price_with_vat')
-                    ->label('Precio con IVA')
-                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::money($state))
-                    ->description(fn (array $record): ?string => ($record['applies_vat'] ?? null) === false ? 'Exento de IVA' : null)
-                    ->placeholder('—')
-                    ->alignEnd()
-                    ->sortable()
-                    ->toggleable(),
-                TextColumn::make('cost_price')
-                    ->label('Costo')
-                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::money($state))
-                    ->tooltip('Costo unitario sin IVA')
-                    ->placeholder('—')
-                    ->color('gray')
-                    ->alignEnd()
-                    ->sortable()
-                    ->visible(fn (): bool => $this->canSeeCosts())
-                    ->toggleable(),
-                TextColumn::make('cost_with_vat')
-                    ->label('Costo + IVA')
-                    ->formatStateUsing(fn (mixed $state): string => FarmadocMeneGrandeInventory::money($state))
-                    ->placeholder('—')
-                    ->color('gray')
-                    ->alignEnd()
-                    ->sortable()
-                    ->visible(fn (): bool => $this->canSeeCosts())
-                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('storage_location')
                     ->label('Ubicación')
                     ->placeholder('—')

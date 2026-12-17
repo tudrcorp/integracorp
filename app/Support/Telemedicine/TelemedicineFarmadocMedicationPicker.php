@@ -114,7 +114,7 @@ final class TelemedicineFarmadocMedicationPicker
                     'available' => max(0, (int) floor((float) ($row['available_quantity'] ?? 0))),
                     'ingredients' => TelemedicineMedicationPicker::cleanIngredients($row['active_ingredients'] ?? null),
                     'code' => filled($row['code'] ?? null) ? mb_substr(trim((string) $row['code']), 0, 64) : null,
-                    // Precio de venta de Farmadoc en USD (con IVA si aplica), como en las entregas directas.
+                    // Precio de Farmadoc a TDG en USD: costo + % del cliente del API (con IVA si aplica), como en las entregas directas.
                     'price' => self::price($row['sale_price_with_vat'] ?? null) ?? self::price($row['sale_price'] ?? null),
                 ];
             }

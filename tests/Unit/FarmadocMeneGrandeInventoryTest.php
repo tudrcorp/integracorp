@@ -58,6 +58,22 @@ it('valida costo, precio y origen del precio', function (): void {
         ->and(Inventory::paginate($rows, null, null, 1, 25, 'cost_price', 'desc', canSeeCosts: true)->items()[0]['name'])->toBe('Normal');
 });
 
+it('el precio es costo + % del cliente del API y avisa cuando falta el % o el costo (17/12/2026)', function (): void {
+    $rows = Inventory::normalize(meneGrandePayload([
+        ['inventory_id' => 1, 'name' => 'Con margen', 'cost_price' => 10, 'sale_price' => 12.5, 'sale_price_with_vat' => 14.5, 'applies_vat' => true, 'price_source' => 'client_margin', 'profit_percentage' => 25],
+        ['inventory_id' => 2, 'name' => 'Sin margen', 'cost_price' => 10, 'sale_price' => null, 'price_source' => 'missing_margin', 'profit_percentage' => null],
+        ['inventory_id' => 3, 'name' => 'Sin costo', 'sale_price' => null, 'price_source' => 'missing_cost', 'profit_percentage' => 25],
+    ]))['rows'];
+
+    expect($rows[0])->toMatchArray(['sale_price' => 12.5, 'sale_price_with_vat' => 14.5, 'price_source' => 'client_margin', 'profit_percentage' => 25.0])
+        ->and(Inventory::priceSourceNote($rows[0]))->toBe('Costo + 25 %')
+        ->and(Inventory::priceSourceNote($rows[1]))->toBe('Falta el % de ganancia en Farmadoc')
+        ->and(Inventory::priceSourceNote($rows[2]))->toBe('Sin costo en Farmadoc')
+        ->and(Inventory::missingMarginNotice($rows))->toContain('falta el % de ganancia del cliente del API')
+        ->and(Inventory::missingMarginNotice([$rows[0], $rows[2]]))->toBeNull()
+        ->and(Inventory::percentage(12.5))->toBe('12,5 %');
+});
+
 it('sin permiso de costos no se puede ordenar por costo (no se filtra el orden)', function (): void {
     $rows = Inventory::normalize(meneGrandePayload([
         ['inventory_id' => 1, 'name' => 'B barato', 'cost_price' => 1],
@@ -152,7 +168,8 @@ it('la página está en INVENTARIO TDG con permiso propio y el cliente protege e
         ->and($page)->toContain('use AuthorizesDepartmentNavigation;')
         ->and($page)->toContain('abort_unless(static::canAccess(), 403);')
         ->and($page)->toContain('BusinessFilamentActionPermissionRegistry::VIEW_MENE_GRANDE_COSTS')
-        ->and(substr_count($page, "->visible(fn (): bool => \$this->canSeeCosts())"))->toBe(2)
+        // Desde el 17/12/2026 la tabla no tiene columnas de costo (antes eran 2, visibles solo con el permiso).
+        ->and(substr_count($page, "->visible(fn (): bool => \$this->canSeeCosts())"))->toBe(0)
         ->and($page)->toContain('$this->canSeeCosts(),')
         ->and(file_get_contents(dirname(__DIR__, 2).'/app/Support/Filament/BusinessFilamentActionPermissionRegistry.php'))->toContain("VIEW_MENE_GRANDE_COSTS = 'ver-costos-mene-grande'")
         ->and($registry)->toContain("InventarioMeneGrande::class => ['inventario-mene-grande']")
@@ -160,4 +177,14 @@ it('la página está en INVENTARIO TDG con permiso propio y el cliente protege e
         ->and($http)->toContain("config('services.farmadoc.mene_grande_token')")
         ->and($http)->toContain('->withoutRedirecting()')
         ->and($http)->toContain('isSafeBaseUrl');
+});
+
+it('la tabla muestra solo el precio de venta: sin costo, sin precio con IVA y sin «Costo + %» (17/12/2026)', function (): void {
+    $source = file_get_contents(base_path('app/Filament/Operations/Pages/InventarioMeneGrande.php'));
+
+    expect($source)->toContain("TextColumn::make('sale_price')")
+        ->not->toContain("TextColumn::make('sale_price_with_vat')")
+        ->not->toContain("TextColumn::make('cost_price')")
+        ->not->toContain("TextColumn::make('cost_with_vat')")
+        ->toContain('PRICE_MISSING_MARGIN, FarmadocMeneGrandeInventory::PRICE_MISSING_COST');
 });

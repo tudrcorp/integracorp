@@ -374,7 +374,8 @@ final class TelemedicineDirectMedicationDelivery
                     }
 
                     if ($stock['price'] === null || $stock['price'] <= 0) {
-                        throw new RuntimeException('Farmadoc no informó el precio de venta de '.$name.'.');
+                        throw new RuntimeException('Farmadoc no informó el precio de venta de '.$name.'.'.
+                            ' Revise en Farmadoc el % de ganancia del cliente del API de IntegraCorp y que el producto tenga costo.');
                     }
 
                     if ($quantity < $prescribed) {

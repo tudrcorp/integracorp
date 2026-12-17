@@ -148,7 +148,8 @@ final class FarmadocDeliveryTrace
                 $price = $inventories[(int) $medication->farmadoc_branch_id][(int) $medication->farmadoc_inventory_id]['price'] ?? null;
 
                 if ($price === null || $price <= 0) {
-                    throw new RuntimeException('Farmadoc no informó el precio de venta de '.trim((string) $medication->medicine).' en la sucursal '.($medication->farmadoc_branch_name ?: '#'.$medication->farmadoc_branch_id).'.');
+                    throw new RuntimeException('Farmadoc no informó el precio de venta de '.trim((string) $medication->medicine).' en la sucursal '.($medication->farmadoc_branch_name ?: '#'.$medication->farmadoc_branch_id).'.'
+                        .' Revise en Farmadoc el % de ganancia del cliente del API de IntegraCorp y que el producto tenga costo.');
                 }
 
                 // Como al gestionar en Operaciones: la orden finaliza los medicamentos EN GESTION.
