@@ -10,6 +10,7 @@ use App\Support\SecurityAudit;
 use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Filament\Schemas\Components\Component;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
@@ -52,6 +53,16 @@ class EditDoctorNurse extends EditRecord
             'changes' => $this->auditChanges,
             'changed_fields_count' => count($this->auditChanges),
         ]);
+    }
+
+    /**
+     * Sin validación nativa del navegador: con pestañas, un campo inválido en una pestaña cerrada
+     * (RIF vacío, varios correos) bloqueaba el envío en silencio y «Guardar» no hacía nada. El
+     * servidor valida igual y avisa en qué pestaña corregir.
+     */
+    public function getFormContentComponent(): Component
+    {
+        return parent::getFormContentComponent()->extraAttributes(['novalidate' => true], merge: true);
     }
 
     protected function onValidationError(ValidationException $exception): void

@@ -6,6 +6,7 @@ use App\Filament\Operations\Resources\DoctorNurses\DoctorNurseResource;
 use App\Filament\Operations\Resources\DoctorNurses\Schemas\DoctorNurseForm;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
+use Filament\Schemas\Components\Component;
 use Illuminate\Validation\ValidationException;
 
 class CreateDoctorNurse extends CreateRecord
@@ -17,6 +18,16 @@ class CreateDoctorNurse extends CreateRecord
     protected function getRedirectUrl(): string
     {
         return $this->getResource()::getUrl('index');
+    }
+
+    /**
+     * Sin validación nativa del navegador: con pestañas, un campo inválido en una pestaña cerrada
+     * (RIF vacío, varios correos) bloqueaba el envío en silencio y «Guardar» no hacía nada. El
+     * servidor valida igual y avisa en qué pestaña corregir.
+     */
+    public function getFormContentComponent(): Component
+    {
+        return parent::getFormContentComponent()->extraAttributes(['novalidate' => true], merge: true);
     }
 
     protected function onValidationError(ValidationException $exception): void
