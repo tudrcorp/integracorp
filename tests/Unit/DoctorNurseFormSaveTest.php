@@ -98,3 +98,19 @@ it('sin RIF o con varios correos no guarda y avisa qué falta y en qué pestaña
         ->and(DoctorNurseForm::cleanEmail(' ;a@b.com;, '))->toBe('a@b.com')
         ->and(DoctorNurseForm::cleanEmail(' ; '))->toBeNull();
 });
+
+it('el navegador no bloquea «Guardar»: el formulario va sin validación nativa y valida el servidor', function (): void {
+    /*
+     * 17/12/2026: seguía sin hacer nada. Con pestañas, el navegador encontraba el RIF vacío o los
+     * varios correos en una pestaña cerrada y detenía el envío en silencio: nunca llegaba al servidor.
+     */
+    $provider = dnfProvider(['rif' => null, 'correo_principal' => "uno@gmail.com;\ndos@gmail.com"]);
+
+    $html = Livewire::test(EditDoctorNurse::class, ['record' => $provider->getKey()])->html();
+
+    expect($html)->toMatch('/<form(?=[^>]*\bid="form")(?=[^>]*\bnovalidate\b)[^>]*>/s');
+
+    $createHtml = Livewire::test(App\Filament\Operations\Resources\DoctorNurses\Pages\CreateDoctorNurse::class)->html();
+
+    expect($createHtml)->toMatch('/<form(?=[^>]*\bid="form")(?=[^>]*\bnovalidate\b)[^>]*>/s');
+});
