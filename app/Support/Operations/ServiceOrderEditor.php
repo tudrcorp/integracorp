@@ -135,7 +135,17 @@ final class ServiceOrderEditor
             Step::make('Orden')
                 ->icon(Heroicon::OutlinedClipboardDocumentList)
                 ->description('Proveedor, servicio, cita')
-                ->schema(self::orderSchema($order, $original)),
+                ->schema([
+                    ...self::orderSchema($order, $original),
+                    Callout::make(fn (Get $get): string => 'La cotización '.$quoteLabel.' también pasará a '.self::providerLabel($get('supplier_id'), $get('supplier_external')))
+                        ->key('quote_provider_notice')
+                        ->description('Se actualizan su proveedor y la dirección del proveedor, y se regenera su PDF. Los precios no cambian: si el nuevo proveedor cobra distinto, ajústelos en «Ítems».')
+                        ->info()
+                        ->icon(Heroicon::OutlinedArrowPath)
+                        ->visible(fn (Get $get): bool => $quote !== null && $quote->annulled_at === null && blank($order->doctor_nurse_id)
+                            && ((filled($get('supplier_id')) ? (int) $get('supplier_id') : null) !== (filled($quote->supplier_id) ? (int) $quote->supplier_id : null)
+                                || (blank($get('supplier_id')) && trim((string) $get('supplier_external')) !== trim((string) $quote->supplier_external)))),
+                ]),
 
             Step::make('Ítems')
                 ->icon(Heroicon::OutlinedListBullet)
@@ -663,6 +673,18 @@ final class ServiceOrderEditor
             $quoteChanged = true;
         }
 
+        // El proveedor de la orden manda: su cotización pasa al mismo (sin tocar precios).
+        if ($quote instanceof OperationQuoteGenerator) {
+            $providerBefore = ['supplier_id' => $quote->supplier_id, 'supplier_external' => $quote->supplier_external];
+            $providerChange = ServiceOrderQuoteSync::syncProvider($locked, $quote);
+
+            if ($providerChange !== null) {
+                $changes[] = $providerChange;
+                $traceChanges['cotizacion_proveedor'] = ['antes' => $providerBefore, 'despues' => $quote->only(['supplier_id', 'supplier_external'])];
+                $quoteChanged = true;
+            }
+        }
+
         if ($changes === []) {
             return ['changes' => [], 'order' => $locked, 'quote' => null];
         }
@@ -930,6 +952,15 @@ final class ServiceOrderEditor
     private static function isFinalized(OperationServiceOrder $order): bool
     {
         return mb_strtoupper(trim((string) $order->status)) === self::FINALIZED;
+    }
+
+    private static function providerLabel(mixed $supplierId, mixed $external): string
+    {
+        if (filled($supplierId)) {
+            return self::supplierName($supplierId);
+        }
+
+        return filled($external) ? trim((string) $external).' (externo)' : 'sin proveedor';
     }
 
     private static function supplierName(mixed $id): string

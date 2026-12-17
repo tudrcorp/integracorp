@@ -12,6 +12,7 @@ use App\Support\Telemedicine\AtenmediAccess;
 use App\Support\Telemedicine\TelemedicinePatientAffiliationValidity;
 use App\Support\Telemedicine\TelemedicinePatientPlanBridge;
 use App\Support\Telemedicine\DoctorCaseIntake;
+use App\Support\Telemedicine\TelemedicinePatientDataAudit;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
@@ -318,7 +319,7 @@ class TelemedicinePatientInfolist
                                                     ->placeholder('—'),
                                             ]),
                                         View::make('filament.telemedicine.patient-logbook')
-                                            ->viewData(fn (mixed $record): array => ['rows' => DoctorCaseIntake::patientLogbook($record)])
+                                            ->viewData(fn (mixed $record): array => ['rows' => DoctorCaseIntake::patientLogbook($record), 'changes' => TelemedicinePatientDataAudit::history($record)])
                                             ->columnSpanFull(),
                                     ])
                                     ->columnSpanFull(),

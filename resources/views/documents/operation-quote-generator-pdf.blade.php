@@ -200,7 +200,7 @@
         <tr>
             <td>
                 <div class="label">Proveedor</div>
-                <div class="value">{{ $quote->supplier?->name ?? '—' }}</div>
+                <div class="value">{{ $quote->providerName() ?? '—' }}</div>
                 <div class="label" style="margin-top: 6px">Teléfono</div>
                 <div class="value">{{ $providerPhone }}</div>
             </td>

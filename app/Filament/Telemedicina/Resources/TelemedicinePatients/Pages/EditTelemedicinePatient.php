@@ -3,10 +3,14 @@
 namespace App\Filament\Telemedicina\Resources\TelemedicinePatients\Pages;
 
 use App\Filament\Telemedicina\Resources\TelemedicinePatients\TelemedicinePatientResource;
+use App\Models\TelemedicinePatient;
+use App\Models\User;
+use App\Support\Telemedicine\TelemedicinePatientDataAudit;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Illuminate\Support\Facades\Auth;
 
 class EditTelemedicinePatient extends EditRecord
 {
@@ -18,6 +22,30 @@ class EditTelemedicinePatient extends EditRecord
             ViewAction::make(),
             DeleteAction::make(),
         ];
+    }
+
+    /** @var array<string, string|null>|null foto de los datos antes de guardar (bitácora) */
+    private ?array $dataBefore = null;
+
+    protected function beforeSave(): void
+    {
+        $record = $this->getRecord();
+        $this->dataBefore = $record instanceof TelemedicinePatient ? TelemedicinePatientDataAudit::snapshot($record) : null;
+    }
+
+    /**
+     * Cada corrección queda en la bitácora del paciente con el valor anterior y el nuevo.
+     */
+    protected function afterSave(): void
+    {
+        $record = $this->getRecord();
+
+        if (! $record instanceof TelemedicinePatient || $this->dataBefore === null) {
+            return;
+        }
+
+        $user = Auth::user();
+        TelemedicinePatientDataAudit::record($record->refresh(), $this->dataBefore, $user instanceof User ? $user : null, 'Telemedicina · Editar paciente');
     }
 
     protected function getRedirectUrl(): string

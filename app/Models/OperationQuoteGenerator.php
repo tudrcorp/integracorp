@@ -41,6 +41,7 @@ class OperationQuoteGenerator extends Model
         'invoice_payer_email',
         'operation_medication_invoice_id',
         'supplier_id',
+        'supplier_external',
         'supplier_address',
         'observations',
         'status',
@@ -85,6 +86,20 @@ class OperationQuoteGenerator extends Model
     public function supplier()
     {
         return $this->belongsTo(Supplier::class)->withTrashed();
+    }
+
+    /**
+     * Nombre del proveedor para mostrar: el de la red o, si no, el externo escrito a mano.
+     */
+    public function providerName(): ?string
+    {
+        $name = $this->supplier instanceof Supplier ? trim((string) $this->supplier->name) : '';
+
+        if ($name === '' && filled($this->supplier_external)) {
+            $name = trim((string) $this->supplier_external).' (externo)';
+        }
+
+        return $name !== '' ? $name : null;
     }
 
     public function operationServiceOrder()

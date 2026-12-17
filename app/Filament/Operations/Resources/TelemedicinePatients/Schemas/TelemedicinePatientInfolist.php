@@ -11,6 +11,7 @@ use App\Support\Filament\PatientAgeDisplay;
 use App\Support\FilamentDateDisplay;
 use App\Support\Operations\OperationsMapSearchAddress;
 use App\Support\Telemedicine\DoctorCaseIntake;
+use App\Support\Telemedicine\TelemedicinePatientDataAudit;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
@@ -343,7 +344,7 @@ class TelemedicinePatientInfolist
                                                     ->placeholder('—'),
                                             ]),
                                         View::make('filament.telemedicine.patient-logbook')
-                                            ->viewData(fn (mixed $record): array => ['rows' => DoctorCaseIntake::patientLogbook($record)])
+                                            ->viewData(fn (mixed $record): array => ['rows' => DoctorCaseIntake::patientLogbook($record), 'changes' => TelemedicinePatientDataAudit::history($record)])
                                             ->columnSpanFull(),
                                     ])
                                     ->columnSpanFull(),
