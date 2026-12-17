@@ -97,18 +97,101 @@ it('sin cambio de proveedor no toca la cotización, y una anulada nunca se toca'
 it('el comando lista sin cambiar y con --apply alinea las cotizaciones desalineadas', function (): void {
     $this->order->forceFill(['supplier_id' => $this->otherSupplier->id])->saveQuietly();
 
-    Artisan::call('operations:sync-quote-providers', ['--order' => [$this->order->id]]);
+    Artisan::call('operations:sync-service-order-quotes', ['--order' => [$this->order->id]]);
 
     expect(Artisan::output())->toContain('Simulación')
         ->and((int) $this->quote->fresh()->supplier_id)->not->toBe((int) $this->otherSupplier->id);
 
-    Artisan::call('operations:sync-quote-providers', ['--order' => [$this->order->id], '--apply' => true]);
+    Artisan::call('operations:sync-service-order-quotes', ['--order' => [$this->order->id], '--apply' => true]);
 
     expect(Artisan::output())->toContain('corregida')
         ->and((int) $this->quote->fresh()->supplier_id)->toBe((int) $this->otherSupplier->id)
         ->and(OperationServiceFlowEvent::query()->where('operation_quote_generator_id', $this->quote->id)->latest('id')->value('description'))->toContain('Corrección del sistema');
 
-    Artisan::call('operations:sync-quote-providers', ['--order' => [$this->order->id]]);
+    Artisan::call('operations:sync-service-order-quotes', ['--order' => [$this->order->id]]);
 
-    expect(Artisan::output())->toContain('mismo proveedor');
+    expect(Artisan::output())->toContain('coinciden con su orden');
+});
+
+it('renombrar un ítem o cambiar su indicación también cambia la cotización, sin tocar precios', function (): void {
+    $data = ServiceOrderEditor::fillData($this->order->fresh());
+    $first = $data['items'][0];
+    $data['items'][0]['item_name'] = 'MEDICAMENTO CORREGIDO PEST';
+    $data['items'][0]['dosage_instruction'] = 'Tomar 1 cada 8 horas por 5 días';
+    $before = $this->quote->only(['total', 'subtotal', 'costo_bolivares']);
+    $map = ServiceOrderQuoteSync::lineMap($this->order->fresh(), $this->quote);
+    $key = $map[(int) $first['id']] ?? null;
+
+    if ($key === null) {
+        $this->markTestSkipped('El primer ítem de la orden no tiene línea en la cotización.');
+    }
+
+    $changes = ServiceOrderEditor::apply($this->order, [...$data, 'reason' => 'El nombre del medicamento estaba mal escrito.'], auth()->user());
+    $quote = $this->quote->fresh();
+    $line = collect($quote->items)->firstWhere('key', $key);
+
+    expect($line['label'])->toBe('MEDICAMENTO CORREGIDO PEST')
+        ->and($line['order_item_id'])->toBe((int) $first['id'])
+        ->and($quote->only(['total', 'subtotal', 'costo_bolivares']))->toBe($before)
+        ->and(implode(' | ', $changes))->toContain('ítem «'.trim((string) $first['item_name']).'» → «MEDICAMENTO CORREGIDO PEST»')
+        ->and($this->order->fresh()->associated_quote_pdf_path)->toBe($quote->quote_pdf_path);
+
+    if (str_starts_with($key, 'medication:')) {
+        expect($line['detail'])->toBe('Tomar 1 cada 8 horas por 5 días');
+    }
+
+    // El enlace queda fijo: un segundo cambio de nombre sigue encontrando su línea.
+    $again = ServiceOrderEditor::fillData($this->order->fresh());
+    $again['items'][0]['item_name'] = 'OTRO NOMBRE PEST';
+    ServiceOrderEditor::apply($this->order, [...$again, 'reason' => 'Segundo ajuste del nombre.'], auth()->user());
+
+    expect(collect($this->quote->fresh()->items)->firstWhere('key', $key)['label'])->toBe('OTRO NOMBRE PEST');
+});
+
+it('en laboratorios y estudios la cobertura de la cotización no se pisa con la indicación', function (): void {
+    $quote = $this->quote;
+    $lines = collect($quote->items)->values()->all();
+    $lines[0]['key'] = 'lab:'.(int) explode(':', (string) $lines[0]['key'], 2)[1];
+    $lines[0]['detail'] = 'NO CUBIERTO';
+    $lines[0]['order_item_id'] = (int) $this->order->operationServiceOrderItems()->orderBy('id')->value('id');
+    $quote->forceFill(['items' => $lines])->saveQuietly();
+
+    $data = ServiceOrderEditor::fillData($this->order->fresh());
+    $data['items'][0]['dosage_instruction'] = 'Indicación nueva';
+    ServiceOrderEditor::apply($this->order, [...$data, 'reason' => 'Ajuste de la indicación.'], auth()->user());
+
+    expect(collect($quote->fresh()->items)->first()['detail'])->toBe('NO CUBIERTO');
+});
+
+it('la cotización con factura emitida acepta el cambio de nombre (no cambia el monto)', function (): void {
+    $this->quote->forceFill(['operation_medication_invoice_id' => 999999])->saveQuietly();
+    $data = ServiceOrderEditor::fillData($this->order->fresh());
+    $data['items'][0]['item_name'] = 'NOMBRE CON FACTURA PEST';
+
+    ServiceOrderEditor::apply($this->order, [...$data, 'reason' => 'Corrección del nombre con factura.'], auth()->user());
+
+    expect(collect($this->quote->fresh()->items)->pluck('label')->all())->toContain('NOMBRE CON FACTURA PEST');
+
+    // Cambiar la cantidad sí sigue bloqueado.
+    $blocked = ServiceOrderEditor::fillData($this->order->fresh());
+    $blocked['items'][0]['quantity'] = (int) $blocked['items'][0]['quantity'] + 3;
+
+    expect(fn () => ServiceOrderEditor::apply($this->order, [...$blocked, 'reason' => 'Más unidades del medicamento.'], auth()->user()))
+        ->toThrow(App\Support\Operations\OperationServiceOrderFinalizationException::class, 'no se puede cambiar');
+});
+
+it('la ventana «Editar orden» abre y avisa que la cotización también cambia', function (): void {
+    Filament\Facades\Filament::setCurrentPanel('operations');
+    $this->actingAs(User::factory()->make(['id' => 999_796, 'name' => 'Analista OS Pest', 'email' => 'analista.os2.pest@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => ['SUPERADMIN', 'OPERACIONES']]));
+
+    $page = Livewire\Livewire::test(App\Filament\Operations\Resources\OperationServiceOrders\Pages\ViewOperationServiceOrder::class, ['record' => $this->order->getKey()])
+        ->mountAction('edit_order')
+        ->assertActionMounted('edit_order')
+        ->set('mountedActions.0.data.supplier_id', $this->otherSupplier->id)
+        ->assertMountedActionModalSee('también pasará a');
+
+    $firstKey = array_key_first((array) $page->get('mountedActions.0.data.items'));
+
+    $page->set('mountedActions.0.data.items.'.$firstKey.'.item_name', 'NOMBRE NUEVO PEST')
+        ->assertMountedActionModalSee('Estos cambios también se aplicarán a la cotización');
 });
