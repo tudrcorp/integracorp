@@ -300,6 +300,97 @@ final class ServiceOrderQuoteSync
         return 'Cotización '.ServiceOrderFlowTrace::quoteLabel($quote).' · proveedor: '.$before.' → '.($quote->providerName() ?? '—');
     }
 
+    /**
+     * Línea de la cotización de cada ítem de la orden (id del ítem → clave de la línea), con los ítems tal
+     * como están ahora. Se calcula antes de editar: después, un nombre cambiado ya no empareja.
+     *
+     * @return array<int, string>
+     */
+    public static function lineMap(OperationServiceOrder $order, OperationQuoteGenerator $quote): array
+    {
+        $order->loadMissing('operationServiceOrderItems');
+        $quoteLines = collect(is_array($quote->items) ? $quote->items : [])->filter(fn (mixed $line): bool => is_array($line))->values();
+
+        return self::lineKeysByItem($order->operationServiceOrderItems->keyBy(fn (OperationServiceOrderItem $item): int => (int) $item->getKey()), $quoteLines);
+    }
+
+    /**
+     * Lleva a las líneas de la cotización el nombre de cada ítem de la orden y, en medicamentos, su
+     * indicación (en laboratorios y estudios ese texto de la cotización es la cobertura y no se toca).
+     * No cambia precios. Deja cada línea ligada a su ítem (`order_item_id`) para no depender del nombre.
+     * Devuelve los cambios para la bitácora; guarda solo si hubo alguno.
+     *
+     * @param  array<int, string>  $map  {@see lineMap()} calculado antes de editar
+     * @param  array<int, string|null>  $previousInstructions  id del ítem → indicación antes de editar; null = alinear todas
+     * @return list<string>
+     */
+    public static function syncDescriptions(OperationServiceOrder $order, OperationQuoteGenerator $quote, array $map, ?array $previousInstructions = null): array
+    {
+        if (filled($quote->annulled_at)) {
+            return [];
+        }
+
+        $order->load('operationServiceOrderItems');
+        $lines = array_values(array_filter(is_array($quote->items) ? $quote->items : [], fn (mixed $line): bool => is_array($line)));
+        $label = ServiceOrderFlowTrace::quoteLabel($quote);
+        $changes = [];
+        $linked = false;
+
+        foreach ($order->operationServiceOrderItems as $item) {
+            $id = (int) $item->getKey();
+            $index = null;
+
+            foreach ($lines as $position => $line) {
+                if ((int) ($line['order_item_id'] ?? 0) === $id || (isset($map[$id]) && (string) ($line['key'] ?? '') === $map[$id])) {
+                    $index = $position;
+
+                    break;
+                }
+            }
+
+            if ($index === null) {
+                continue;
+            }
+
+            $line = $lines[$index];
+            $name = mb_substr(trim((string) $item->item_name), 0, 255);
+
+            if ($name !== '' && trim((string) ($line['label'] ?? '')) !== $name) {
+                $changes[] = 'Cotización '.$label.': ítem «'.trim((string) ($line['label'] ?? '')).'» → «'.$name.'»';
+                $line['label'] = $name;
+            }
+
+            $instruction = trim((string) $item->dosage_instruction);
+            $instructionEdited = $previousInstructions === null
+                ? $instruction !== ''
+                : array_key_exists($id, $previousInstructions) && trim((string) $previousInstructions[$id]) !== $instruction;
+
+            if (ClinicalServiceCatalog::kindFromKey((string) ($line['key'] ?? '')) === 'medication' && $instructionEdited
+                && trim((string) ($line['detail'] ?? '')) !== $instruction) {
+                $changes[] = 'Cotización '.$label.': indicación de «'.$name.'» → «'.($instruction !== '' ? $instruction : '—').'»';
+                $line['detail'] = $instruction;
+            }
+
+            if ((int) ($line['order_item_id'] ?? 0) !== $id) {
+                $line['order_item_id'] = $id;
+                $linked = true;
+            }
+
+            $lines[$index] = $line;
+        }
+
+        if ($changes === [] && ! $linked) {
+            return [];
+        }
+
+        if ($changes !== []) {
+            $quote->items = $lines;
+            $quote->save();
+        }
+
+        return $changes;
+    }
+
     public static function refreshPdf(OperationServiceOrder $order, OperationQuoteGenerator $quote): void
     {
         try {

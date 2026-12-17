@@ -168,6 +168,13 @@ final class ServiceOrderEditor
                                 ->action(fn (Get $get, Set $set) => $set('items', self::undoAmountChanges($original['items'], self::rows($get('items'))))),
                         ])
                         ->visible(fn (Get $get): bool => $blockReason !== null && $affects($get)),
+                    Callout::make('Estos cambios también se aplicarán a la cotización '.$quoteLabel)
+                        ->key('quote_descriptions_notice')
+                        ->description('Nombres e indicaciones de los ítems quedarán iguales en la cotización y en su PDF. Los precios no cambian.')
+                        ->info()
+                        ->icon(Heroicon::OutlinedArrowPath)
+                        ->visible(fn (Get $get): bool => $quote !== null && $quote->annulled_at === null && ! $affects($get)
+                            && self::descriptionsEdited($original['items'], self::rows($get('items')))),
                     Callout::make('Esta orden no tiene cotización asociada')
                         ->description('Puede corregir los ítems; no hay montos que ajustar.')
                         ->info()
@@ -660,6 +667,10 @@ final class ServiceOrderEditor
 
         $original = clone $locked;
         $original->setRelation('operationServiceOrderItems', $locked->operationServiceOrderItems->map(fn (OperationServiceOrderItem $item): OperationServiceOrderItem => clone $item));
+        // Qué línea de la cotización es cada ítem y su indicación, antes de editar (un nombre cambiado ya no empareja).
+        $lineMap = $quote instanceof OperationQuoteGenerator ? ServiceOrderQuoteSync::lineMap($original, $quote) : [];
+        $previousInstructions = $locked->operationServiceOrderItems
+            ->mapWithKeys(fn (OperationServiceOrderItem $item): array => [(int) $item->getKey() => $item->dosage_instruction])->all();
 
         $changes = [];
         $traceChanges = [];
@@ -671,6 +682,17 @@ final class ServiceOrderEditor
             $changes = [...$changes, ...ServiceOrderQuoteSync::apply($original, $quote, $rows, self::rows($data['quote_lines'] ?? null), $items['created'], $userName)];
             $traceChanges['cotizacion'] = ['antes' => null, 'despues' => $quote->only(['id', 'subtotal', 'total', 'costo_bolivares'])];
             $quoteChanged = true;
+        }
+
+        // Nombres e indicaciones de los ítems: la cotización dice lo mismo que la orden (sin tocar precios).
+        if ($quote instanceof OperationQuoteGenerator) {
+            $descriptionChanges = ServiceOrderQuoteSync::syncDescriptions($locked, $quote, $lineMap, $previousInstructions);
+
+            if ($descriptionChanges !== []) {
+                $changes = [...$changes, ...$descriptionChanges];
+                $traceChanges['cotizacion_items'] = ['antes' => null, 'despues' => $descriptionChanges];
+                $quoteChanged = true;
+            }
         }
 
         // El proveedor de la orden manda: su cotización pasa al mismo (sin tocar precios).
@@ -952,6 +974,29 @@ final class ServiceOrderEditor
     private static function isFinalized(OperationServiceOrder $order): bool
     {
         return mb_strtoupper(trim((string) $order->status)) === self::FINALIZED;
+    }
+
+    /**
+     * ¿Algún ítem existente cambió de nombre o de indicación en el formulario?
+     *
+     * @param  list<array<string, mixed>>  $originalRows
+     * @param  list<array<string, mixed>>  $rows
+     */
+    private static function descriptionsEdited(array $originalRows, array $rows): bool
+    {
+        $before = collect($originalRows)->keyBy(fn (array $row): int => (int) ($row['id'] ?? 0));
+
+        foreach ($rows as $row) {
+            $id = (int) ($row['id'] ?? 0);
+
+            if ($id > 0 && $before->has($id)
+                && (trim((string) ($row['item_name'] ?? '')) !== trim((string) ($before[$id]['item_name'] ?? ''))
+                    || trim((string) ($row['dosage_instruction'] ?? '')) !== trim((string) ($before[$id]['dosage_instruction'] ?? '')))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function providerLabel(mixed $supplierId, mixed $external): string
