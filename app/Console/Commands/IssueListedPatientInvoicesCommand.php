@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Models\User;
 use App\Support\Operations\ListedPatientInvoiceBatch;
 use App\Support\Operations\MedicationInvoiceException;
+use App\Support\Operations\TelemedicineCaseClaimNumber;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -77,7 +78,12 @@ class IssueListedPatientInvoicesCommand extends Command
         $failed = 0;
 
         foreach ($rows as $row) {
-            if (collect($ready)->firstWhere('order', $row['order']) === null) {
+            $claim = TelemedicineCaseClaimNumber::normalize($row['claim']);
+            $isReady = collect($ready)->contains(fn (array $decision): bool => $decision['order'] === $row['order']
+                && $decision['claim'] === $claim
+                && $decision['expected_name'] === $row['name']);
+
+            if (! $isReady) {
                 continue;
             }
 
