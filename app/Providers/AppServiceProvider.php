@@ -166,6 +166,12 @@ class AppServiceProvider extends ServiceProvider
              * indicador mientras corren. El resto no ve nada.
              */
             FilamentView::registerRenderHook(PanelsRenderHook::USER_MENU_BEFORE, fn (): string => view('filament.hooks.work-break-toggle')->render());
+
+            /**
+             * Celular y tablet: los óvalos de accesos rápidos (internal-quick-nav) como desplegable justo antes
+             * de la foto del usuario. Solo imprime algo en paneles internos y por debajo de 1024 px.
+             */
+            FilamentView::registerRenderHook(PanelsRenderHook::USER_MENU_BEFORE, fn (): string => view('filament.panels.internal-quick-nav-mobile')->render());
             FilamentView::registerRenderHook(PanelsRenderHook::USER_MENU_PROFILE_AFTER, fn (): string => view('filament.hooks.work-break-menu-items')->render());
 
             /** Seguridad: bloqueo temporal de cuentas atacadas, lista negra y detección de ataques. */
