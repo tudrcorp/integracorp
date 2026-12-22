@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Resources\AffiliationCorporates\Schemas;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogTab;
 use App\Filament\Business\Resources\AffiliationCorporates\Support\AffiliationCorporateInfolistTab;
 use App\Filament\Business\Resources\CorporateQuotes\CorporateQuoteResource;
 use App\Models\AffiliationCorporate;
@@ -766,6 +767,7 @@ class AffiliationCorporateInfolist
                                     ])
                                     ->columnSpanFull(),
                             ]),
+                        AffiliationLogTab::KEY => AffiliationLogTab::make(),
                     ]),
             ]);
     }

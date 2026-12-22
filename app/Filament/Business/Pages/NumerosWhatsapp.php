@@ -447,7 +447,10 @@ class NumerosWhatsapp extends Page
             'botWebhookUrl' => CrmEvolutionLines::botWebhookUrl(),
             'botEvents' => CrmEvolutionLines::botWebhookEvents(),
             'botInstances' => $botInstances,
-            'medicamentosInstance' => CrmEvolutionLines::medicamentosInstance(),
+            'medicamentosInstances' => CrmEvolutionLines::medicamentosInstances(),
+            'secretConfigured' => CrmEvolutionLines::webhookSecret() !== '',
+            'drift' => CrmEvolutionLines::configurationDrift(),
+            'botReport' => CrmEvolutionLines::botReportedLines(),
             'deployPath' => (string) config('crm-inbox.evolution.bot_deploy_path'),
         ];
     }

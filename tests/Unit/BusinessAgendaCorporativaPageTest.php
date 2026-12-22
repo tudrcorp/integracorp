@@ -12,7 +12,8 @@ it('registra la agenda corporativa en el panel business con UI compatible light 
         ->and(file_exists($shellPath))->toBeTrue();
 
     $pageContents = file_get_contents($pagePath);
-    $viewContents = file_get_contents($viewPath);
+    // El editor del día vive en un parcial desde que se incrusta en Calendario TDG.
+    $viewContents = file_get_contents($viewPath).file_get_contents(dirname(__DIR__, 2).'/resources/views/filament/business/pages/partials/agenda-corporativa-activity-modal.blade.php');
     $shellContents = file_get_contents($shellPath);
 
     expect($pageContents)

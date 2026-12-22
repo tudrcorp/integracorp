@@ -90,5 +90,13 @@
             @endforeach
         </div>
     </nav>
+
+    {{-- Desde 1024 px se ven los óvalos (debajo va el desplegable de internal-quick-nav-mobile). Regla propia:
+         el tema compilado no trae lg:flex y sin ella los óvalos quedarían ocultos también en escritorio. --}}
+    @once
+        <style>
+            @media (min-width: 1024px) { .fi-business-panel-stepper-root[data-fi-business-panel-stepper] { display: flex; } }
+        </style>
+    @endonce
 </div>
 @endif

@@ -39,6 +39,7 @@ it('los óvalos siguen solo en escritorio (lg) y comparten los íconos con el de
     $mobile = (string) file_get_contents(resource_path('views/filament/panels/internal-quick-nav-mobile.blade.php'));
 
     expect($desktop)->toContain('hidden min-w-0 max-w-full flex-1 flex-col gap-0.5 py-1.5 lg:flex')
+        ->and($desktop)->toContain('@media (min-width: 1024px) { .fi-business-panel-stepper-root[data-fi-business-panel-stepper] { display: flex; } }')
         ->and($desktop)->toContain("@include('filament.panels.partials.internal-quick-nav-icon'")
         ->and($mobile)->toContain("@include('filament.panels.partials.internal-quick-nav-icon'")
         ->and($mobile)->toContain('InternalPanelsQuickNavigation::navigationItems(')

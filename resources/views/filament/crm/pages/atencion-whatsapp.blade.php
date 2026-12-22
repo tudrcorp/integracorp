@@ -1789,6 +1789,9 @@
                                             <span class="crm-wait" x-bind:class="level({{ $since }}, false)" x-text="clock({{ $since }})" title="Tiempo esperando respuesta">{{ $row['waiting'] }}</span>
                                         @endif
                                         <span class="crm-tag is-area">{{ $row['area_label'] }}</span>
+                                        @if ($row['line_label'] ?? null)
+                                            <span class="crm-tag" title="Número por el que escribió el cliente">{{ $row['line_label'] }}</span>
+                                        @endif
                                         @if ($lane_ === 'reply' && $row['taken'])
                                             <span class="crm-tag is-mine-soft">Atiendes tú</span>
                                         @endif
@@ -1881,7 +1884,7 @@
                             <div class="crm-case-chips">
                                 <span class="crm-case-phone crm-num">{{ $case['phone_label'] }}</span>
                                 <span class="crm-case-dot" aria-hidden="true">·</span>
-                                <span class="crm-case-meta">Área {{ $case['area_label'] }}@if ($case['accepted_time'] ?? null) · Llegó a las {{ $case['accepted_time'] }}@endif</span>
+                                <span class="crm-case-meta">Área {{ $case['area_label'] }}@if ($case['line_label'] ?? null) · Escribió a {{ $case['line_label'] }}@endif@if ($case['accepted_time'] ?? null) · Llegó a las {{ $case['accepted_time'] }}@endif</span>
                                 @foreach ($case['tags'] ?? [] as $label)
                                     <span class="crm-label" style="--crm-label: {{ $label['hex'] }}" wire:key="case-label-{{ $case['handoff_id'] }}-{{ $label['id'] }}">{{ $label['name'] }}</span>
                                 @endforeach

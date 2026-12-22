@@ -72,8 +72,9 @@ it('la página completa carga el script del organigrama en el head', function ()
         ->assertSuccessful()
         ->getContent();
 
-    expect($html)->toContain('js/org-chart.js?v=')
-        ->and(strpos($html, 'js/org-chart.js'))->toBeLessThan(strpos($html, '</head>'))
+    expect($html)->toMatch('#js/org-chart(\.min)?\.js\?v=#')
+        ->and(strpos($html, 'js/org-chart'))->toBeLessThan(strpos($html, '</head>'))
+        ->and($html)->toContain('css/org-chart.css?v=')
         ->and($html)->toContain('Presidencia QA');
 });
 
@@ -274,4 +275,42 @@ it('en los paneles de consulta solo entrega el organigrama publicado', function 
     } finally {
         OrgStructureCache::forgetCurrent();
     }
+});
+
+it('carga los estilos y el script como archivos cacheables, con el comprimido solo si está al día', function (): void {
+    $view = file_get_contents(resource_path('views/filament/shared/org-structure/partials/chart.blade.php'));
+
+    expect($view)->toContain("asset('css/org-chart.css')")
+        ->and($view)->toContain('js/org-chart.min.js')
+        ->and($view)->toContain("filemtime(public_path('js/org-chart.min.js')) >= filemtime(public_path('js/org-chart.js'))")
+        ->and($view)->not->toContain('<style id="oc-export-style">')
+        ->and(file_exists(public_path('css/org-chart.css')))->toBeTrue();
+});
+
+it('el lienzo solo dibuja lo visible en árboles grandes y mueve la vista una vez por cuadro', function (): void {
+    $js = file_get_contents(public_path('js/org-chart.js'));
+
+    expect($js)->toContain('const CULL_MIN = 260;')
+        ->and($js)->toContain('renderWindow()')
+        ->and($js)->toContain('window.requestAnimationFrame')
+        ->and($js)->toContain("layer.style.transform = 'translate('")
+        ->and($js)->toContain('indexTree(nodes, kids, rootId)')
+        ->and($js)->toContain('startPinch()')
+        ->and($js)->toContain('fullLayerMarkup()');
+});
+
+it('abre una versión del historial con ?version= y la lista enlaza «Ver»', function (): void {
+    Filament::setCurrentPanel('business');
+    $archived = OrgStructureVersion::query()->forceCreate(['name' => 'Archivada QA', 'status' => OrgStructureVersionStatus::Archived, 'lock_version' => 0, 'published_at' => now()->subYear(), 'archived_at' => now()->subMonth()]);
+    $draft = OrgStructureVersion::query()->forceCreate(['name' => 'Borrador oculto QA', 'status' => OrgStructureVersionStatus::Draft, 'lock_version' => 0]);
+
+    $config = Livewire::withQueryParams(['version' => (string) $archived->id])->test(BusinessOrganigrama::class)->instance()->chartConfig();
+    $ignored = Livewire::withQueryParams(['version' => (string) $draft->id])->test(BusinessOrganigrama::class)->instance()->chartConfig();
+
+    expect($config['currentVersionId'])->toBe($archived->id)
+        ->and($ignored['currentVersionId'])->not->toBe($draft->id);
+
+    Livewire::withQueryParams([])->test(EstructuraOrganizacional::class)
+        ->assertSee('Archivada QA')
+        ->assertSee('version='.$archived->id, false);
 });

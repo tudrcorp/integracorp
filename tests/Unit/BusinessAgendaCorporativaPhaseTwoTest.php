@@ -51,7 +51,8 @@ it('expone acciones de agenda para crear, editar, responder invitaciones y notas
     $viewPath = dirname(__DIR__, 2).'/resources/views/filament/business/pages/agenda-corporativa.blade.php';
     $shellPath = dirname(__DIR__, 2).'/resources/views/filament/business/pages/partials/corporate-calendar-shell.blade.php';
     $pageContents = file_get_contents($pagePath);
-    $viewContents = file_get_contents($viewPath);
+    // El editor del día vive en un parcial desde que se incrusta en Calendario TDG.
+    $viewContents = file_get_contents($viewPath).file_get_contents(dirname(__DIR__, 2).'/resources/views/filament/business/pages/partials/agenda-corporativa-activity-modal.blade.php');
     $shellContents = file_get_contents($shellPath);
 
     expect($pageContents)

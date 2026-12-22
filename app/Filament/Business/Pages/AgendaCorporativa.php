@@ -16,6 +16,7 @@ use App\Models\RrhhColaborador;
 use App\Services\CorporateAgendaInvitationWhatsAppService;
 use App\Support\CorporateAgendaPendingInvitationCounter;
 use App\Support\Filament\SharedNavigationGroups;
+use App\Support\TdgCalendar\TdgUnifiedCalendar;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Navigation\NavigationItem;
@@ -97,6 +98,12 @@ class AgendaCorporativa extends Page
 
     public bool $isActivityModalOpen = false;
 
+    /** Abierto desde Calendario TDG: al cerrar el editor se vuelve allá. */
+    public bool $returnToUnifiedCalendar = false;
+
+    /** Incrustado en Calendario TDG: solo se dibuja la ventana del día, encima del almanaque. */
+    public bool $embedded = false;
+
     public string $selectedDate = '';
 
     public ?int $selectedActivityId = null;
@@ -175,6 +182,58 @@ class AgendaCorporativa extends Page
         $this->cursorMonth = now()->startOfMonth()->toDateString();
         $this->selectedDate = now()->toDateString();
         $this->selectedWeekDate = now()->toDateString();
+
+        $this->openFromUnifiedCalendarLink();
+    }
+
+    /**
+     * Arranque para leer el mes desde Calendario TDG ({@see \App\Support\TdgCalendar\TdgUnifiedCalendar}),
+     * sin abrir editores ni leer la URL.
+     */
+    public function bootForUnifiedCalendar(string $month): void
+    {
+        $this->cursorMonth = $month;
+        $this->selectedDate = now()->toDateString();
+        $this->selectedWeekDate = now()->toDateString();
+    }
+
+    /**
+     * Ya no va en el menú: se entra desde «Calendario TDG», que abre aquí el editor del día.
+     */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
+
+    /**
+     * Enlace desde Calendario TDG: `?mes=AAAA-MM` posiciona el mes y `?dia=AAAA-MM-DD&capa=activities|marketing`
+     * abre el editor de ese día (solo hoy o futuro, como siempre).
+     */
+    private function openFromUnifiedCalendarLink(): void
+    {
+        $month = request()->query('mes');
+
+        if (is_string($month) && preg_match('/^\d{4}-\d{2}$/', $month) === 1) {
+            $this->cursorMonth = $month.'-01';
+        }
+
+        $day = request()->query('dia');
+
+        if (! is_string($day) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1 || ! checkdate((int) substr($day, 5, 2), (int) substr($day, 8, 2), (int) substr($day, 0, 4))) {
+            return;
+        }
+
+        $date = Carbon::parse($day)->startOfDay();
+        $this->cursorMonth = $date->copy()->startOfMonth()->toDateString();
+        $this->selectedDate = $date->toDateString();
+        $this->selectedWeekDate = $this->selectedDate;
+
+        if ($date->lt(now()->startOfDay())) {
+            return;
+        }
+
+        $this->openDayModal($date->toDateString(), request()->query('capa') === 'marketing' ? 'marketing' : 'activities');
+        $this->returnToUnifiedCalendar = $this->isActivityModalOpen;
     }
 
     public function corporateCalendarHeading(): string
@@ -661,7 +720,47 @@ class AgendaCorporativa extends Page
         $this->isActivityModalOpen = true;
     }
 
+    public function render(): \Illuminate\Contracts\View\View
+    {
+        return $this->embedded
+            ? view('filament.business.pages.agenda-corporativa-embedded')
+            : parent::render();
+    }
+
+    /**
+     * «Gestionar este día» del Calendario TDG: abre aquí el editor, sin salir del almanaque.
+     */
+    #[\Livewire\Attributes\On('tdgc-open-day')]
+    public function openFromUnifiedCalendar(string $layer, string $date): void
+    {
+        if (! $this->embedded || ! in_array($layer, ['agenda', 'marketing'], true) || ! TdgUnifiedCalendar::isValidDate($date)) {
+            return;
+        }
+
+        $this->openDayModal($date, $layer === 'marketing' ? 'marketing' : 'activities');
+    }
+
     public function closeActivityModal(): void
+    {
+        if ($this->embedded) {
+            $date = $this->selectedDate;
+            $this->resetActivityModalState();
+            $this->dispatch('tdgc-refresh', date: $date);
+
+            return;
+        }
+
+        if ($this->returnToUnifiedCalendar && ($url = TdgUnifiedCalendar::calendarUrl($this->selectedDate)) !== null) {
+            $this->isActivityModalOpen = false;
+            $this->redirect($url, navigate: true);
+
+            return;
+        }
+
+        $this->resetActivityModalState();
+    }
+
+    private function resetActivityModalState(): void
     {
         $this->isActivityModalOpen = false;
         $this->isCreatingActivity = false;

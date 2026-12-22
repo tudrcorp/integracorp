@@ -2,6 +2,7 @@
 
 namespace App\Filament\Administration\Resources\AffiliationCorporates;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogRelationManager;
 use App\Filament\Administration\Resources\AffiliationCorporates\Pages\AffiliationCorporatePayments;
 use App\Filament\Administration\Resources\AffiliationCorporates\Pages\CreateAffiliationCorporate;
 use App\Filament\Administration\Resources\AffiliationCorporates\Pages\EditAffiliationCorporate;
@@ -58,6 +59,7 @@ class AffiliationCorporateResource extends Resource
             CorporateAffiliatesRelationManager::class,
             PaidMembershipCorporatesRelationManager::class,
             StatusLogCorporateAffiliationsRelationManager::class,
+            AffiliationLogRelationManager::class,
         ];
     }
 

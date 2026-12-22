@@ -208,6 +208,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Registro explícito para evitar fallos de auto-descubrimiento en Livewire (widgets fuera de rutas discoverWidgets).
         Livewire::component('app.filament.business.resources.agents.widgets.control-actividad-interaccion', ControlActividadInteraccion::class);
+        /** Bitácora de afiliaciones: se carga diferida dentro de la ficha, así que Livewire debe poder resolverla por nombre. */
+        Livewire::component('app.filament.shared.affiliation-log.affiliation-log-relation-manager', \App\Filament\Shared\AffiliationLog\AffiliationLogRelationManager::class);
         Livewire::component('app.filament.business.resources.agencies.widgets.control-actividad-interaccion', AgenciesControlActividadInteraccion::class);
         Livewire::component('app.filament.business.resources.corporate-quotes.widgets.corporate-quotes-by-agency-table', CorporateQuotesByAgencyTable::class);
         Livewire::component('app.filament.business.resources.corporate-quotes.widgets.corporate-quotes-by-agent-table', CorporateQuotesByAgentTable::class);
@@ -268,6 +270,15 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Queue::before(function (\Illuminate\Queue\Events\JobProcessing $event): void {
             \App\Support\Audit\DataChangeAuditContext::startJob($event->job->resolveName());
         });
+        /** Bitácora de afiliaciones: pagos, comprobantes, vouchers, documentos, notas y renovaciones. */
+        foreach (\App\Support\AffiliationLog\AffiliationLogDescriber::MODELS as $loggedModel) {
+            $loggedModel::observe(\App\Observers\AffiliationLogObserver::class);
+        }
+
+        /** Bitácora de afiliaciones: escribe en lote al terminar la petición, cada proceso en cola o comando. */
+        $this->app->terminating(fn () => \App\Support\AffiliationLog\AffiliationLogger::flush());
+        \Illuminate\Support\Facades\Queue::after(fn () => \App\Support\AffiliationLog\AffiliationLogger::flush());
+        \Illuminate\Support\Facades\Queue::failing(fn () => \App\Support\AffiliationLog\AffiliationLogger::flush());
         \Illuminate\Support\Facades\Queue::after(fn () => \App\Support\Audit\DataChangeAuditContext::reset());
 
         /** Bitácora de altas y bajas con fecha (pre-facturación de capitado). */

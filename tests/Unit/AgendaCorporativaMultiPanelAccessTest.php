@@ -29,7 +29,8 @@ it('restringe visibilidad para no superadmin y mantiene edicion por creador o su
     $viewPath = dirname(__DIR__, 2).'/resources/views/filament/business/pages/agenda-corporativa.blade.php';
 
     $businessPageContents = file_get_contents($businessPage);
-    $viewContents = file_get_contents($viewPath);
+    // El editor del día vive en un parcial desde que se incrusta en Calendario TDG.
+    $viewContents = file_get_contents($viewPath).file_get_contents(dirname(__DIR__, 2).'/resources/views/filament/business/pages/partials/agenda-corporativa-activity-modal.blade.php');
 
     expect($businessPageContents)
         ->toContain('private function userIsSuperAdmin(): bool')

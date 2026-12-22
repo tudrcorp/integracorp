@@ -398,4 +398,15 @@ class Affiliation extends Model
         return $this->hasMany(MedicalQuestionnaireAnswer::class, 'answerable_id')
             ->where('answerable_type', \App\Support\MedicalQuestionnaires\MedicalQuestionnaireAnswers::TYPE_INDIVIDUAL);
     }
+
+    /**
+     * Bitácora: todo lo que le pasó a esta afiliación y a sus afiliados.
+     *
+     * @return HasMany<AffiliationLogEntry, $this>
+     */
+    public function logEntries(): HasMany
+    {
+        return $this->hasMany(AffiliationLogEntry::class, 'affiliation_id')
+            ->where('affiliation_type', AffiliationLogEntry::TYPE_INDIVIDUAL);
+    }
 }

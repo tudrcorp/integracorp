@@ -3,7 +3,8 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "dev": "vite"
+        "dev": "vite",
+        "build:org-chart": "esbuild public/js/org-chart.js --minify --target=es2019 --outfile=public/js/org-chart.min.js"
     },
     "dependencies": {
         "autoprefixer": "^10.4.20",

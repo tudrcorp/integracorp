@@ -603,16 +603,16 @@ final class OrgStructureEditor
             $current = array_pop($stack);
 
             foreach ($childrenByParent->get($current, []) as $child) {
-                if (in_array($child->id, $found, true)) {
+                if (isset($found[$child->id])) {
                     continue;
                 }
 
-                $found[] = $child->id;
+                $found[$child->id] = true;
                 $stack[] = $child->id;
             }
         }
 
-        return $found;
+        return array_keys($found);
     }
 
     /**
@@ -630,13 +630,48 @@ final class OrgStructureEditor
      */
     private static function resequence(array $ordered): void
     {
+        $sortOnly = [];
+
         foreach ($ordered as $order => $position) {
             if ($position->sort_order !== $order) {
                 $position->sort_order = $order;
             }
 
-            if ($position->isDirty()) {
-                $position->save();
+            if (! $position->isDirty()) {
+                continue;
+            }
+
+            if ($position->exists && array_keys($position->getDirty()) === ['sort_order']) {
+                $sortOnly[(int) $position->getKey()] = $order;
+
+                continue;
+            }
+
+            $position->save();
+        }
+
+        if ($sortOnly === []) {
+            return;
+        }
+
+        // Un solo UPDATE para todos los hermanos que solo cambiaron de orden (antes, uno por
+        // hermano). Los valores son enteros propios, no texto del usuario.
+        $cases = '';
+
+        foreach ($sortOnly as $id => $order) {
+            $cases .= ' WHEN '.(int) $id.' THEN '.(int) $order;
+        }
+
+        OrgPosition::query()
+            ->whereKey(array_keys($sortOnly))
+            ->update([
+                'sort_order' => DB::raw('CASE id'.$cases.' END'),
+                'updated_at' => now(),
+            ]);
+
+        foreach ($ordered as $position) {
+            if (isset($sortOnly[(int) $position->getKey()])) {
+                $position->syncOriginalAttribute('sort_order');
             }
         }
     }

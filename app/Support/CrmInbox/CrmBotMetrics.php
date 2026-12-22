@@ -185,7 +185,13 @@ final class CrmBotMetrics
             'propuestas_pdf', 'derivaciones', 'clientes_derivados', 'resueltos_sin_humano', 'derivaciones_repetidas', 'errores',
             'errores_escalados', 'seguimientos_enviados', 'seguimientos_respondidos', 'citas', 'links_pago', 'ofrecio_humano', 'finalizadas'];
 
+        $names = static fn (mixed $value): array => is_array($value)
+            ? array_values(array_unique(array_filter(array_map(static fn (mixed $name): string => mb_strtolower(trim(is_scalar($name) ? (string) $name : '')), $value), static fn (string $name): bool => preg_match('/^[a-z0-9_.-]{1,40}$/', $name) === 1)))
+            : [];
+
         return [
+            // Líneas que el bot dice atender (solo si su versión las informa).
+            'lineas' => is_array($json['lineas'] ?? null) ? ['atendidas' => $names($json['lineas']['atendidas'] ?? null), 'medicamentos' => $names($json['lineas']['medicamentos'] ?? null)] : null,
             'live' => [
                 'last_in_at' => $time($live['last_in_at'] ?? null),
                 'last_out_at' => $time($live['last_out_at'] ?? null),

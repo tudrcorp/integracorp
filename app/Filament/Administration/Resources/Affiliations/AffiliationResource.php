@@ -2,6 +2,7 @@
 
 namespace App\Filament\Administration\Resources\Affiliations;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogRelationManager;
 use App\Filament\Administration\Resources\Affiliations\Pages\AffiliationPayments;
 use App\Filament\Administration\Resources\Affiliations\Pages\CreateAffiliation;
 use App\Filament\Administration\Resources\Affiliations\Pages\EditAffiliation;
@@ -77,6 +78,7 @@ class AffiliationResource extends Resource
         return [
             AffiliatesRelationManager::class,
             PaidMembershipsRelationManager::class,
+            AffiliationLogRelationManager::class,
         ];
     }
 

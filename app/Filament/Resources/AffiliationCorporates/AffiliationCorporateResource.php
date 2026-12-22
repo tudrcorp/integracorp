@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\AffiliationCorporates;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogRelationManager;
 use UnitEnum;
 use BackedEnum;
 use Filament\Tables\Table;
@@ -52,8 +53,8 @@ class AffiliationCorporateResource extends Resource
             AffiliationCorporatePlansRelationManager::class,
             CorporateAffiliatesRelationManager::class,
             PaidMembershipCorporatesRelationManager::class,
-            StatusLogCorporateAffiliationsRelationManager::class
-            
+            StatusLogCorporateAffiliationsRelationManager::class,
+            AffiliationLogRelationManager::class,
         ];
     }
 

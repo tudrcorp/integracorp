@@ -7,7 +7,10 @@ namespace App\Support\OrgStructure;
 use App\Models\RrhhCargo;
 use App\Models\RrhhColaborador;
 use App\Models\RrhhDepartamento;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 /**
  * Lectura de RRHH para el organigrama. RRHH es la fuente de las personas: el
@@ -17,6 +20,9 @@ use Illuminate\Database\Eloquent\Builder;
  */
 final class OrgStructureRrhh
 {
+    /** @var array<string, array<int, string>> */
+    private static array $catalogs = [];
+
     /**
      * Columnas que el organigrama puede mostrar. Nada más sale de RRHH.
      *
@@ -48,11 +54,11 @@ final class OrgStructureRrhh
      */
     public static function cargoNames(): array
     {
-        return RrhhCargo::query()
+        return self::cachedCatalog('cargos', fn (): array => RrhhCargo::query()
             ->orderBy('description')
             ->pluck('description', 'id')
             ->mapWithKeys(fn (mixed $name, mixed $id): array => [(int) $id => (string) $name])
-            ->all();
+            ->all());
     }
 
     /**
@@ -60,11 +66,36 @@ final class OrgStructureRrhh
      */
     public static function departamentoNames(): array
     {
-        return RrhhDepartamento::query()
+        return self::cachedCatalog('departamentos', fn (): array => RrhhDepartamento::query()
             ->orderBy('description')
             ->pluck('description', 'id')
             ->mapWithKeys(fn (mixed $name, mixed $id): array => [(int) $id => (string) $name])
-            ->all();
+            ->all());
+    }
+
+    /**
+     * Catálogos de RRHH en caché: cada guardado del estudio los necesita y casi nunca cambian.
+     * La llave lleva el sello de RRHH, que sube al crear, editar o borrar un cargo o un
+     * departamento (OrgStructureRrhhObserver), así que un cambio se ve al instante.
+     *
+     * @param  Closure(): array<int, string>  $load
+     * @return array<int, string>
+     */
+    private static function cachedCatalog(string $name, Closure $load): array
+    {
+        $key = 'org-structure:catalog:'.$name.':'.OrgStructureCache::rrhhStamp();
+
+        if (isset(self::$catalogs[$key])) {
+            return self::$catalogs[$key];
+        }
+
+        try {
+            $value = Cache::remember($key, 3600, $load);
+        } catch (Throwable) {
+            $value = $load();
+        }
+
+        return self::$catalogs[$key] = is_array($value) ? $value : $load();
     }
 
     /**

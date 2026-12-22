@@ -2,6 +2,7 @@
 
 namespace App\Filament\Business\Resources\Affiliations;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogRelationManager;
 use App\Filament\Business\Resources\Affiliations\Pages\AffiliationPayments;
 use App\Filament\Business\Resources\Affiliations\Pages\AffiliationsDashboard;
 use App\Filament\Business\Resources\Affiliations\Pages\CertificateGenerator;
@@ -166,6 +167,7 @@ class AffiliationResource extends Resource
         return [
             AffiliatesRelationManager::class,
             PaidMembershipsRelationManager::class,
+            AffiliationLogRelationManager::class,
         ];
     }
 
