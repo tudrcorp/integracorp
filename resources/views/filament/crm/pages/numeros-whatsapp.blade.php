@@ -75,6 +75,16 @@
             </div>
         </div>
 
+        @if (! $secretConfigured)
+            <div class="crm-num-alert" role="alert">
+                <b>Falta el secreto del webhook.</b> Agrega <span class="crm-num-code">CRM_EVOLUTION_WEBHOOK_SECRET</span> al .env de IntegraCorp con el mismo valor de <span class="crm-num-code">EVOLUTION_WEBHOOK_SECRET</span> del bot. Mientras falte, esta página no vincula ni repara líneas: el bot rechazaría sus mensajes.
+            </div>
+        @endif
+
+        @foreach ($drift as $problem)
+            <div class="crm-num-alert" role="alert"><b>IntegraCorp y el bot no coinciden.</b> {{ $problem }}</div>
+        @endforeach
+
         @if (! $snapshot['ok'])
             <div class="crm-num-alert" role="alert">
                 <b>No se pudo consultar Evolution.</b> {{ $snapshot['error'] }}
@@ -170,7 +180,16 @@
                     <dt>Eventos</dt>
                     <dd>{{ implode(' · ', $botEvents) }}</dd>
                     <dt>Líneas del bot</dt>
-                    <dd>{{ implode(', ', $botInstances) ?: '—' }} <span class="crm-num-muted">(principal: {{ $botInstances[0] ?? '—' }}; medicamentos: {{ $medicamentosInstance ?: '—' }})</span></dd>
+                    <dd>{{ implode(', ', $botInstances) ?: '—' }} <span class="crm-num-muted">(principal: {{ $botInstances[0] ?? '—' }}; medicamentos: {{ implode(', ', $medicamentosInstances) ?: '—' }})</span></dd>
+                    <dt>Lo que el bot confirma</dt>
+                    <dd>
+                        @if ($botReport)
+                            <span @class(['crm-num-ok' => $drift === [], 'crm-num-no' => $drift !== []])>{{ $drift === [] ? 'Coincide' : 'No coincide' }}</span>
+                            <span class="crm-num-muted">atiende {{ implode(', ', $botReport['atendidas']) ?: '—' }}; medicamentos {{ implode(', ', $botReport['medicamentos']) ?: '—' }}</span>
+                        @else
+                            <span class="crm-num-muted">El bot no informa sus líneas (versión anterior o sin respuesta): se usa la configuración de IntegraCorp.</span>
+                        @endif
+                    </dd>
                     <dt>Motor del bot (n8n)</dt>
                     <dd>
                         @if ($n8n)
@@ -187,12 +206,16 @@
                 <h4>Línea nueva (además de {{ implode(' y ', $botInstances) }})</h4>
                 <ol class="crm-num-steps">
                     <li>Pulsa <b>«Agregar línea»</b>, escribe el nombre (por ejemplo <span class="crm-num-code">{{ $nextLine }}</span>) y escanea el QR.</li>
-                    <li>Para que el bot la atienda, en el servidor agrega la línea a la lista del bot y reinícialo (es el único paso fuera de esta página):
+                    <li>Para que el bot la atienda, en el servidor agrégala a la lista del bot y reinícialo (es el único paso fuera de esta página):
                         <pre class="crm-num-pre">cd {{ $deployPath }}
-# en .env: EVOLUTION_INSTANCES={{ implode(',', [...$botInstances, $nextLine]) }}
+# otro número de medicamentos (mismo guion que {{ $medicamentosInstances[0] ?? 'sol2' }}):
+#   en .env: EVOLUTION_INSTANCE_MEDICAMENTOS={{ implode(',', [...$medicamentosInstances, $nextLine]) }}
+# u otra línea de ventas:
+#   en .env: EVOLUTION_INSTANCES={{ implode(',', [...$botInstances, $nextLine]) }}
 docker compose up -d n8n</pre>
                     </li>
-                    <li>En el .env de IntegraCorp pon la misma lista en <span class="crm-num-code">CRM_EVOLUTION_INSTANCES</span> y ejecuta <span class="crm-num-code">php artisan config:cache</span>.</li>
+                    <li>En el .env de IntegraCorp pon el mismo valor en <span class="crm-num-code">CRM_EVOLUTION_INSTANCE_MEDICAMENTOS</span> (o <span class="crm-num-code">CRM_EVOLUTION_INSTANCES</span>) y ejecuta <span class="crm-num-code">php artisan config:cache</span>.</li>
+                    <li>Pulsa <b>«Actualizar estado»</b>: la tarjeta de la línea debe quedar toda en verde y arriba «Lo que el bot confirma» debe decir <b>Coincide</b>.</li>
                 </ol>
                 <p class="crm-num-muted" style="margin:0;">Las líneas {{ implode(' y ', $botInstances) }} ya están en esa lista: se manejan por completo desde aquí.</p>
             </section>

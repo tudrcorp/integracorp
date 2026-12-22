@@ -52,7 +52,8 @@ it('define tabla y enum BusinessAgendaCorporativaSocialPublicationsTest publicac
         ->toContain('removeSocialPublicationAttachment')
         ->toContain('getSelectedDateSocialPublicationReferencePreviewsProperty');
 
-    expect(file_get_contents($viewPath))
+    // El editor del día vive en un parcial desde que se incrusta en Calendario TDG.
+    expect(file_get_contents($viewPath).file_get_contents(dirname(__DIR__, 2).'/resources/views/filament/business/pages/partials/agenda-corporativa-activity-modal.blade.php'))
         ->toContain('setModalWorkspace(\'marketing\')')
         ->toContain('agenda-corporativa-marketing-form');
 

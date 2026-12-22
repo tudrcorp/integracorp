@@ -6,11 +6,16 @@
     Recibe $config: el árbol y los catálogos que la pantalla necesita. Viaja una vez
     en el HTML; todo lo demás son llamadas Renderless a la página.
 --}}
+@php
+    // Versión comprimida si está al día con la fuente (npm run build:org-chart); si no, la fuente.
+    $orgChartJs = is_file(public_path('js/org-chart.min.js')) && filemtime(public_path('js/org-chart.min.js')) >= filemtime(public_path('js/org-chart.js'))
+        ? 'js/org-chart.min.js'
+        : 'js/org-chart.js';
+@endphp
 @assets
-    <script src="{{ asset('js/org-chart.js') }}?v={{ filemtime(public_path('js/org-chart.js')) }}"></script>
+    <link rel="stylesheet" id="oc-export-style" href="{{ asset('css/org-chart.css') }}?v={{ filemtime(public_path('css/org-chart.css')) }}">
+    <script src="{{ asset($orgChartJs) }}?v={{ filemtime(public_path($orgChartJs)) }}"></script>
 @endassets
-
-@include('filament.shared.org-structure.partials.styles')
 
 <div
     class="oc-root"
@@ -28,14 +33,17 @@
             <input
                 type="search"
                 class="oc-input"
-                placeholder="Buscar puesto o persona…"
-                aria-label="Buscar puesto o persona"
+                placeholder="Buscar persona, puesto o área…"
+                aria-label="Buscar persona, puesto o área"
                 x-model="search"
                 x-on:input="runSearch()"
                 x-on:focus="searchOpen = searchResults.length > 0"
                 x-on:keydown.enter.prevent="searchResults[0] && pickSearch(searchResults[0].id)"
                 x-on:keydown.escape="searchOpen = false"
             >
+            <button type="button" class="oc-search-kbd" x-on:click="openCommand()" :title="'Buscar o hacer algo (' + modKey + '+K)'" :aria-label="'Buscar o hacer algo (' + modKey + '+K)'">
+                <kbd x-text="modKey + ' K'"></kbd>
+            </button>
             <div class="oc-search-results" x-show="searchOpen && search.length >= 2" x-cloak>
                 <template x-for="result in searchResults" :key="result.id">
                     <button type="button" class="oc-search-item" x-on:click="pickSearch(result.id)">
@@ -49,12 +57,6 @@
             </div>
         </div>
 
-        <template x-if="mode === 'view' && data">
-            <div class="oc-tabs" role="tablist">
-                <button type="button" class="oc-tab" :class="tab === 'explore' && 'oc-tab-on'" x-on:click="tab = 'explore'" role="tab" :aria-selected="tab === 'explore'">Explorar</button>
-                <button type="button" class="oc-tab" :class="tab === 'present' && 'oc-tab-on'" x-on:click="tab = 'present'; drawerOpen = false" role="tab" :aria-selected="tab === 'present'">Presentar y exportar</button>
-            </div>
-        </template>
 
         <template x-if="mode === 'view' && versions.length > 1">
             <select class="oc-select" aria-label="Versión del organigrama" x-model="versionId" x-on:change="changeVersion()">
@@ -73,11 +75,11 @@
                 </div>
                 <button type="button" class="oc-btn" x-show="! readOnly" :class="paletteOpen && 'oc-btn-on'" x-on:click="paletteOpen = ! paletteOpen" :aria-pressed="paletteOpen">
                     <x-heroicon-o-squares-plus class="oc-icon" />
-                    Paleta de RRHH
+                    Panel de RRHH
                 </button>
-                <button type="button" class="oc-btn" x-show="cfg.hasBase" :class="compareOn && 'oc-btn-on'" x-on:click="toggleCompare()">
+                <button type="button" class="oc-btn" x-show="cfg.hasBase" :class="compareOn && 'oc-btn-on'" x-on:click="toggleCompare()" :aria-pressed="compareOn">
                     <x-heroicon-o-arrows-right-left class="oc-icon" />
-                    <span x-text="compareOn ? 'Comparando' : 'Comparar'"></span>
+                    <span>Comparar con el vigente</span>
                 </button>
                 <button type="button" class="oc-btn oc-icon-btn" x-show="! readOnly" :disabled="undoStack.length === 0" x-on:click="undo()" title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
                     <x-heroicon-o-arrow-uturn-left class="oc-icon" />
@@ -87,15 +89,17 @@
 
         <span class="oc-spacer"></span>
 
-        <button type="button" class="oc-cmdk" x-on:click="openCommand()" aria-label="Buscar o hacer algo (Ctrl+K)">
-            <span>Buscar o hacer algo…</span>
-            <kbd>Ctrl K</kbd>
-        </button>
-
-        <template x-if="mode === 'view' && data">
+        <template x-if="mode === 'view' && hasNodes">
             <div class="oc-toolbar-group">
-                <span class="oc-chip"><span x-text="stats.positions"></span>&nbsp;puestos</span>
-                <span class="oc-chip"><span x-text="stats.people"></span>&nbsp;personas</span>
+                <button type="button" class="oc-btn" :class="tab === 'present' && 'oc-btn-on'" x-on:click="tab = tab === 'present' ? 'explore' : 'present'; drawerOpen = false" :aria-pressed="tab === 'present'">
+                    <x-heroicon-o-arrow-down-tray class="oc-icon" />
+                    Exportar
+                </button>
+                <button type="button" class="oc-btn" x-on:click="toggleFullscreen()" :aria-pressed="fullscreen">
+                    <x-heroicon-o-arrows-pointing-out class="oc-icon" x-show="! fullscreen" />
+                    <x-heroicon-o-arrows-pointing-in class="oc-icon" x-show="fullscreen" x-cloak />
+                    <span x-text="fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'"></span>
+                </button>
             </div>
         </template>
 
@@ -116,6 +120,28 @@
             </div>
         </template>
     </div>
+
+    {{-- Filtros de consulta: atenúan lo que no coincide, sin cambiar la disposición --}}
+    <template x-if="mode === 'view' && hasNodes">
+        <div class="oc-filters" role="group" aria-label="Resaltar">
+            <span class="oc-filters-stats">
+                <span x-text="stats.positions"></span> puestos ·
+                <span x-text="stats.people"></span> personas
+                <template x-if="stats.vacancies > 0"><span> · <span x-text="stats.vacancies"></span> por asignar</span></template>
+            </span>
+            <template x-for="area in areaChips" :key="area.id">
+                <button type="button" class="oc-filter" :class="['oc-filter-' + area.color, areaFilter === area.id && 'oc-filter-on']" x-on:click="setAreaFilter(area.id)" :aria-pressed="areaFilter === area.id">
+                    <span class="oc-filter-dot"></span><span x-text="area.name"></span>
+                </button>
+            </template>
+            <template x-if="stats.vacancies > 0">
+                <button type="button" class="oc-filter oc-filter-vacant" :class="vacantOnly && 'oc-filter-on'" x-on:click="toggleVacantOnly()" :aria-pressed="vacantOnly">Solo por asignar</button>
+            </template>
+            <template x-if="areaFilter !== null || vacantOnly">
+                <button type="button" class="oc-link" x-on:click="clearFilters()">Quitar resaltado</button>
+            </template>
+        </div>
+    </template>
 
     {{-- Avisos de contexto --}}
     <template x-if="demo">
@@ -164,13 +190,13 @@
         <template x-if="mode === 'edit' && paletteOpen && ! readOnly">
             <aside class="oc-palette" aria-label="Paleta de RRHH">
                 <div class="oc-palette-tabs" role="tablist">
-                    <button type="button" :class="paletteTab === 'areas' && 'oc-on'" x-on:click="paletteTab = 'areas'" role="tab">Áreas</button>
-                    <button type="button" :class="paletteTab === 'cargos' && 'oc-on'" x-on:click="paletteTab = 'cargos'" role="tab">Cargos</button>
-                    <button type="button" :class="paletteTab === 'people' && 'oc-on'" x-on:click="paletteTab = 'people'" role="tab">
-                        Personas <span class="oc-count" x-show="palettePeople.length" x-text="(data?.unassigned || []).length"></span>
+                    <button type="button" :class="paletteTab === 'people' && 'oc-on'" x-on:click="paletteTab = 'people'" role="tab" :aria-selected="paletteTab === 'people'">
+                        Sin puesto <span class="oc-count" x-show="(data?.unassigned || []).length" x-text="(data?.unassigned || []).length"></span>
                     </button>
+                    <button type="button" :class="paletteTab === 'cargos' && 'oc-on'" x-on:click="paletteTab = 'cargos'" role="tab" :aria-selected="paletteTab === 'cargos'">Cargos</button>
+                    <button type="button" :class="paletteTab === 'areas' && 'oc-on'" x-on:click="paletteTab = 'areas'" role="tab" :aria-selected="paletteTab === 'areas'">Áreas</button>
                 </div>
-                <input class="oc-input oc-palette-search" type="search" placeholder="Filtrar…" x-model="paletteQuery" aria-label="Filtrar la paleta">
+                <input class="oc-input oc-palette-search" type="search" placeholder="Filtrar…" x-model.debounce.150ms="paletteQuery" aria-label="Filtrar la paleta">
 
                 <div class="oc-palette-list">
                     <template x-if="paletteTab === 'areas'">
@@ -251,10 +277,10 @@
                 x-on:pointerdown="onPointerDown($event)"
                 x-on:pointermove="onPointerMove($event)"
                 x-on:pointerup="onPointerUp($event)"
-                x-on:pointercancel="pointer = null; clearDrag()"
+                x-on:pointercancel="endTouch($event); pointer = null; clearDrag()"
                 x-on:dblclick="onDoubleClick($event)"
                 role="application"
-                aria-label="Organigrama. Arrastra para desplazarte; Ctrl y la rueda del ratón para acercar."
+                aria-label="Organigrama. Arrastra para desplazarte; Ctrl y la rueda del ratón, o dos dedos, para acercar."
             >
                 <svg class="oc-svg" xmlns="http://www.w3.org/2000/svg">
                     <defs>
@@ -409,8 +435,8 @@
                 <button type="button" x-on:click="resetZoom()" x-text="zoomLabel" aria-label="Zoom al 100 %"></button>
                 <button type="button" x-on:click="zoomBy(1.2)" aria-label="Acercar">+</button>
                 <button type="button" x-on:click="fitView()">Ajustar</button>
-                <button type="button" x-on:click="expandAll()" title="Desplegar todo">Desplegar</button>
-                <button type="button" x-on:click="collapseToLevel(2)" title="Plegar al segundo nivel">Plegar</button>
+                <button type="button" x-on:click="expandAll()">Desplegar todo</button>
+                <button type="button" x-on:click="collapseToLevel(2)">Plegar a 2 niveles</button>
             </div>
 
             <div class="oc-minimap" aria-hidden="true" x-show="hasNodes">
@@ -651,7 +677,7 @@
                     <div class="oc-field">
                         <span class="oc-label">Desde</span>
                         <span x-text="focusId !== null ? node(focusId)?.title : 'Toda la empresa'"></span>
-                        <span class="oc-note">Para empezar en un área, ve a Explorar, toca el puesto y elige «Ver solo su equipo».</span>
+                        <span class="oc-note">Para empezar en un área, cierre este panel, toque el puesto y elija «Ver solo su equipo».</span>
                     </div>
 
                     <label class="oc-field">
@@ -965,10 +991,18 @@
                 <h3>Atajos de teclado</h3>
                 <button type="button" class="oc-close" x-on:click="helpOpen = false" aria-label="Cerrar"><x-heroicon-o-x-mark class="oc-icon" /></button>
             </div>
-            <dl class="oc-keys">
-                <dt><kbd>Ctrl K</kbd></dt><dd>Buscar o hacer algo</dd>
+            <dl class="oc-keys" x-show="mode === 'view'">
+                <dt><kbd x-text="modKey + ' K'"></kbd></dt><dd>Buscar o hacer algo</dd>
+                <dt><kbd>↑</kbd> · <kbd>↓</kbd></dt><dd>Ir al jefe o al primer subordinado</dd>
+                <dt><kbd>←</kbd> · <kbd>→</kbd></dt><dd>Ir al compañero anterior o siguiente</dd>
+                <dt><kbd>F</kbd></dt><dd>Pantalla completa</dd>
+                <dt><kbd>Esc</kbd></dt><dd>Cerrar el detalle</dd>
+                <dt>Ctrl + rueda · dos dedos</dt><dd>Acercar o alejar</dd>
+            </dl>
+            <dl class="oc-keys" x-show="mode === 'edit'">
+                <dt><kbd x-text="modKey + ' K'"></kbd></dt><dd>Buscar o hacer algo</dd>
                 <dt>Doble clic · <kbd>F2</kbd></dt><dd>Cambiar el nombre del puesto</dd>
-                <dt><kbd>Ctrl Z</kbd></dt><dd>Deshacer</dd>
+                <dt><kbd x-text="modKey + ' Z'"></kbd></dt><dd>Deshacer</dd>
                 <dt><kbd>Enter</kbd></dt><dd>En el documento: escribir o crear el siguiente puesto</dd>
                 <dt><kbd>Tab</kbd> · <kbd>Shift Tab</kbd></dt><dd>Bajar o subir un nivel</dd>
                 <dt><kbd>Alt ↑</kbd> · <kbd>Alt ↓</kbd></dt><dd>Cambiar el orden entre hermanos</dd>

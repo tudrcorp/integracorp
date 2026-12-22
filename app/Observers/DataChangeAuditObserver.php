@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Observers;
 
 use App\Models\DataChangeAudit;
+use App\Support\AffiliationLog\AffiliationLogFromAudit;
 use App\Support\Audit\DataChangeAuditContext;
 use App\Support\Audit\DataChangeAuditRegistry;
 use BackedEnum;
@@ -176,6 +177,10 @@ class DataChangeAuditObserver
             'revert_reason' => $reverting['reason'] ?? null,
             'created_at' => now()->format('Y-m-d H:i:s.u'),
         ]);
+
+        if (in_array($entityKey, AffiliationLogFromAudit::ENTITIES, true)) {
+            AffiliationLogFromAudit::project($entityKey, $entityId, $label, $event, $clean);
+        }
 
         return true;
     }

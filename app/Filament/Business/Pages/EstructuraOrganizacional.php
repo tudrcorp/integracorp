@@ -24,6 +24,7 @@ use App\Support\OrgStructure\OrgStructureRrhh;
 use BackedEnum;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -36,6 +37,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
+use Livewire\Livewire;
 use Throwable;
 use UnitEnum;
 
@@ -79,6 +81,9 @@ class EstructuraOrganizacional extends Page
      * @var array<string, mixed>|null
      */
     private ?array $publishPreviewCache = null;
+
+    /** @var array<int, OrgStructureVersion|null> */
+    private array $listedVersions = [];
 
     public static function canAccess(): bool
     {
@@ -148,6 +153,14 @@ class EstructuraOrganizacional extends Page
     }
 
     /**
+     * Borrador de la lista ya cargado (evita una consulta por fila al decidir qué botones mostrar).
+     */
+    private function listedVersion(int $id): ?OrgStructureVersion
+    {
+        return $this->listedVersions[$id] ?? ($this->listedVersions[$id] = OrgStructureVersion::query()->find($id));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function listData(): array
@@ -160,6 +173,8 @@ class EstructuraOrganizacional extends Page
             ->orderByDesc('updated_at')
             ->limit(OrgStructureDrafts::MAX_OPEN_DRAFTS + 5)
             ->get();
+
+        $this->listedVersions = $open->keyBy('id')->all();
 
         $closed = OrgStructureVersion::query()
             ->whereIn('status', [OrgStructureVersionStatus::Archived->value, OrgStructureVersionStatus::Discarded->value])
@@ -201,13 +216,20 @@ class EstructuraOrganizacional extends Page
             return [];
         }
 
+        // El organigrama está bajo wire:ignore: después de la carga inicial (al abrir un modal
+        // de publicar, renombrar, etc.) el navegador ignora esta configuración, así que no se
+        // vuelve a armar ni a enviar el árbol completo.
+        if (Livewire::isLivewireRequest()) {
+            return ['mode' => 'edit', 'deferred' => true];
+        }
+
         $holder = OrgStructureEditLock::holder($draft->id);
         $lockedByOther = $holder !== null && (int) $holder['user_id'] !== (int) $user?->getKey();
         $canEdit = $draft->isEditable() && OrgStructureAccess::canEdit($user) && ! $lockedByOther;
 
         return [
             'mode' => 'edit',
-            'payload' => OrgChartPayload::compute($draft),
+            'payload' => OrgChartPayload::build($draft),
             'readOnly' => ! $canEdit,
             'readOnlyReason' => match (true) {
                 ! $draft->isEditable() => 'Este borrador está «'.$draft->status->label().'» y no se puede editar.',
@@ -253,7 +275,7 @@ class EstructuraOrganizacional extends Page
             return ['ok' => false, 'message' => 'El borrador ya no existe.'];
         }
 
-        return ['ok' => true, 'payload' => OrgChartPayload::compute($draft)];
+        return ['ok' => true, 'payload' => OrgChartPayload::build($draft)];
     }
 
     /**
@@ -422,7 +444,7 @@ class EstructuraOrganizacional extends Page
         return [
             'ok' => true,
             'base_name' => $base->name,
-            'diff' => OrgStructureComparator::compare(OrgChartPayload::build($base)['nodes'], OrgChartPayload::compute($draft)['nodes']),
+            'diff' => OrgStructureComparator::compare(OrgChartPayload::build($base)['nodes'], OrgChartPayload::build($draft)['nodes']),
         ];
     }
 
@@ -438,26 +460,27 @@ class EstructuraOrganizacional extends Page
                 ->color('gray')
                 ->visible(fn (): bool => $this->draftId !== null || $this->demo)
                 ->url(fn (): string => static::getUrl()),
-            Action::make('viewChart')
-                ->label('Ver organigrama vigente')
-                ->icon(Heroicon::OutlinedEye)
-                ->color('gray')
-                ->visible(fn (): bool => $this->draftId === null && ! $this->demo)
-                ->url(fn (): string => Organigrama::getUrl()),
             Action::make('demo')
                 ->label('Ver un ejemplo')
                 ->icon(Heroicon::OutlinedAcademicCap)
                 ->color('gray')
                 ->visible(fn (): bool => $this->draftId === null && ! $this->demo)
                 ->url(fn (): string => static::getUrl(['ejemplo' => 1])),
-            $this->copyCurrentAction(),
             $this->newOrgChartAction(),
-            $this->renameDraftAction(),
-            $this->takeOverAction(),
-            $this->discardDraftAction(),
+            $this->copyCurrentAction(),
+            // Lo de uso ocasional va en «Más»; publicar o enviar a aprobación se hace con
+            // «Revisar y publicar» dentro del lienzo (monta estas mismas acciones).
+            ActionGroup::make([
+                $this->renameDraftAction(),
+                $this->takeOverAction(),
+                $this->discardDraftAction(),
+            ])
+                ->label('Más')
+                ->icon(Heroicon::OutlinedEllipsisHorizontal)
+                ->color('gray')
+                ->button()
+                ->visible(fn (): bool => $this->draftId !== null && ! $this->demo),
             $this->rejectAction(),
-            $this->submitAction(),
-            $this->publishAction(),
             $this->approveAction(),
         ];
     }
@@ -468,10 +491,12 @@ class EstructuraOrganizacional extends Page
      */
     public function newOrgChartAction(): Action
     {
+        $hasCurrent = fn (): bool => OrgStructureCache::currentVersionRef() !== null;
+
         return Action::make('newOrgChart')
-            ->label('Nuevo organigrama')
-            ->icon(Heroicon::OutlinedPlus)
-            ->color('primary')
+            ->label(fn (): string => $hasCurrent() ? 'Empezar en blanco' : 'Nuevo organigrama')
+            ->icon(fn (): Heroicon => $hasCurrent() ? Heroicon::OutlinedDocument : Heroicon::OutlinedPlus)
+            ->color(fn (): string => $hasCurrent() ? 'gray' : 'primary')
             ->visible(fn (): bool => $this->draftId === null && ! $this->demo && OrgStructureAccess::canEdit(self::currentUser()))
             ->action(function (): void {
                 $this->runAction(function (User $user): void {
@@ -484,9 +509,9 @@ class EstructuraOrganizacional extends Page
     public function copyCurrentAction(): Action
     {
         return Action::make('copyCurrent')
-            ->label('Partir del vigente')
-            ->icon(Heroicon::OutlinedDocumentDuplicate)
-            ->color('gray')
+            ->label('Nuevo borrador')
+            ->icon(Heroicon::OutlinedPlus)
+            ->color('primary')
             ->visible(fn (): bool => $this->draftId === null && ! $this->demo && OrgStructureAccess::canEdit(self::currentUser()) && OrgStructureCache::currentVersionRef() !== null)
             ->modalHeading('Nuevo borrador desde el vigente')
             ->modalDescription('Se crea una copia exacta del organigrama vigente para reorganizarlo. Lo que cambies no se ve hasta publicarlo.')
@@ -570,7 +595,7 @@ class EstructuraOrganizacional extends Page
             ->icon(Heroicon::OutlinedTrash)
             ->color('danger')
             ->visible(function (array $arguments): bool {
-                $draft = isset($arguments['draft']) ? OrgStructureVersion::query()->find((int) $arguments['draft']) : $this->draft();
+                $draft = isset($arguments['draft']) ? $this->listedVersion((int) $arguments['draft']) : $this->draft();
                 $user = self::currentUser();
 
                 return $draft !== null
@@ -795,7 +820,9 @@ class EstructuraOrganizacional extends Page
     {
         $draft = $this->draft(fresh: true);
 
-        return $draft === null ? null : OrgChartPayload::compute($draft);
+        // build() guarda el árbol en caché con la firma de esta edición: «Comparar» y una
+        // recarga inmediata lo reutilizan en vez de volver a armarlo.
+        return $draft === null ? null : OrgChartPayload::build($draft);
     }
 
     private function isEditableByMe(): bool

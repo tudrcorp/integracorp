@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Resources\Affiliations\Schemas;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogTab;
 use App\Filament\Business\Resources\Affiliations\Support\AffiliationInfolistTab;
 use App\Filament\Shared\Affiliations\AffiliationRenovationHistoryInfolist;
 use App\Filament\Shared\MedicalQuestionnaires\MedicalQuestionnaireAnswersEntry;
@@ -684,6 +685,7 @@ class AffiliationInfolist
                                     ])
                                     ->columnSpanFull(),
                             ]),
+                        AffiliationLogTab::KEY => AffiliationLogTab::make(),
                     ]),
             ]);
     }

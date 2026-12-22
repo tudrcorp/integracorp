@@ -1,11 +1,8 @@
-{{--
-    Estilos del organigrama. Van en CSS propio y no en clases Tailwind porque varios
-    paneles internos no compilan un tema propio: una clase nueva no existiría allí.
-    Los colores son variables con valor claro por defecto y oscuro bajo `.dark`
-    (Filament marca el <html>). El bloque #oc-export-style es el mismo que se
-    incrusta en la imagen PNG, por eso usa var(--x, valor-claro).
---}}
-<style id="oc-export-style">
+/*
+ * Estilos del organigrama (consulta y estudio). Archivo estático para que el navegador lo
+ * guarde en caché en vez de recibir 33 KB dentro de cada página. Se incrusta igual en la
+ * imagen PNG exportada. Colores: claro por defecto, oscuro bajo `.dark`.
+ */
     .oc-edge { fill: none; stroke: var(--oc-line, #94a3b8); stroke-width: 1.5; }
     .oc-edge-staff { stroke-dasharray: 5 4; }
     .oc-card { fill: var(--oc-card, #ffffff); stroke: var(--oc-card-stroke, #cbd5e1); stroke-width: 1; }
@@ -146,7 +143,7 @@
     .oc-palette-search { margin: 0 10px 8px; }
     .oc-palette-list { flex: 1; overflow-y: auto; padding: 0 10px 8px; display: flex; flex-direction: column; }
     .oc-psect { margin: 10px 2px 5px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--oc-muted); }
-    .oc-pitem { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 5px; padding: 7px 9px; border: 1px solid var(--oc-border); border-radius: 9px; background: var(--oc-panel); color: var(--oc-ink); font-size: 12.5px; text-align: left; cursor: grab; touch-action: none; user-select: none; }
+    .oc-pitem { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 5px; padding: 7px 9px; border: 1px solid var(--oc-border); border-radius: 9px; background: var(--oc-panel); color: var(--oc-ink); font-size: 12.5px; text-align: left; cursor: grab; touch-action: pan-y; user-select: none; }
     .oc-pitem:hover { border-color: var(--oc-accent); }
     .oc-pitem small { margin-left: auto; color: var(--oc-muted); font-size: 11px; white-space: nowrap; }
     .oc-pitem-used { opacity: .55; }
@@ -348,4 +345,29 @@
     @media (prefers-reduced-motion: reduce) {
         .oc-root *, .oc-add { transition: none !important; animation: none !important; }
     }
-</style>
+
+/* ---- Rediseño 12/2026: buscador único, resaltado por área, pantalla completa ---- */
+.oc-search { flex: 1 1 280px; max-width: 460px; }
+.oc-search .oc-input { padding-right: 64px; }
+.oc-search-kbd { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; padding: 2px; cursor: pointer; }
+.oc-search-kbd kbd { display: inline-block; font: 700 11px/1 ui-sans-serif, system-ui, sans-serif; color: var(--oc-muted); border: 1px solid var(--oc-border); border-radius: 6px; padding: 4px 6px; background: var(--oc-panel); }
+.oc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--oc-border); }
+.oc-filters-stats { font-size: 13px; font-weight: 600; color: var(--oc-muted); margin-right: 6px; }
+.oc-filter { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--oc-border); background: var(--oc-panel); color: var(--oc-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.oc-filter:hover { background: var(--oc-bg); }
+.oc-filter:focus-visible { outline: 2px solid var(--oc-accent); outline-offset: 2px; }
+.oc-filter-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--oc-c-navy, #052f60); }
+.oc-filter-teal .oc-filter-dot { background: var(--oc-c-teal, #0f766e); }
+.oc-filter-green .oc-filter-dot { background: var(--oc-c-green, #15803d); }
+.oc-filter-amber .oc-filter-dot { background: var(--oc-c-amber, #b45309); }
+.oc-filter-red .oc-filter-dot { background: var(--oc-c-red, #b91c1c); }
+.oc-filter-purple .oc-filter-dot { background: var(--oc-c-purple, #6d28d9); }
+.oc-filter-slate .oc-filter-dot { background: var(--oc-c-slate, #475569); }
+.oc-filter-on { border-color: var(--oc-accent); box-shadow: inset 0 0 0 1px var(--oc-accent); background: var(--oc-bg); }
+.oc-filter-vacant { border-style: dashed; border-color: var(--oc-amber, #b45309); }
+.oc-node.oc-dim { opacity: .22; }
+.oc-node.oc-dim.oc-selected { opacity: 1; }
+.oc-root:fullscreen { background: var(--oc-panel, #ffffff); overflow: auto; }
+.oc-root:fullscreen .oc-stage { height: calc(100vh - 150px); }
+@media (hover: none) { .oc-add { opacity: 1; } }
+@media (max-width: 767px) { .oc-search { max-width: none; flex-basis: 100%; } .oc-filters-stats { flex-basis: 100%; } }

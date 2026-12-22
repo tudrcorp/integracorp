@@ -14,7 +14,13 @@
  * cambian los datos o el plegado. Se carga con @assets desde la vista Blade.
  */
 (function () {
-    if (window.integracorpOrgChart) {
+    /**
+     * El panel navega sin recargar (SPA): si ya hay un organigrama cargado de esta misma
+     * versión no se redefine; si es de una versión anterior, esta lo reemplaza.
+     */
+    const BUILD = '2026-12-22.2';
+
+    if (window.integracorpOrgChart && window.integracorpOrgChart.build === BUILD) {
         return;
     }
 
@@ -31,6 +37,8 @@
     const MIN_ZOOM = 0.12;
     const MAX_ZOOM = 2.2;
     const DRAG_THRESHOLD = 6;
+    /** Desde cuántas tarjetas solo se dibuja lo que está en pantalla (más un margen). */
+    const CULL_MIN = 260;
     const AREA_COLORS = ['navy', 'teal', 'green', 'amber', 'red', 'purple', 'slate'];
     const COLOR_LABELS = { navy: 'Azul', teal: 'Turquesa', green: 'Verde', amber: 'Ámbar', red: 'Rojo', purple: 'Morado', slate: 'Gris' };
     const NEW_TITLE = 'Nuevo puesto';
@@ -80,12 +88,36 @@
 
     let measureContext = null;
     const textWidthCache = new Map();
+    const fitCache = new Map();
+
+    /**
+     * Guarda en una caché acotada: al llenarse suelta las entradas más viejas en vez de
+     * vaciarse entera (vaciarla a mitad de un dibujo obligaba a medir todo de nuevo).
+     */
+    const remember = (cache, key, value, limit) => {
+        if (cache.size >= limit) {
+            let drop = Math.ceil(limit / 4);
+
+            for (const oldKey of cache.keys()) {
+                cache.delete(oldKey);
+
+                if (--drop <= 0) {
+                    break;
+                }
+            }
+        }
+
+        cache.set(key, value);
+
+        return value;
+    };
 
     const textWidth = (text, font) => {
         const key = font + '|' + text;
+        const cached = textWidthCache.get(key);
 
-        if (textWidthCache.has(key)) {
-            return textWidthCache.get(key);
+        if (cached !== undefined) {
+            return cached;
         }
 
         if (! measureContext) {
@@ -93,20 +125,23 @@
         }
 
         measureContext.font = font;
-        const width = measureContext.measureText(text).width;
 
-        if (textWidthCache.size > 5000) {
-            textWidthCache.clear();
-        }
-
-        textWidthCache.set(key, width);
-
-        return width;
+        return remember(textWidthCache, key, measureContext.measureText(text).width, 20000);
     };
 
     const fit = (text, maxWidth, font) => {
         text = String(text ?? '');
+        const key = font + '|' + maxWidth + '|' + text;
+        const cached = fitCache.get(key);
 
+        if (cached !== undefined) {
+            return cached;
+        }
+
+        return remember(fitCache, key, fitUncached(text, maxWidth, font), 8000);
+    };
+
+    const fitUncached = (text, maxWidth, font) => {
         if (textWidth(text, font) <= maxWidth) {
             return text;
         }
@@ -579,6 +614,11 @@
             paletteDrag: null,
             dragTargetId: null,
             avatarCache: raw(new Map()),
+            layoutTick: 0,
+            areaFilter: null,
+            vacantOnly: false,
+            fullscreen: false,
+            rt: raw({ frame: null, rendered: null, culled: false, pointers: new Map(), pinch: null, searchIndex: new Map(), sizes: new Map(), vacant: null, stageRect: null }),
             timers: {},
             windowListeners: [],
 
@@ -619,7 +659,20 @@
                 if (initialPayload) {
                     this.setData(initialPayload, false);
                     this.applyDefaultCollapse();
+
+                    if ((initialPayload.unassigned || []).length > 0) {
+                        this.paletteTab = 'people';
+                    }
                 }
+
+                const onFullscreen = () => {
+                    this.fullscreen = document.fullscreenElement === this.$root;
+                    this.$nextTick(() => {
+                        this.measureViewport();
+                        this.fitView();
+                    });
+                };
+                document.addEventListener('fullscreenchange', onFullscreen);
 
                 this.$nextTick(() => {
                     this.measureViewport();
@@ -632,6 +685,11 @@
                     storage.set('oc-layout', value);
                     this.$nextTick(() => {
                         this.measureViewport();
+
+                        if (this.rt.dirty) {
+                            this.render();
+                        }
+
                         this.fitView();
                     });
                 });
@@ -659,6 +717,7 @@
                 window.addEventListener('pointermove', onMove);
                 window.addEventListener('pointerup', onUp);
                 this.windowListeners = [['pointermove', onMove], ['pointerup', onUp]];
+                this.documentListeners = [['fullscreenchange', onFullscreen]];
 
                 this.savedTicker = setInterval(() => this.refreshSavedLabel(), 5000);
 
@@ -673,6 +732,11 @@
                 Object.values(this.timers).forEach((timer) => clearTimeout(timer));
                 this.resizeObserver?.disconnect();
                 this.windowListeners.forEach(([name, handler]) => window.removeEventListener(name, handler));
+                (this.documentListeners || []).forEach(([name, handler]) => document.removeEventListener(name, handler));
+
+                if (document.fullscreenElement === this.$root) {
+                    document.exitFullscreen?.().catch(() => null);
+                }
 
                 if (this.mode === 'edit' && ! this.readOnly && ! this.demo) {
                     try {
@@ -724,6 +788,8 @@
                     list.sort((a, b) => (byId.get(a).sort - byId.get(b).sort) || (a - b));
                 }
 
+                this.indexTree(payload?.nodes || [], kids, rootId);
+
                 this.byId = byId;
                 this.kids = kids;
                 this.rootId = rootId;
@@ -755,6 +821,58 @@
                 }
 
                 this.syncEdit();
+            },
+
+            /**
+             * Precalcula, una vez por carga de datos, lo que antes se recorría en cada tecla
+             * o en cada tarjeta: el texto de búsqueda de cada puesto, el tamaño de cada rama
+             * y la lista de puestos por asignar.
+             */
+            indexTree(nodes, kids, rootId) {
+                const searchIndex = new Map();
+                const sizes = new Map();
+
+                for (const node of nodes) {
+                    searchIndex.set(node.id, normalize(node.title + ' ' + (node.occupants || []).map((occupant) => occupant.name).join(' ') + ' ' + (node.depto || '') + ' ' + (node.cargo || '')));
+                }
+
+                const order = [];
+                const stack = rootId !== null ? [rootId] : [];
+                const seen = new Set();
+
+                for (const node of nodes) {
+                    if (node.parent === null) {
+                        stack.push(node.id);
+                    }
+                }
+
+                while (stack.length) {
+                    const id = stack.pop();
+
+                    if (seen.has(id)) {
+                        continue;
+                    }
+
+                    seen.add(id);
+                    order.push(id);
+                    (kids.get(id) || []).forEach((child) => stack.push(child));
+                }
+
+                for (let i = order.length - 1; i >= 0; i--) {
+                    const id = order[i];
+                    let total = 0;
+
+                    for (const child of kids.get(id) || []) {
+                        total += 1 + (sizes.get(child) || 0);
+                    }
+
+                    sizes.set(id, total);
+                }
+
+                this.rt.searchIndex = searchIndex;
+                this.rt.sizes = sizes;
+                this.rt.vacant = null;
+                this.rt.commandKey = null;
             },
 
             applyDefaultCollapse() {
@@ -821,10 +939,84 @@
             },
 
             get vacantNodes() {
-                return (this.data?.nodes || []).filter((node) => node.occupants.length === 0);
+                const data = this.data;
+
+                if (this.rt.vacant === null || this.rt.vacantFor !== data) {
+                    this.rt.vacant = (data?.nodes || []).filter((node) => node.occupants.length === 0);
+                    this.rt.vacantFor = data;
+                }
+
+                return this.rt.vacant;
+            },
+
+            /** «⌘» en Mac, «Ctrl» en lo demás, para las pistas de atajos. */
+            get modKey() {
+                const platform = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
+
+                return platform.includes('mac') || /iphone|ipad/.test(platform) ? '⌘' : 'Ctrl';
+            },
+
+            /** Áreas presentes en el organigrama (las 8 con más puestos), para resaltar. */
+            get areaChips() {
+                return this.memo('areaChips', [this.data], () => {
+                    const counts = new Map();
+
+                    for (const node of this.data?.nodes || []) {
+                        if (node.depto_id === null || node.depto_id === undefined) {
+                            continue;
+                        }
+
+                        const entry = counts.get(node.depto_id) || { id: node.depto_id, name: node.depto || 'Área', color: this.areaClass(node.color), count: 0 };
+                        entry.count++;
+                        counts.set(node.depto_id, entry);
+                    }
+
+                    return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 8);
+                });
+            },
+
+            setAreaFilter(id) {
+                this.areaFilter = this.areaFilter === id ? null : id;
+                this.render({ keepMinimap: true });
+            },
+
+            toggleVacantOnly() {
+                this.vacantOnly = ! this.vacantOnly;
+                this.render({ keepMinimap: true });
+            },
+
+            clearFilters() {
+                this.areaFilter = null;
+                this.vacantOnly = false;
+                this.render({ keepMinimap: true });
+            },
+
+            isDimmed(node) {
+                return (this.areaFilter !== null && node.depto_id !== this.areaFilter)
+                    || (this.vacantOnly && (node.occupants || []).length > 0);
+            },
+
+            toggleFullscreen() {
+                if (document.fullscreenElement === this.$root) {
+                    document.exitFullscreen?.().catch(() => null);
+
+                    return;
+                }
+
+                if (! this.$root.requestFullscreen) {
+                    this.toast('Este navegador no permite pantalla completa.', 'info');
+
+                    return;
+                }
+
+                this.$root.requestFullscreen().catch(() => this.toast('No se pudo abrir en pantalla completa.', 'warning'));
             },
 
             descendantCount(id) {
+                if (this.rt.sizes.has(id)) {
+                    return this.rt.sizes.get(id);
+                }
+
                 let count = 0;
                 const stack = [...(this.kids.get(id) || [])];
 
@@ -917,6 +1109,7 @@
              * obligue a alejar el zoom hasta volver ilegible el organigrama.
              */
             relayout() {
+                this.layoutTick++;
                 this.computeCardHeight();
                 this.pos = raw(new Map());
                 const start = this.focusId ?? this.rootId;
@@ -1048,22 +1241,39 @@
                 return AREA_COLORS.includes(color) ? color : 'navy';
             },
 
-            render() {
+            render(options = {}) {
                 const layer = this.$refs.layer;
 
                 if (! layer) {
                     return;
                 }
 
+                if (this.mode === 'edit' && this.layout === 'doc' && ! this.rt.exportAll) {
+                    this.rt.dirty = true;
+
+                    return;
+                }
+
+                this.rt.dirty = false;
+
                 const H = this.cardH;
                 const edges = [];
                 const cards = [];
+                const win = this.renderWindow();
+                this.rt.culled = win !== null;
+                this.rt.rendered = win;
+                const inWindow = (x1, y1, x2, y2) => win === null || (x2 >= win.minX && x1 <= win.maxX && y2 >= win.minY && y1 <= win.maxY);
 
                 for (const [id, point] of this.pos) {
                     const node = this.node(id);
+                    const parent = node.parent !== null ? this.pos.get(node.parent) : undefined;
+                    const cardIn = inWindow(point.x, point.y, point.x + CARD_W + 30, point.y + H + PILL_SPACE);
 
-                    if (node.parent !== null && this.pos.has(node.parent)) {
-                        const parent = this.pos.get(node.parent);
+                    if (! cardIn && (! parent || ! inWindow(Math.min(parent.x, point.x), parent.y, Math.max(parent.x, point.x) + CARD_W, point.y + H))) {
+                        continue;
+                    }
+
+                    if (parent) {
                         const fromX = parent.x + CARD_W / 2;
                         const fromY = parent.y + H;
 
@@ -1082,12 +1292,51 @@
                         }
                     }
 
-                    cards.push(this.cardSvg(node, point));
+                    if (cardIn) {
+                        cards.push(this.cardSvg(node, point));
+                    }
                 }
 
                 layer.innerHTML = edges.join('') + cards.join('');
-                this.applyTransform();
-                this.renderMinimap();
+                this.paintTransform();
+
+                if (! options.keepMinimap) {
+                    this.renderMinimap();
+                }
+            },
+
+            /**
+             * Árboles grandes: rectángulo del mundo a dibujar (lo visible más una pantalla de
+             * margen por lado). Null = dibujar todo, que en árboles chicos es más barato que
+             * volver a dibujar al desplazarse.
+             */
+            renderWindow() {
+                if (this.pos.size < CULL_MIN || this.rt.exportAll) {
+                    return null;
+                }
+
+                const k = this.view.k || 1;
+                const left = -this.view.x / k;
+                const top = -this.view.y / k;
+                const width = this.viewport.w / k;
+                const height = this.viewport.h / k;
+
+                return { minX: left - width, minY: top - height, maxX: left + 2 * width, maxY: top + 2 * height };
+            },
+
+            /** Html de todas las tarjetas, sin recorte: para exportar la imagen completa. */
+            fullLayerMarkup() {
+                if (! this.rt.culled) {
+                    return this.$refs.layer.innerHTML;
+                }
+
+                this.rt.exportAll = true;
+                this.render({ keepMinimap: true });
+                const markup = this.$refs.layer.innerHTML;
+                this.rt.exportAll = false;
+                this.render({ keepMinimap: true });
+
+                return markup;
             },
 
             cardSvg(node, point) {
@@ -1117,6 +1366,10 @@
 
                 if (diffState) {
                     classes.push('oc-diff-' + diffState);
+                }
+
+                if (this.mode === 'view' && this.isDimmed(node)) {
+                    classes.push('oc-dim');
                 }
 
                 const photo = this.fields.photo;
@@ -1201,13 +1454,47 @@
                 return out;
             },
 
+            /**
+             * Mover y hacer zoom solo cambia una transformación CSS, una vez por cuadro
+             * (requestAnimationFrame), aunque lleguen decenas de eventos por segundo.
+             */
             applyTransform() {
-                if (this.$refs.layer) {
-                    this.$refs.layer.setAttribute('transform', 'translate(' + this.view.x + ' ' + this.view.y + ') scale(' + this.view.k + ')');
+                if (this.rt.frame !== null) {
+                    return;
+                }
+
+                this.rt.frame = window.requestAnimationFrame(() => {
+                    this.rt.frame = null;
+                    this.paintTransform();
+                });
+            },
+
+            paintTransform() {
+                if (this.rt.frame !== null) {
+                    window.cancelAnimationFrame(this.rt.frame);
+                    this.rt.frame = null;
+                }
+
+                const layer = this.$refs.layer;
+
+                if (layer) {
+                    layer.style.transformOrigin = '0 0';
+                    layer.style.transform = 'translate(' + this.view.x + 'px, ' + this.view.y + 'px) scale(' + this.view.k + ')';
                 }
 
                 this.renderMinimapViewport();
                 this.positionOverlays();
+
+                if (this.rt.culled && this.rt.rendered) {
+                    const k = this.view.k || 1;
+                    const r = this.rt.rendered;
+                    const left = -this.view.x / k;
+                    const top = -this.view.y / k;
+
+                    if (left < r.minX || top < r.minY || left + this.viewport.w / k > r.maxX || top + this.viewport.h / k > r.maxY) {
+                        this.render({ keepMinimap: true });
+                    }
+                }
             },
 
             measureViewport() {
@@ -1394,16 +1681,17 @@
                 let out = '';
 
                 for (const [id, point] of this.pos) {
-                    out += '<rect class="oc-mini-node' + (id === this.selectedId ? ' oc-mini-selected' : '') + '" x="' + point.x + '" y="' + point.y + '" width="' + CARD_W + '" height="' + this.cardH + '" rx="16"/>';
+                    out += '<rect data-mini="' + id + '" class="oc-mini-node' + (id === this.selectedId ? ' oc-mini-selected' : '') + '" x="' + point.x + '" y="' + point.y + '" width="' + CARD_W + '" height="' + this.cardH + '" rx="16"/>';
                 }
 
                 out += '<rect class="oc-mini-viewport" x="0" y="0" width="0" height="0"/>';
                 svg.innerHTML = out;
+                this.rt.miniViewport = svg.querySelector('.oc-mini-viewport');
                 this.renderMinimapViewport();
             },
 
             renderMinimapViewport() {
-                const rect = this.$refs.minimap?.querySelector('.oc-mini-viewport');
+                const rect = this.rt.miniViewport && this.rt.miniViewport.isConnected ? this.rt.miniViewport : null;
 
                 if (! rect) {
                     return;
@@ -1429,8 +1717,8 @@
 
             // ------------------------------------------------------- lienzo: ratón
 
-            stagePoint(event) {
-                const rect = this.$refs.stage.getBoundingClientRect();
+            stagePoint(event, cached = false) {
+                const rect = cached && this.rt.stageRect ? this.rt.stageRect : this.$refs.stage.getBoundingClientRect();
 
                 return { x: event.clientX - rect.left, y: event.clientY - rect.top };
             },
@@ -1474,7 +1762,18 @@
                 }
 
                 const nodeEl = event.target.closest('[data-node]');
-                const point = this.stagePoint(event);
+                this.rt.stageRect = this.$refs.stage.getBoundingClientRect();
+                const point = this.stagePoint(event, true);
+
+                if (event.pointerType === 'touch') {
+                    this.rt.pointers.set(event.pointerId, point);
+
+                    if (this.rt.pointers.size === 2) {
+                        this.startPinch();
+
+                        return;
+                    }
+                }
 
                 this.pointer = {
                     id: event.pointerId,
@@ -1494,12 +1793,62 @@
                 }
             },
 
+            /**
+             * Pellizcar con dos dedos: el punto medio queda fijo y el zoom sigue la
+             * distancia entre los dedos.
+             */
+            startPinch() {
+                const [a, b] = [...this.rt.pointers.values()];
+                const cx = (a.x + b.x) / 2;
+                const cy = (a.y + b.y) / 2;
+                const k = this.view.k;
+
+                this.pointer = null;
+                this.rt.pinch = {
+                    dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+                    k,
+                    worldX: (cx - this.view.x) / k,
+                    worldY: (cy - this.view.y) / k,
+                };
+            },
+
+            movePinch() {
+                const [a, b] = [...this.rt.pointers.values()];
+                const pinch = this.rt.pinch;
+                const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, pinch.k * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.dist)));
+                const cx = (a.x + b.x) / 2;
+                const cy = (a.y + b.y) / 2;
+
+                this.view.k = k;
+                this.view.x = cx - pinch.worldX * k;
+                this.view.y = cy - pinch.worldY * k;
+                this.applyTransform();
+            },
+
+            endTouch(event) {
+                this.rt.pointers.delete(event.pointerId);
+
+                if (this.rt.pointers.size < 2) {
+                    this.rt.pinch = null;
+                }
+            },
+
             onPointerMove(event) {
+                if (this.rt.pointers.has(event.pointerId)) {
+                    this.rt.pointers.set(event.pointerId, this.stagePoint(event, true));
+
+                    if (this.rt.pinch && this.rt.pointers.size >= 2) {
+                        this.movePinch();
+
+                        return;
+                    }
+                }
+
                 if (! this.pointer || this.pointer.id !== event.pointerId) {
                     return;
                 }
 
-                const point = this.stagePoint(event);
+                const point = this.stagePoint(event, true);
                 const dx = point.x - this.pointer.startX;
                 const dy = point.y - this.pointer.startY;
 
@@ -1523,6 +1872,10 @@
             },
 
             onPointerUp(event) {
+                if (this.rt.pointers.has(event.pointerId)) {
+                    this.endTouch(event);
+                }
+
                 if (! this.pointer || this.pointer.id !== event.pointerId) {
                     return;
                 }
@@ -1602,13 +1955,20 @@
                 const valid = targetId !== null && (item.type === 'node' ? this.canDropNodeOn(item.id, targetId) : this.canDropItemOn(item, targetId));
                 const overEmptyStage = targetId === null && ! this.hasNodes && under?.closest?.('.oc-stage') && item.type !== 'person';
 
-                this.$root.querySelectorAll('.oc-drop-ok, .oc-drop-bad').forEach((el) => el.classList.remove('oc-drop-ok', 'oc-drop-bad'));
+                const mark = targetId + ':' + valid;
 
-                if (targetId !== null && ! (item.type === 'node' && targetId === item.id)) {
-                    this.$root.querySelectorAll('[data-node="' + targetId + '"], [data-row="' + targetId + '"]').forEach((el) => el.classList.add(valid ? 'oc-drop-ok' : 'oc-drop-bad'));
+                if (this.rt.dragMark !== mark) {
+                    this.rt.dragMark = mark;
+                    this.$root.querySelectorAll('.oc-drop-ok, .oc-drop-bad').forEach((el) => el.classList.remove('oc-drop-ok', 'oc-drop-bad'));
+
+                    if (targetId !== null && ! (item.type === 'node' && targetId === item.id)) {
+                        this.$root.querySelectorAll('[data-node="' + targetId + '"], [data-row="' + targetId + '"]').forEach((el) => el.classList.add(valid ? 'oc-drop-ok' : 'oc-drop-bad'));
+                    }
                 }
 
-                this.dragTargetId = targetId;
+                if (this.dragTargetId !== targetId) {
+                    this.dragTargetId = targetId;
+                }
 
                 if (ghost) {
                     const hint = ghost.querySelector('[data-ghost-hint]');
@@ -1629,6 +1989,8 @@
             },
 
             clearDrag() {
+                this.rt.dragMark = null;
+
                 if (this.$refs.ghost) {
                     this.$refs.ghost.hidden = true;
                 }
@@ -1639,7 +2001,29 @@
 
             // ------------------------------------------------------------- paleta
 
+            /**
+             * Recuerda el último resultado mientras no cambien sus dependencias (mismos
+             * datos, mismo filtro): las plantillas leen estas listas varias veces por cambio.
+             */
+            memo(name, deps, compute) {
+                const memo = this.rt.memo || (this.rt.memo = {});
+                const last = memo[name];
+
+                if (last && last.deps.length === deps.length && last.deps.every((value, index) => value === deps[index])) {
+                    return last.value;
+                }
+
+                const value = compute();
+                memo[name] = { deps, value };
+
+                return value;
+            },
+
             get paletteAreas() {
+                return this.memo('areas', [this.data, this.paletteQuery, this.cfg], () => this.buildPaletteAreas());
+            },
+
+            buildPaletteAreas() {
                 const query = normalize(this.paletteQuery);
                 const used = new Set((this.data?.nodes || []).map((node) => node.depto_id).filter((id) => id !== null));
 
@@ -1649,6 +2033,10 @@
             },
 
             get paletteCargoGroups() {
+                return this.memo('cargos', [this.data, this.paletteQuery, this.cfg], () => this.buildPaletteCargoGroups());
+            },
+
+            buildPaletteCargoGroups() {
                 const query = normalize(this.paletteQuery);
                 const used = new Set((this.data?.nodes || []).map((node) => node.cargo_id).filter((id) => id !== null));
                 const waiting = new Map();
@@ -1678,9 +2066,11 @@
             },
 
             get palettePeople() {
-                const query = normalize(this.paletteQuery);
+                return this.memo('people', [this.data, this.paletteQuery], () => {
+                    const query = normalize(this.paletteQuery);
 
-                return (this.data?.unassigned || []).filter((person) => ! query || normalize(person.name + ' ' + (person.cargo || '')).includes(query));
+                    return (this.data?.unassigned || []).filter((person) => ! query || normalize(person.name + ' ' + (person.cargo || '')).includes(query));
+                });
             },
 
             onPaletteDown(event, item) {
@@ -1777,11 +2167,9 @@
 
                 const after = (result) => {
                     if (result?.position_id) {
-                        if (parent !== null) {
-                            this.collapsed.delete(parent);
+                        if (parent !== null && this.collapsed.delete(parent)) {
+                            this.relayout();
                         }
-
-                        this.relayout();
 
                         if (parent === null) {
                             this.$nextTick(() => {
@@ -1950,7 +2338,17 @@
                     layer.querySelector('[data-node="' + next + '"]')?.classList.add('oc-selected');
                 }
 
-                this.renderMinimap();
+                const minimap = this.$refs.minimap;
+
+                if (minimap) {
+                    if (previous !== null) {
+                        minimap.querySelector('[data-mini="' + previous + '"]')?.classList.remove('oc-mini-selected');
+                    }
+
+                    if (next !== null) {
+                        minimap.querySelector('[data-mini="' + next + '"]')?.classList.add('oc-mini-selected');
+                    }
+                }
             },
 
             openDetails() {
@@ -1989,8 +2387,9 @@
 
             focusTeam(id) {
                 this.focusId = id;
-                this.collapsed.delete(id);
-                this.relayout();
+                if (this.collapsed.delete(id)) {
+                    this.relayout();
+                }
                 this.fitView();
             },
 
@@ -2029,8 +2428,10 @@
             findNodes(term, limit) {
                 const results = [];
 
+                const index = this.rt.searchIndex;
+
                 for (const node of this.data?.nodes || []) {
-                    const haystack = normalize(node.title + ' ' + node.occupants.map((occupant) => occupant.name).join(' ') + ' ' + (node.depto || '') + ' ' + (node.cargo || ''));
+                    const haystack = index.get(node.id) ?? normalize(node.title + ' ' + node.occupants.map((occupant) => occupant.name).join(' '));
 
                     if (haystack.includes(term)) {
                         results.push(node);
@@ -2094,7 +2495,30 @@
                 this.cmd.open = false;
             },
 
+            /**
+             * Se calcula solo con el Ctrl K abierto y una vez por combinación de texto,
+             * selección y datos: la plantilla lo lee varias veces por tecla.
+             */
             get commandItems() {
+                if (! this.cmd.open) {
+                    return [];
+                }
+
+                const key = [this.cmd.q, this.selectedId, this.layout, this.paletteOpen, this.mode, this.tab].join('|');
+
+                if (this.rt.commandKey === key && this.rt.commandFor === this.data) {
+                    return this.rt.commandItems;
+                }
+
+                const result = this.buildCommandItems();
+                this.rt.commandKey = key;
+                this.rt.commandFor = this.data;
+                this.rt.commandItems = result;
+
+                return result;
+            },
+
+            buildCommandItems() {
                 const query = normalize(this.cmd.q);
                 const selected = this.selected;
                 const editable = this.mode === 'edit' && ! this.readOnly;
@@ -2137,7 +2561,8 @@
                 action('Ajustar a la pantalla', () => this.fitView());
 
                 if (this.mode === 'view') {
-                    action('Presentar y exportar', () => { this.tab = 'present'; });
+                    action('Exportar (PDF o imagen)', () => { this.tab = 'present'; });
+                    action('Pantalla completa', () => this.toggleFullscreen(), 'F');
                 }
 
                 action('Atajos de teclado', () => { this.helpOpen = true; }, '?');
@@ -2366,6 +2791,33 @@
                 return svgText;
             },
 
+            /**
+             * Los estilos viven en un archivo cacheado (link#oc-export-style); para la imagen
+             * se leen una vez y se incrustan, porque un SVG exportado no carga archivos.
+             */
+            async exportStyles() {
+                if (this.rt.exportCss !== undefined) {
+                    return this.rt.exportCss;
+                }
+
+                const element = document.getElementById('oc-export-style');
+                let css = '';
+
+                if (element && element.tagName === 'STYLE') {
+                    css = element.textContent || '';
+                } else if (element && element.href) {
+                    try {
+                        css = await (await fetch(element.href, { credentials: 'same-origin' })).text();
+                    } catch (error) {
+                        css = '';
+                    }
+                }
+
+                this.rt.exportCss = css;
+
+                return css;
+            },
+
             async exportPng() {
                 if (this.exporting || ! this.data) {
                     return;
@@ -2379,7 +2831,7 @@
                     const width = b.maxX - b.minX + padding * 2;
                     const height = b.maxY - b.minY + padding * 2 + 50;
                     const scale = Math.min(2, 8000 / Math.max(width, height));
-                    const style = document.getElementById('oc-export-style')?.textContent || '';
+                    const style = await this.exportStyles();
                     const title = esc((this.focusId !== null ? this.node(this.focusId).title + ' · ' : '') + (this.data.version.name || 'Organigrama'));
 
                     let svg = '<svg class="oc-export" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">'
@@ -2387,7 +2839,7 @@
                         + '<defs><clipPath id="oc-avatar-clip" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath></defs>'
                         + '<rect width="100%" height="100%" fill="#ffffff"/>'
                         + '<text x="' + padding + '" y="34" class="oc-export-title">' + title + '</text>'
-                        + '<g transform="translate(' + (padding - b.minX) + ' ' + (padding + 50 - b.minY) + ')">' + this.$refs.layer.innerHTML + '</g>'
+                        + '<g transform="translate(' + (padding - b.minX) + ' ' + (padding + 50 - b.minY) + ')">' + this.fullLayerMarkup() + '</g>'
                         + '</svg>';
 
                     svg = await this.inlineAvatars(svg);
@@ -2434,6 +2886,14 @@
             // ------------------------------------------------------------ documento
 
             get docRows() {
+                if (this.mode !== 'edit') {
+                    return [];
+                }
+
+                return this.memo('docRows', [this.data, this.diff, this.layoutTick], () => this.buildDocRows());
+            },
+
+            buildDocRows() {
                 const rows = [];
 
                 const walk = (id, level) => {
@@ -2787,8 +3247,9 @@
                     undo: (result) => ({ type: 'remove', id: result.position_id, label: 'agregar un puesto' }),
                 }).then((result) => {
                     if (result?.position_id) {
-                        this.collapsed.delete(parent);
-                        this.relayout();
+                        if (this.collapsed.delete(parent)) {
+                            this.relayout();
+                        }
                         this.startDocEdit(result.position_id, '');
                     } else {
                         this.docEditId = null;
@@ -3063,8 +3524,9 @@
                     undo: (result) => ({ type: 'remove', id: result.position_id, label: 'agregar un puesto' }),
                 }).then((result) => {
                     if (result?.position_id) {
-                        this.collapsed.delete(parentId);
-                        this.relayout();
+                        if (this.collapsed.delete(parentId)) {
+                            this.relayout();
+                        }
                         this.select(result.position_id, false);
 
                         if (this.layout === 'doc') {
@@ -3303,6 +3765,51 @@
                 }
             },
 
+            /**
+             * Consulta con teclado: flechas para recorrer puestos (arriba = jefe, abajo = primer
+             * subordinado, izquierda/derecha = compañeros) y F para pantalla completa.
+             */
+            navigateWithKey(event) {
+                if (event.key === 'f' || event.key === 'F') {
+                    event.preventDefault();
+                    this.toggleFullscreen();
+
+                    return true;
+                }
+
+                if (! ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                    return false;
+                }
+
+                event.preventDefault();
+                const current = this.selectedId ?? this.focusId ?? this.rootId;
+
+                if (this.selectedId === null) {
+                    this.select(current, false);
+
+                    return true;
+                }
+
+                const node = this.node(current);
+                let next = null;
+
+                if (event.key === 'ArrowUp') {
+                    next = node?.parent ?? null;
+                } else if (event.key === 'ArrowDown') {
+                    next = (this.kids.get(current) || [])[0] ?? null;
+                } else {
+                    const siblings = this.kids.get(node?.parent) || [];
+                    const index = siblings.indexOf(current);
+                    next = siblings[index + (event.key === 'ArrowRight' ? 1 : -1)] ?? null;
+                }
+
+                if (next !== null && this.byId.has(next)) {
+                    this.select(next, false);
+                }
+
+                return true;
+            },
+
             onGlobalKey(event) {
                 if (! this.$root.isConnected || this.$root.offsetParent === null) {
                     return;
@@ -3346,7 +3853,11 @@
                     return;
                 }
 
-                if (event.key === '?' && this.mode === 'edit') {
+                if (this.mode === 'view' && this.hasNodes && ! this.cmd.open && this.navigateWithKey(event)) {
+                    return;
+                }
+
+                if (event.key === '?') {
                     this.helpOpen = true;
                 } else if (event.key === 'F2' && this.selectedId !== null && this.mode === 'edit') {
                     event.preventDefault();
@@ -3506,4 +4017,6 @@
             },
         };
     };
+
+    window.integracorpOrgChart.build = BUILD;
 })();

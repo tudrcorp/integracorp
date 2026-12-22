@@ -92,17 +92,35 @@ class OrgChartPage extends Page
         $user = self::currentUser();
         $current = OrgStructureCache::currentVersion();
         $publishedOnly = static::showsPublishedChartOnly();
+        $shown = $publishedOnly ? $current : ($this->requestedHistoryVersion() ?? $current);
 
         return [
             'mode' => 'view',
-            'payload' => $current !== null ? OrgChartPayload::forViewer(OrgChartPayload::build($current)) : null,
-            'currentVersionId' => $current?->id,
+            'payload' => $shown !== null ? OrgChartPayload::forViewer(OrgChartPayload::build($shown)) : null,
+            'currentVersionId' => $shown?->id,
             'versions' => $publishedOnly ? $this->publishedVersionOption($current) : $this->historyOptions(),
             'views' => $publishedOnly ? [] : $this->savedViews(),
             'canExport' => $publishedOnly ? false : OrgStructureAccess::canExport($user),
             'canManageViews' => $publishedOnly ? false : OrgStructureAccess::canEdit($user),
             'studioUrl' => $publishedOnly || ! OrgStructureAccess::canOpenStudio($user) ? null : $this->studioUrl(),
         ];
+    }
+
+    /**
+     * `?version=ID` abre directamente una versión del historial (enlace «Ver» de la lista de
+     * Estructura organizacional). Solo versiones vigentes o archivadas; lo demás se ignora.
+     */
+    protected function requestedHistoryVersion(): ?OrgStructureVersion
+    {
+        $requested = request()->query('version');
+
+        if (! is_string($requested) || preg_match('/^\d{1,10}$/', $requested) !== 1) {
+            return null;
+        }
+
+        $version = OrgStructureVersion::query()->find((int) $requested);
+
+        return $version !== null && $version->status->isHistorical() ? $version : null;
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Affiliations;
 
+use App\Filament\Shared\AffiliationLog\AffiliationLogRelationManager;
 use BackedEnum;
 use Filament\Tables\Table;
 use App\Models\Affiliation;
@@ -50,7 +51,8 @@ class AffiliationResource extends Resource
         return [
             AffiliatesRelationManager::class,
             PaidMembershipsRelationManager::class,
-            StatusLogAffiliationsRelationManager::class
+            StatusLogAffiliationsRelationManager::class,
+            AffiliationLogRelationManager::class,
         ];
     }
 

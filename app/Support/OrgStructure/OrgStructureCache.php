@@ -45,7 +45,8 @@ final class OrgStructureCache
 
     public static function payloadSignature(OrgStructureVersion $version): string
     {
-        return $version->lock_version.':'.self::rrhhStamp();
+        // lock_version sube con cada edición; updated_at cubre renombrar o cambiar de estado.
+        return $version->lock_version.':'.($version->updated_at?->getTimestamp() ?? 0).':'.$version->status->value.':'.self::rrhhStamp();
     }
 
     /**

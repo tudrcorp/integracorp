@@ -84,12 +84,110 @@ final class CrmEvolutionLines
      */
     public static function botInstances(): array
     {
-        return self::csv(config('crm-inbox.evolution.instances', ''));
+        // Igual que el bot: las líneas de medicamentos se atienden aunque no estén en la lista general.
+        return self::csv([...self::csv(config('crm-inbox.evolution.instances', '')), ...self::medicamentosInstances()]);
     }
 
+    /**
+     * Líneas de Coordinación de Medicamentos (varios números con el mismo guion).
+     *
+     * @return list<string>
+     */
+    public static function medicamentosInstances(): array
+    {
+        return self::csv(config('crm-inbox.evolution.medicamentos_instance', ''));
+    }
+
+    /** La primera línea de medicamentos (compatibilidad con lo que esperaba una sola). */
     public static function medicamentosInstance(): string
     {
-        return mb_strtolower(trim((string) config('crm-inbox.evolution.medicamentos_instance', '')));
+        return self::medicamentosInstances()[0] ?? '';
+    }
+
+    /**
+     * Etiqueta corta de la línea por la que escribió el cliente, para la bandeja. Null para la línea
+     * principal o un valor desconocido (no hace falta distinguirla).
+     */
+    public static function caseLineLabel(mixed $instance): ?string
+    {
+        $name = mb_strtolower(trim(is_scalar($instance) ? (string) $instance : ''));
+        $medicamentos = self::medicamentosInstances();
+
+        if ($name === '' || ! in_array($name, self::botInstances(), true) || $name === (self::botInstances()[0] ?? null)) {
+            return null;
+        }
+
+        if (in_array($name, $medicamentos, true)) {
+            return count($medicamentos) > 1 ? 'Medicamentos · línea '.(array_search($name, $medicamentos, true) + 1) : 'Línea de medicamentos';
+        }
+
+        return 'Línea '.$name;
+    }
+
+    public static function webhookSecret(): string
+    {
+        return trim((string) config('crm-inbox.evolution.webhook_secret', ''));
+    }
+
+    /**
+     * Líneas que el bot dice atender (las lee de su propia configuración al responder sus métricas).
+     * Null si el bot no responde o es una versión que todavía no las informa.
+     *
+     * @return array{atendidas: list<string>, medicamentos: list<string>}|null
+     */
+    public static function botReportedLines(): ?array
+    {
+        $read = static function (): ?array {
+            $metrics = CrmBotMetrics::fetch(now()->subMinutes(5));
+
+            return is_array($metrics['lineas'] ?? null) ? $metrics['lineas'] : null;
+        };
+
+        try {
+            $cached = Cache::remember('crm-evolution-lines:bot-report', 60, static fn (): array => ['value' => $read()]);
+
+            return $cached['value'] ?? null;
+        } catch (Throwable) {
+            return $read();
+        }
+    }
+
+    /**
+     * Diferencias entre lo que IntegraCorp tiene configurado y lo que el bot cargó. Vacío = todo cuadra
+     * (o el bot no informa sus líneas).
+     *
+     * @return list<string>
+     */
+    public static function configurationDrift(): array
+    {
+        $report = self::botReportedLines();
+
+        if ($report === null) {
+            return [];
+        }
+
+        $drift = [];
+        $missingInBot = array_diff(self::botInstances(), $report['atendidas']);
+        $missingHere = array_diff(array_filter($report['atendidas'], static fn (string $name): bool => self::isManageable($name)), self::botInstances());
+        $medBot = $report['medicamentos'];
+        $medHere = self::medicamentosInstances();
+
+        if ($missingInBot !== []) {
+            $drift[] = 'El bot no atiende '.implode(', ', $missingInBot).': agrégalas a su EVOLUTION_INSTANCE_MEDICAMENTOS o EVOLUTION_INSTANCES y reinícialo.';
+        }
+
+        if ($missingHere !== []) {
+            $drift[] = 'El bot atiende '.implode(', ', $missingHere).' y aquí no están: agrégalas a CRM_EVOLUTION_INSTANCES o CRM_EVOLUTION_INSTANCE_MEDICAMENTOS.';
+        }
+
+        sort($medBot);
+        sort($medHere);
+
+        if ($medBot !== $medHere) {
+            $drift[] = 'Las líneas de medicamentos no coinciden: el bot tiene «'.(implode(',', $medBot) ?: 'ninguna').'» y aquí «'.(implode(',', $medHere) ?: 'ninguna').'».';
+        }
+
+        return $drift;
     }
 
     /**
@@ -115,7 +213,9 @@ final class CrmEvolutionLines
 
         return match (true) {
             ($bot[0] ?? null) === $name => 'Línea principal del bot Sol',
-            self::medicamentosInstance() === $name => 'Línea de medicamentos del bot Sol',
+            in_array($name, self::medicamentosInstances(), true) => count(self::medicamentosInstances()) > 1
+                ? 'Línea de medicamentos '.(array_search($name, self::medicamentosInstances(), true) + 1).' del bot Sol'
+                : 'Línea de medicamentos del bot Sol',
             in_array($name, $bot, true) => 'Línea adicional del bot Sol',
             default => 'Línea nueva: el bot todavía no la atiende',
         };
@@ -144,6 +244,7 @@ final class CrmEvolutionLines
     {
         try {
             Cache::forget(self::SNAPSHOT_CACHE_KEY);
+            Cache::forget('crm-evolution-lines:bot-report');
         } catch (Throwable) {
         }
     }
@@ -188,6 +289,10 @@ final class CrmEvolutionLines
      */
     public static function prepare(string $name): array
     {
+        if (self::webhookSecret() === '') {
+            return ['ok' => false, 'error' => self::missingSecretMessage(), 'created' => false];
+        }
+
         $name = self::realName($name) ?? $name;
         $state = self::connectionState($name);
         $created = false;
@@ -230,6 +335,11 @@ final class CrmEvolutionLines
      */
     public static function repair(string $name): array
     {
+        // Sin el secreto, «reparar» dejaría la línea sin responder: el bot rechaza el webhook sin él.
+        if (self::webhookSecret() === '') {
+            return ['ok' => false, 'error' => self::missingSecretMessage()];
+        }
+
         $webhook = self::instanceRequest('post', 'webhook/set/', $name, ['webhook' => self::webhookPayload()], 15);
 
         if (! $webhook['ok']) {
@@ -541,7 +651,8 @@ final class CrmEvolutionLines
         $hook = is_array($webhook['body'] ?? null) ? $webhook['body'] : [];
         $set = is_array($settings['body'] ?? null) ? $settings['body'] : [];
         $events = is_array($hook['events'] ?? null) ? array_map('strval', $hook['events']) : [];
-        $knownByBot = in_array($name, self::botInstances(), true);
+        $report = self::botReportedLines();
+        $knownByBot = $report !== null ? in_array($name, array_map('mb_strtolower', $report['atendidas']), true) : in_array($name, self::botInstances(), true);
 
         $checks = [
             'exists' => ['label' => 'Existe en Evolution', 'ok' => $exists, 'fix' => 'Pulsa «Vincular número»: la crea y muestra el QR.'],
@@ -550,6 +661,11 @@ final class CrmEvolutionLines
                 'label' => 'Webhook apunta al bot Sol',
                 'ok' => $exists && ($hook['url'] ?? null) === self::botWebhookUrl() && filter_var($hook['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 'fix' => 'Pulsa «Reparar configuración».',
+            ],
+            'secret' => [
+                'label' => 'El webhook lleva el secreto del bot',
+                'ok' => $exists && self::webhookHasSecret($hook),
+                'fix' => self::webhookSecret() === '' ? self::missingSecretMessage() : 'Pulsa «Reparar configuración».',
             ],
             'events' => [
                 'label' => 'Recibe mensajes y entregado/leído',
@@ -562,9 +678,9 @@ final class CrmEvolutionLines
                 'fix' => 'Pulsa «Reparar configuración».',
             ],
             'bot' => [
-                'label' => 'El bot atiende esta línea',
+                'label' => $report !== null ? 'El bot atiende esta línea (confirmado por el bot)' : 'El bot atiende esta línea (según la configuración de IntegraCorp)',
                 'ok' => $knownByBot,
-                'fix' => 'Agrega la línea a EVOLUTION_INSTANCES del bot y reinícialo (ver «Línea nueva»).',
+                'fix' => 'Agrega la línea a EVOLUTION_INSTANCES (o a EVOLUTION_INSTANCE_MEDICAMENTOS) del bot y reinícialo (ver «Línea nueva»).',
             ],
         ];
 
@@ -592,10 +708,28 @@ final class CrmEvolutionLines
         return [
             'enabled' => true,
             'url' => self::botWebhookUrl(),
+            'headers' => ['X-Webhook-Secret' => self::webhookSecret()],
             'byEvents' => false,
             'base64' => false,
             'events' => self::botWebhookEvents(),
         ];
+    }
+
+    private static function missingSecretMessage(): string
+    {
+        return 'Falta CRM_EVOLUTION_WEBHOOK_SECRET en el .env de IntegraCorp (el mismo EVOLUTION_WEBHOOK_SECRET del bot). Sin él no se configura la línea, porque el bot rechazaría sus mensajes.';
+    }
+
+    /**
+     * @param  array<string, mixed>  $hook
+     */
+    private static function webhookHasSecret(array $hook): bool
+    {
+        $secret = self::webhookSecret();
+        $headers = is_array($hook['headers'] ?? null) ? array_change_key_case($hook['headers'], CASE_LOWER) : [];
+        $sent = (string) ($headers['x-webhook-secret'] ?? '');
+
+        return $secret !== '' && $sent !== '' && hash_equals($secret, $sent);
     }
 
     private static function key(): string

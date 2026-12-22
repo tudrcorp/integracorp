@@ -89,7 +89,18 @@ return [
          * es la principal; la de medicamentos coincide con EVOLUTION_INSTANCE_MEDICAMENTOS del bot.
          */
         'instances' => env('CRM_EVOLUTION_INSTANCES', 'sol,sol2'),
+        /**
+         * Líneas de Coordinación de Medicamentos, separadas por coma (p. ej. «sol2,sol3»): varios números
+         * con el mismo guion. Debe coincidir con EVOLUTION_INSTANCE_MEDICAMENTOS del bot; se atienden
+         * aunque no estén en «instances».
+         */
         'medicamentos_instance' => env('CRM_EVOLUTION_INSTANCE_MEDICAMENTOS', 'sol2'),
+
+        /**
+         * Secreto que Evolution manda al bot en el encabezado X-Webhook-Secret (EVOLUTION_WEBHOOK_SECRET
+         * del bot). Sin él no se configura el webhook de una línea: el bot rechazaría sus mensajes.
+         */
+        'webhook_secret' => env('CRM_EVOLUTION_WEBHOOK_SECRET', ''),
 
         /**
          * «Números WhatsApp» solo ve y toca instancias que empiezan con este prefijo y no están
