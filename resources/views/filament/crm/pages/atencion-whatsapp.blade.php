@@ -734,6 +734,12 @@
         /* Volumen: presencia, siguiente caso, salud de WhatsApp, relevos, recordatorios, biblioteca, ficha 360 */
         .crm-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .crm-presence { position: relative; }
+        .crm-myday { border-top: 1px solid var(--crm-line); margin-top: 4px; padding: 8px 10px 4px; display: grid; gap: 6px; font-size: 12px; }
+        .crm-myday strong { font-size: 12px; }
+        .crm-myday small { color: var(--crm-faint); font-size: 11px; }
+        .crm-myday dl { margin: 0; display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 3px 8px; }
+        .crm-myday dt { color: var(--crm-faint); }
+        .crm-myday dd { margin: 0; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
         .crm-presence-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--crm-line); background: var(--crm-panel); color: var(--crm-text); border-radius: 999px; padding: 3px 10px 3px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
         .crm-presence-btn i { width: 8px; height: 8px; border-radius: 50%; background: var(--crm-faint); }
         .crm-presence-btn.is-available i { background: var(--crm-live); }
@@ -1521,6 +1527,26 @@
                                             <span class="crm-menu-text"><span>{{ $option['label'] }}</span><small>{{ $option['hint'] }}</small></span>
                                         </button>
                                     @endforeach
+                                    @if (is_array($myDay ?? null))
+                                        <div class="crm-myday" role="group" aria-label="Tu gestión de hoy">
+                                            <strong>Tu gestión de hoy</strong>
+                                            @if ($myDay === [])
+                                                <small>Todavía no hay movimientos hoy.</small>
+                                            @else
+                                                <dl>
+                                                    <dt>Atendidos</dt><dd>{{ $myDay['attended'] }}</dd>
+                                                    <dt>Derivados</dt><dd>{{ $myDay['derived'] }}</dd>
+                                                    <dt>Finalizados</dt><dd>{{ $myDay['finished'] }}</dd>
+                                                    <dt>Al bot</dt><dd>{{ $myDay['released'] }}</dd>
+                                                    <dt>Mensajes</dt><dd>{{ $myDay['messages'] }}</dd>
+                                                    <dt>1.ª respuesta</dt><dd>{{ \App\Support\CrmInbox\Audit\CrmAuditCase::duration($myDay['first_reply_median']) }}</dd>
+                                                    <dt>Conectado</dt><dd>{{ \App\Filament\Business\Pages\GestionAnalistasWhatsapp::hours((int) $myDay['connected_seconds']) }}</dd>
+                                                    <dt>Avisos sin tomar</dt><dd>{{ $myDay['alerts_missed'] }}</dd>
+                                                </dl>
+                                                <small>Se actualiza cada minuto. Solo tú ves estos números aquí.</small>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </div>
                             </div>
                         </div>

@@ -11,6 +11,8 @@ use App\Filament\Concerns\AuthorizesDepartmentNavigation;
 use App\Models\CrmHandoffEnvelope;
 use App\Models\User;
 use App\Support\CrmInbox\CrmAnalystName;
+use App\Support\CrmInbox\Audit\CrmAnalystPerformance;
+use App\Support\CrmInbox\Audit\CrmAuditCase;
 use App\Support\CrmInbox\CrmHandoffAssign;
 use App\Support\CrmInbox\CrmHandoffAttachmentFiling;
 use App\Support\CrmInbox\CrmHandoffClose;
@@ -47,10 +49,13 @@ use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Enums\Width;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
+use Throwable;
 
 /**
  * Cola de atención. Tomar silencia al bot. Devolver le regresa la palabra.
@@ -1454,6 +1459,31 @@ class AtencionWhatsapp extends Page
     /**
      * @return array<string, mixed>
      */
+    /**
+     * «Tu gestión de hoy» del menú de estado: los números del propio analista (se recalculan cada minuto).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function myDay(?int $userId): ?array
+    {
+        if ($userId === null) {
+            return null;
+        }
+
+        try {
+            return Cache::remember('crm-my-day:'.$userId.':'.now(CrmAuditCase::TIMEZONE)->format('Y-m-d'), 60, function () use ($userId): ?array {
+                $today = Carbon::now(CrmAuditCase::TIMEZONE);
+                $row = CrmAnalystPerformance::build($today->copy()->startOfDay(), $today->copy()->endOfDay(), '', null, $userId)['analysts'][$userId] ?? null;
+
+                return $row !== null ? collect($row)->only(['attended', 'taken', 'relays_in', 'derived', 'moved_out', 'relays_out', 'finished', 'released', 'messages', 'first_reply_median', 'alerts_missed', 'connected_seconds'])->all() : [];
+            });
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
+    }
+
     protected function getViewData(): array
     {
         $warn = intdiv($this->slaWarnSeconds(), 60);
@@ -1470,6 +1500,7 @@ class AtencionWhatsapp extends Page
             'health' => CrmInboxHealth::status(),
             'presence' => CrmInboxPresence::chosen($userId),
             'presenceOptions' => CrmInboxPresence::STATUSES,
+            'myDay' => $this->myDay($userId),
             'supervisor' => $this->isSupervisor(),
             'forceCloser' => CrmHandoffForceClose::allowed(Auth::user() instanceof User ? Auth::user() : null),
             'forceReasonMin' => CrmHandoffForceClose::REASON_MIN,

@@ -36,17 +36,23 @@ final class CrmInboxPresence
      */
     public const TOUCH_EVERY = 60;
 
-    public static function set(int $userId, string $status): bool
+    /**
+     * @param  string  $source  manual (lo eligió en la bandeja) o aviso (desde la modal de caso entrante)
+     */
+    public static function set(int $userId, string $status, string $source = 'manual'): bool
     {
         if (! isset(self::STATUSES[$status]) || ! self::ready()) {
             return false;
         }
+
+        $previousSeenAt = CrmAnalystPresence::query()->where('user_id', $userId)->value('seen_at');
 
         CrmAnalystPresence::query()->updateOrCreate(
             ['user_id' => $userId],
             ['status' => $status, 'status_at' => now(), 'seen_at' => now()],
         );
 
+        CrmPresenceLog::changed($userId, $status, $source, null, $previousSeenAt !== null ? Carbon::parse($previousSeenAt) : null);
         CrmInboxPulse::bump();
 
         return true;
@@ -58,14 +64,20 @@ final class CrmInboxPresence
             return;
         }
 
-        $updated = CrmAnalystPresence::query()->where('user_id', $userId)->update(['seen_at' => now()]);
+        $row = CrmAnalystPresence::query()->where('user_id', $userId)->first(['id', 'status', 'seen_at']);
 
-        if ($updated === 0) {
+        if ($row === null) {
             CrmAnalystPresence::query()->firstOrCreate(
                 ['user_id' => $userId],
                 ['status' => self::AVAILABLE, 'status_at' => now(), 'seen_at' => now()],
             );
+            CrmPresenceLog::touched($userId, self::AVAILABLE, null);
+
+            return;
         }
+
+        CrmAnalystPresence::query()->whereKey($row->getKey())->update(['seen_at' => now()]);
+        CrmPresenceLog::touched($userId, isset(self::STATUSES[$row->status]) ? (string) $row->status : self::AVAILABLE, $row->seen_at);
     }
 
     public static function chosen(?int $userId): string

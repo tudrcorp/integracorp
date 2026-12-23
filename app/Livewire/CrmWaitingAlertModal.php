@@ -6,6 +6,7 @@ namespace App\Livewire;
 
 use App\Models\CrmHandoffEnvelope;
 use App\Models\User;
+use App\Support\CrmInbox\Audit\CrmAlertAudit;
 use App\Support\CrmInbox\CrmAnalystName;
 use App\Support\CrmInbox\CrmHandoffRelay;
 use App\Support\CrmInbox\CrmHandoffReply;
@@ -259,6 +260,7 @@ class CrmWaitingAlertModal extends Component
         }
 
         CrmWaitingAlerts::snooze((int) $user->getKey(), $this->waitingIds !== [] ? $this->waitingIds : array_column($this->items, 'id'), CrmWaitingAlerts::REMIND_SECONDS);
+        CrmAlertAudit::snoozed((int) $user->getKey(), array_map('strval', $this->waitingIds !== [] ? $this->waitingIds : array_column($this->items, 'id')), CrmAlertAudit::MODAL_WAITING);
         $this->items = [];
         $this->total = 0;
         $this->waitingIds = [];
