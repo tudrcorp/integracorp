@@ -4,31 +4,28 @@ declare(strict_types=1);
 
 namespace App\Filament\Business\Pages;
 
-use UnitEnum;
-use App\Support\Filament\BusinessPanelNavigationGroups;
 use App\Enums\CrmCaseOutcome;
 use App\Filament\Concerns\AuthorizesDepartmentNavigation;
 use App\Models\CrmHandoffEnvelope;
 use App\Models\User;
-use App\Support\CrmInbox\CrmAnalystName;
 use App\Support\CrmInbox\Audit\CrmAnalystPerformance;
 use App\Support\CrmInbox\Audit\CrmAuditCase;
+use App\Support\CrmInbox\CrmAnalystName;
 use App\Support\CrmInbox\CrmHandoffAssign;
 use App\Support\CrmInbox\CrmHandoffAttachmentFiling;
 use App\Support\CrmInbox\CrmHandoffClose;
-use App\Support\CrmInbox\CrmHandoffForceClose;
+use App\Support\CrmInbox\CrmHandoffFinish;
 use App\Support\CrmInbox\CrmHandoffFollowUp;
+use App\Support\CrmInbox\CrmHandoffForceClose;
 use App\Support\CrmInbox\CrmHandoffMedia;
 use App\Support\CrmInbox\CrmHandoffMove;
 use App\Support\CrmInbox\CrmHandoffOutcome;
 use App\Support\CrmInbox\CrmHandoffRelay;
-use App\Support\CrmInbox\CrmHandoffFinish;
 use App\Support\CrmInbox\CrmHandoffRelease;
 use App\Support\CrmInbox\CrmHandoffReply;
 use App\Support\CrmInbox\CrmHandoffTakeover;
 use App\Support\CrmInbox\CrmInboxAreas;
 use App\Support\CrmInbox\CrmInboxClient360;
-use App\Support\CrmInbox\CrmInboxOperationsCases;
 use App\Support\CrmInbox\CrmInboxColleagues;
 use App\Support\CrmInbox\CrmInboxCopilot;
 use App\Support\CrmInbox\CrmInboxDirectory;
@@ -36,6 +33,7 @@ use App\Support\CrmInbox\CrmInboxHealth;
 use App\Support\CrmInbox\CrmInboxHistory;
 use App\Support\CrmInbox\CrmInboxLibrary;
 use App\Support\CrmInbox\CrmInboxNotices;
+use App\Support\CrmInbox\CrmInboxOperationsCases;
 use App\Support\CrmInbox\CrmInboxPresence;
 use App\Support\CrmInbox\CrmInboxPulse;
 use App\Support\CrmInbox\CrmInboxQueue;
@@ -44,7 +42,9 @@ use App\Support\CrmInbox\CrmInboxSupervisor;
 use App\Support\CrmInbox\CrmInboxTags;
 use App\Support\CrmInbox\CrmInboxWatch;
 use App\Support\CrmInbox\CrmIncomingAlerts;
+use App\Support\CrmInbox\CrmOutgoingFile;
 use App\Support\CrmInbox\CrmPushSubscriptions;
+use App\Support\Filament\BusinessPanelNavigationGroups;
 use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -55,7 +55,9 @@ use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Throwable;
+use UnitEnum;
 
 /**
  * Cola de atención. Tomar silencia al bot. Devolver le regresa la palabra.
@@ -183,6 +185,17 @@ class AtencionWhatsapp extends Page
     public array $historyThreads = [];
 
     public bool $followUpOpen = false;
+
+    /**
+     * Archivo que el analista adjunta para enviarle al cliente (subida temporal de Livewire).
+     *
+     * @var TemporaryUploadedFile|null
+     */
+    public $outgoingFile = null;
+
+    /** Caso para el que se revisó el adjunto: un archivo subido en un caso no sale por otro. */
+    #[Locked]
+    public ?string $outgoingFileCase = null;
 
     public bool $relayOpen = false;
 
@@ -834,6 +847,140 @@ class AtencionWhatsapp extends Page
         if ($delivered['ok'] !== true && $delivered['reason'] !== 'invalid') {
             $this->replyNotice($delivered['reason']);
         }
+    }
+
+    /**
+     * Revisa el archivo recién subido (tipo real y tamaño) antes de mostrar «Enviar al cliente».
+     *
+     * @return array{ok: true, name: string, size: string, label: string}|array{ok: false, message: string}
+     */
+    #[Renderless]
+    public function checkOutgoingFile(): array
+    {
+        $envelope = $this->selectedEnvelope();
+        $file = $this->outgoingFile;
+
+        if ($envelope === null || (int) $envelope->taken_by !== $this->analystId()) {
+            $this->discardOutgoingFile();
+
+            return ['ok' => false, 'message' => 'Toma el caso antes de enviar archivos.'];
+        }
+
+        if (! $file instanceof TemporaryUploadedFile) {
+            return ['ok' => false, 'message' => 'No llegó el archivo. Vuelve a elegirlo.'];
+        }
+
+        $path = $this->outgoingFilePath($file);
+        $check = $path !== null ? CrmOutgoingFile::inspect($path, $file->getClientOriginalName()) : ['ok' => false, 'reason' => 'file_missing'];
+
+        if ($check['ok'] !== true) {
+            $this->discardOutgoingFile();
+
+            return ['ok' => false, 'message' => self::fileProblem($check['reason'])];
+        }
+
+        $this->outgoingFileCase = (string) $envelope->handoff_id;
+
+        return ['ok' => true, 'name' => $check['filename'], 'size' => CrmOutgoingFile::sizeLabel($check['size']), 'label' => $check['label']];
+    }
+
+    /**
+     * Envía al cliente el archivo adjunto, con un texto opcional. El id del envío lo genera el navegador
+     * para que un doble clic no lo duplique. Devuelve true si el archivo quedó en el hilo.
+     */
+    public function sendFile(string $replyId, string $caption = ''): bool
+    {
+        $envelope = $this->selectedEnvelope();
+        $file = $this->outgoingFile;
+
+        if ($envelope === null) {
+            return false;
+        }
+
+        $path = $file instanceof TemporaryUploadedFile ? $this->outgoingFilePath($file) : null;
+
+        if ($path === null || $this->outgoingFileCase !== (string) $envelope->handoff_id) {
+            $this->discardOutgoingFile();
+            $this->replyNotice('file_missing');
+
+            return false;
+        }
+
+        $staged = app(CrmOutgoingFile::class)->stage($envelope, $this->analystId(), $replyId, $path, $file->getClientOriginalName(), $caption);
+
+        if ($staged['ok'] !== true) {
+            if (in_array($staged['reason'], ['file_type', 'file_size', 'file_empty', 'not_mine', 'not_taken'], true)) {
+                $this->discardOutgoingFile();
+            }
+
+            $this->replyNotice($staged['reason'] === 'too_long' ? 'caption_too_long' : $staged['reason']);
+
+            return false;
+        }
+
+        $this->discardOutgoingFile();
+
+        $delivered = app(CrmHandoffReply::class)->deliver($envelope, $replyId);
+
+        if ($delivered['ok'] !== true && $delivered['reason'] !== 'invalid') {
+            $this->replyNotice($delivered['reason']);
+        }
+
+        return true;
+    }
+
+    /**
+     * Quita el adjunto sin enviarlo y borra la copia temporal.
+     */
+    #[Renderless]
+    public function discardOutgoingFile(): void
+    {
+        $file = $this->outgoingFile;
+
+        if ($file instanceof TemporaryUploadedFile) {
+            try {
+                $file->delete();
+            } catch (Throwable) {
+            }
+        }
+
+        $this->outgoingFile = null;
+        $this->outgoingFileCase = null;
+    }
+
+    /**
+     * Ruta local del archivo temporal. Si la subida temporal vive en otro disco, se copia a una carpeta temporal.
+     */
+    private function outgoingFilePath(TemporaryUploadedFile $file): ?string
+    {
+        try {
+            $path = $file->getRealPath();
+
+            if (is_string($path) && $path !== '' && is_file($path)) {
+                return $path;
+            }
+
+            $copy = tempnam(sys_get_temp_dir(), 'crm-file-');
+            $content = $file->get();
+
+            if ($copy === false || ! is_string($content) || file_put_contents($copy, $content) === false) {
+                return null;
+            }
+
+            return $copy;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private static function fileProblem(string $reason): string
+    {
+        return match ($reason) {
+            'file_type' => 'Ese tipo de archivo no se puede enviar. Usa PDF, imagen (JPG, PNG, WebP), Word o Excel sin macros.',
+            'file_size' => 'El archivo pesa más de '.CrmOutgoingFile::maxLabel().'. Comprímelo o envíalo en partes.',
+            'file_empty' => 'El archivo está vacío o dañado.',
+            default => 'No llegó el archivo. Vuelve a elegirlo.',
+        };
     }
 
     /**
@@ -1693,6 +1840,10 @@ class AtencionWhatsapp extends Page
             'too_long' => 'El mensaje es demasiado largo',
             'missing' => 'No se pudo enviar la propuesta',
             'document_missing' => 'Ese documento ya no está disponible',
+            'not_mine' => 'Solo quien tomó el caso puede enviar archivos',
+            'caption_too_long' => 'El texto es demasiado largo',
+            'file_missing', 'file_type', 'file_size', 'file_empty' => 'No se pudo adjuntar el archivo',
+            'storage' => 'No se pudo guardar el archivo',
             default => 'No se pudo enviar por WhatsApp',
         };
 
@@ -1702,6 +1853,9 @@ class AtencionWhatsapp extends Page
             'not_taken' => 'El bot sigue respondiendo hasta que tomes el caso.',
             'missing' => 'Vuelve a calcularla. El archivo ya no está.',
             'document_missing' => 'Pídele al supervisor que lo revise en la Biblioteca de atención.',
+            'file_missing', 'file_type', 'file_size', 'file_empty' => self::fileProblem($reason),
+            'storage' => 'Inténtalo de nuevo en un momento. Si sigue pasando, avisa a soporte.',
+            'caption_too_long' => 'El texto que acompaña al archivo admite hasta '.CrmOutgoingFile::CAPTION_MAX.' caracteres.',
             'unconfigured', 'unreachable', 'rejected', 'busy' => 'Quedó en el hilo. Puedes reintentar.',
             default => null,
         };

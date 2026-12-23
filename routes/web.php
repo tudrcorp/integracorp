@@ -2516,3 +2516,9 @@ Route::get('crm/archivos/{attachment}', App\Http\Controllers\CrmHandoffAttachmen
     ->middleware(['auth', 'throttle:120,1'])
     ->whereNumber('attachment')
     ->name('crm.attachments.show');
+
+/** Atención WhatsApp: archivo que el analista le envió al cliente. Misma regla de acceso que los del cliente. */
+Route::get('crm/enviados/{message}', App\Http\Controllers\CrmSentFileController::class)
+    ->middleware(['auth', 'throttle:120,1'])
+    ->whereNumber('message')
+    ->name('crm.sent-files.show');

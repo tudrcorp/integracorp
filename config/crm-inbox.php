@@ -118,6 +118,16 @@ return [
     ],
 
     /**
+     * Archivos que el analista adjunta desde su computadora y le envía al cliente (PDF, imagen, Word, Excel).
+     * Se guardan en el disco privado de los adjuntos y se borran a los mismos días de resguardo (media.retention_days).
+     * El bot los recibe en base64: 10 MB de archivo son ~14 MB de petición (revisar client_max_body_size en nginx).
+     */
+    'outgoing_files' => [
+        'max_mb' => (int) env('CRM_OUTGOING_FILE_MAX_MB', 10),
+        'directory' => 'crm/sent',
+    ],
+
+    /**
      * Archivos que el cliente envía por WhatsApp (POST /api/crm/handoff/media). n8n los descarga de
      * Evolution y los manda en base64, firmados como el resto. Se guardan en el disco privado y, al
      * cerrar la conversación, el analista los agrega al caso de telemedicina del paciente.

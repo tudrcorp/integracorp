@@ -173,7 +173,7 @@ final class CrmAuditCase
                 'time' => self::when($at, true),
                 'direction' => $direction,
                 'kind' => $kind,
-                'kind_label' => self::kindLabel($direction, $kind),
+                'kind_label' => self::kindLabel($direction, $kind, is_array($data['file'] ?? null) ? $data['file'] : null),
                 'author' => $direction === 'in' ? 'Cliente' : ($event->actor_name ?? ($kind === 'note' ? 'Sistema' : 'Sistema / bot')),
                 'author_id' => $event->actor_id,
                 'holder_id' => self::holderAt($segments, $at),
@@ -458,8 +458,15 @@ final class CrmAuditCase
         return $rows;
     }
 
-    private static function kindLabel(string $direction, string $kind): string
+    /**
+     * @param  array<string, mixed>|null  $file  Archivo que el analista adjuntó desde su computadora.
+     */
+    private static function kindLabel(string $direction, string $kind, ?array $file = null): string
     {
+        if ($file !== null && $direction === 'out') {
+            return 'Archivo enviado: '.mb_substr((string) ($file['name'] ?? ''), 0, 80);
+        }
+
         if ($direction === 'in') {
             return $kind === 'media' ? 'Adjunto del cliente' : 'Cliente';
         }

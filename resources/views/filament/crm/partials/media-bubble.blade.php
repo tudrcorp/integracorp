@@ -1,4 +1,5 @@
-{{-- Archivo que envió el cliente: imagen con vista previa, nota de voz con reproductor o tarjeta de documento. --}}
+{{-- Archivo del hilo (del cliente o el que envió el analista, $sent): imagen con vista previa, nota de voz con reproductor o tarjeta de documento. --}}
+@php($sent = $sent ?? false)
 <div class="crm-media">
     @if ($media['purged'])
         <span class="crm-media-file" aria-disabled="true">
@@ -7,7 +8,7 @@
         </span>
     @elseif ($media['previewable'])
         <a href="{{ $media['url'] }}" target="_blank" rel="noopener" title="Abrir la imagen en otra pestaña">
-            <img class="crm-media-img" src="{{ $media['url'] }}" alt="Imagen enviada por el cliente: {{ $media['name'] }}" loading="lazy" decoding="async">
+            <img class="crm-media-img" src="{{ $media['url'] }}" alt="{{ $sent ? 'Imagen enviada al cliente' : 'Imagen enviada por el cliente' }}: {{ $media['name'] }}" loading="lazy" decoding="async">
         </a>
     @elseif ($media['audio'])
         <audio controls preload="none" src="{{ $media['url'] }}" aria-label="Nota de voz del cliente"></audio>

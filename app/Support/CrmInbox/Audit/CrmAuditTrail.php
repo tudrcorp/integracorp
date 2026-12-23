@@ -8,6 +8,7 @@ use App\Models\CrmAuditEvent;
 use App\Models\CrmHandoffEnvelope;
 use App\Models\CrmHandoffMessage;
 use App\Models\User;
+use App\Support\CrmInbox\CrmOutgoingFile;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -227,7 +228,7 @@ final class CrmAuditTrail
         $body = (string) $message->body;
         $meta = is_array($message->meta) ? $message->meta : [];
 
-        return [
+        $data = [
             'direction' => (string) $message->direction,
             'kind' => (string) ($message->kind ?? 'message'),
             'status' => (string) ($message->status ?? ''),
@@ -239,6 +240,17 @@ final class CrmAuditTrail
             'attachment_id' => isset($meta['attachment_id']) ? (int) $meta['attachment_id'] : null,
             'phone' => (string) $message->phone,
         ];
+
+        if (CrmOutgoingFile::isUpload($meta)) {
+            $data['file'] = [
+                'name' => (string) ($meta['filename'] ?? ''),
+                'mime' => (string) ($meta['mime'] ?? ''),
+                'size' => (int) ($meta['size'] ?? 0),
+                'sha256' => (string) ($meta['sha256'] ?? ''),
+            ];
+        }
+
+        return $data;
     }
 
     public static function messageKey(int $messageId): string

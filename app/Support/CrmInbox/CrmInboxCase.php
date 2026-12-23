@@ -284,7 +284,9 @@ final class CrmInboxCase
             'delivered_time' => $message->delivered_at?->timezone('America/Caracas')->format('H:i'),
             'document' => $kind === 'quote',
             'kind' => $kind,
-            'library' => $kind === 'document' && is_array($message->meta) ? [
+            'file' => $kind === 'document' && CrmOutgoingFile::isUpload(is_array($message->meta) ? $message->meta : null) ? CrmOutgoingFile::item($message) : null,
+            'caption' => $kind === 'document' && is_array($message->meta) && CrmOutgoingFile::isUpload($message->meta) ? (string) ($message->meta['caption'] ?? '') : '',
+            'library' => $kind === 'document' && is_array($message->meta) && ! CrmOutgoingFile::isUpload($message->meta) ? [
                 'title' => mb_substr((string) ($message->meta['title'] ?? $message->body), 0, 80),
                 'filename' => mb_substr((string) ($message->meta['filename'] ?? ''), 0, 120),
             ] : null,

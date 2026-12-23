@@ -266,6 +266,7 @@
                             <dt>1.ª respuesta (mediana)</dt><dd>{{ $dur($selected['first_reply_median']) }}</dd>
                             <dt>Duración de la atención</dt><dd>{{ $dur($selected['handle_median']) }}</dd>
                             <dt>Mensajes a clientes</dt><dd>{{ $selected['messages'] }}</dd>
+                            <dt>Archivos enviados</dt><dd>{{ $selected['files_sent'] ?? 0 }}</dd>
                             <dt>Mensajes no entregados</dt><dd>{{ $selected['failed'] }}</dd>
                             <dt>Recordatorios programados</dt><dd>{{ $selected['follow_ups'] }}</dd>
                         </dl>
