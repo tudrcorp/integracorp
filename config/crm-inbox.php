@@ -118,6 +118,21 @@ return [
     ],
 
     /**
+     * «Derivar a Farmadoc»: el analista pasa el caso a la Bandeja WhatsApp de Farmadoc (farmasysdoc) por la misma
+     * API que usa el bot con la opción 2 (POST /api/external/whatsapp-handoffs). La clave es un cliente API de
+     * farmasysdoc con el permiso «derivaciones-sol2», limitado a la IP de este servidor. Sin URL o clave, la acción
+     * no aparece.
+     */
+    'farmadoc' => [
+        'handoff_url' => env('CRM_FARMADOC_HANDOFF_URL', ''),
+        'token' => env('CRM_FARMADOC_HANDOFF_TOKEN', ''),
+        'whatsapp_number' => env('CRM_FARMADOC_WHATSAPP_NUMBER', ''),
+        'timeout' => (int) env('CRM_FARMADOC_TIMEOUT', 12),
+        /** Archivos del cliente que viajan al expediente de Farmadoc: tope por archivo (Farmadoc acepta hasta 10 MB). */
+        'max_file_mb' => (int) env('CRM_FARMADOC_MAX_FILE_MB', 10),
+    ],
+
+    /**
      * Archivos que el analista adjunta desde su computadora y le envía al cliente (PDF, imagen, Word, Excel).
      * Se guardan en el disco privado de los adjuntos y se borran a los mismos días de resguardo (media.retention_days).
      * El bot los recibe en base64: 10 MB de archivo son ~14 MB de petición (revisar client_max_body_size en nginx).

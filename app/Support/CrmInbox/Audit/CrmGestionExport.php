@@ -122,6 +122,7 @@ final class CrmGestionExport
             'Conversión %' => $row['conversion'] ?? '',
             'Mensajes a clientes' => $value('messages'),
             'Archivos enviados' => $value('files_sent'),
+            'Derivados a Farmadoc' => $value('farmadoc'),
             'Mensajes no entregados' => $value('failed'),
             'Recordatorios' => $value('follow_ups'),
             'Avisos mostrados' => $value('alerts_shown'),

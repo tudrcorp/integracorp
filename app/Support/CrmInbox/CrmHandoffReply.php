@@ -152,13 +152,18 @@ final class CrmHandoffReply
      *
      * @return array{ok: true, already: bool}|array{ok: false, reason: string}
      */
-    public function finishing(CrmHandoffEnvelope $envelope, string $clientName, ?int $userId): array
+    /**
+     * Mensaje de cierre. $text reemplaza el texto de siempre (p. ej. al derivar a Farmadoc, con su número).
+     */
+    public function finishing(CrmHandoffEnvelope $envelope, string $clientName, ?int $userId, ?string $text = null): array
     {
         if ($envelope->finished_at !== null) {
             return ['ok' => true, 'already' => true];
         }
 
-        return $this->spoken($envelope, 'finish', CrmAnalystName::finishing($clientName), $userId);
+        $text = $text !== null ? trim($text) : '';
+
+        return $this->spoken($envelope, 'finish', $text !== '' ? $text : CrmAnalystName::finishing($clientName), $userId);
     }
 
     /**

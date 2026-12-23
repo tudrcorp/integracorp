@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Support\CrmInbox;
 
-use Illuminate\Support\Facades\DB;
-use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use App\Enums\CrmCaseOutcome;
 use App\Models\CrmHandoffEnvelope;
+use App\Support\CrmInbox\Audit\CrmAuditTrail;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -31,7 +31,7 @@ final class CrmHandoffFinish
     /**
      * @return array{ok: true, already: bool}|array{ok: false, reason: 'not_taken'|'ended'|'busy'|'farewell'|'unconfigured'|'unreachable'|'rejected'}
      */
-    public function finish(CrmHandoffEnvelope $envelope, int $userId, ?CrmCaseOutcome $outcome = null, ?string $note = null): array
+    public function finish(CrmHandoffEnvelope $envelope, int $userId, ?CrmCaseOutcome $outcome = null, ?string $note = null, ?string $farewell = null): array
     {
         $envelope->refresh();
 
@@ -67,9 +67,9 @@ final class CrmHandoffFinish
         }
 
         try {
-            $farewell = app(CrmHandoffReply::class)->finishing($envelope, $this->clientName($envelope), $userId);
+            $goodbye = app(CrmHandoffReply::class)->finishing($envelope, $this->clientName($envelope), $userId, $farewell);
 
-            if ($farewell['ok'] !== true) {
+            if ($goodbye['ok'] !== true) {
                 return ['ok' => false, 'reason' => 'farewell'];
             }
 

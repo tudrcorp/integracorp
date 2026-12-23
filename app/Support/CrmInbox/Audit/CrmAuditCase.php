@@ -253,6 +253,7 @@ final class CrmAuditCase
             CrmAuditTrail::ALERT_SHOWN => (($data['kind'] ?? '') === 'assign' ? 'Aviso de caso asignado' : (($data['kind'] ?? '') === 'move' ? 'Aviso de caso que llegó de otra área' : 'Aviso de caso nuevo')).' en la modal «Llegó una conversación».',
             CrmAuditTrail::ALERT_SNOOZED => ($data['modal'] ?? '') === 'espera' ? 'Pospuso 1 hora la modal roja de espera.' : 'Pulsó «Recordar en 1 min» en la modal de caso entrante.',
             CrmAuditTrail::ALERT_OPENED => 'Abrió el caso desde la modal sin tomarlo.',
+            CrmAuditTrail::FARMADOC_REFERRED => 'Lo derivó a la Bandeja WhatsApp de Farmadoc'.(isset($data['reason']) && is_string($data['reason']) ? ' · motivo: '.$data['reason'] : '').(isset($data['conversation_id']) ? ' · caso #'.(int) $data['conversation_id'].' en Farmadoc' : '').(isset($data['files']) ? ' · '.(int) $data['files'].' archivo(s) enviados' : '').'.',
             CrmAuditTrail::ALERT_TAKEN => 'Tomó el caso desde la modal'.(isset($data['reaction_seconds']) ? ' a los '.self::duration((int) $data['reaction_seconds']).' de verlo.' : '.'),
             'caso_borrado' => 'El caso se borró de la bandeja. La bitácora conserva su historia.',
             default => '',

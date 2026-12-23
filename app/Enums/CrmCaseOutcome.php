@@ -19,6 +19,7 @@ enum CrmCaseOutcome: string
     case InfoOnly = 'informacion';
     case NoAnswer = 'no_responde';
     case Referred = 'derivado';
+    case FarmadocReferred = 'derivado_farmadoc';
     case Spam = 'spam';
     case Other = 'otro';
 
@@ -34,6 +35,7 @@ enum CrmCaseOutcome: string
             self::InfoOnly => 'Solo pedía información',
             self::NoAnswer => 'Dejó de responder',
             self::Referred => 'Lo atiende otra área',
+            self::FarmadocReferred => 'Derivado a Farmadoc',
             self::Spam => 'Número equivocado o spam',
             self::Other => 'Otro motivo',
         };
@@ -53,6 +55,14 @@ enum CrmCaseOutcome: string
     }
 
     /**
+     * Lo elige el analista al cerrar. «Derivado a Farmadoc» no: lo pone solo la acción «Derivar a Farmadoc».
+     */
+    public function isManual(): bool
+    {
+        return $this !== self::FarmadocReferred;
+    }
+
+    /**
      * @return array<string, string>
      */
     public static function options(): array
@@ -60,7 +70,9 @@ enum CrmCaseOutcome: string
         $options = [];
 
         foreach (self::cases() as $case) {
-            $options[$case->value] = $case->label();
+            if ($case->isManual()) {
+                $options[$case->value] = $case->label();
+            }
         }
 
         return $options;

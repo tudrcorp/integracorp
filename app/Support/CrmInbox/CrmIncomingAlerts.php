@@ -59,6 +59,11 @@ final class CrmIncomingAlerts
     private static array $panelsMemo = [];
 
     /**
+     * @var array<int, bool>
+     */
+    private static array $administratorMemo = [];
+
+    /**
      * Bandejas que atiende el usuario: departamento del área y permiso de la página.
      *
      * @return list<string>
@@ -96,6 +101,43 @@ final class CrmIncomingAlerts
     public static function receives(?User $user): bool
     {
         return $user instanceof User && self::panelsFor($user) !== [];
+    }
+
+    /**
+     * ¿Ve las modales de caso nuevo y de cliente esperando? Solo los analistas que atienden: los administradores
+     * (SUPERADMIN y supervisores de la bandeja) siguen las conversaciones desde Atención y Supervisión WhatsApp.
+     */
+    public static function showsModals(?User $user): bool
+    {
+        return self::receives($user) && ! self::isAdministrator($user);
+    }
+
+    /**
+     * SUPERADMIN o supervisor de la bandeja de alguno de los paneles.
+     */
+    public static function isAdministrator(?User $user): bool
+    {
+        if (! $user instanceof User) {
+            return false;
+        }
+
+        $id = (int) $user->getKey();
+
+        if (isset(self::$administratorMemo[$id])) {
+            return self::$administratorMemo[$id];
+        }
+
+        if (UserNavigationAccess::isSuperAdmin($user)) {
+            return self::$administratorMemo[$id] = true;
+        }
+
+        foreach (array_keys(self::INBOX_PAGES) as $panel) {
+            if (CrmInboxSupervisor::can($user, $panel)) {
+                return self::$administratorMemo[$id] = true;
+            }
+        }
+
+        return self::$administratorMemo[$id] = false;
     }
 
     public static function canSee(User $user, CrmHandoffEnvelope $envelope): bool
@@ -312,6 +354,7 @@ final class CrmIncomingAlerts
     public static function forgetMemo(): void
     {
         self::$panelsMemo = [];
+        self::$administratorMemo = [];
     }
 
     private static function snoozeKey(string $prefix, int $userId, string $handoffId): string

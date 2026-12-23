@@ -134,6 +134,17 @@
 >
     <div wire:init="refresh" wire:poll.keep-alive.{{ $pollSeconds }}s="refresh" hidden></div>
 
+    @if ($away)
+        <div class="crm-away-bar" role="status" aria-live="polite" wire:key="crm-away-bar">
+            <span class="crm-away-dot" aria-hidden="true"></span>
+            <span class="crm-away-text"><b>Estás en «Ausente»:</b> no recibes avisos de casos nuevos ni de clientes esperando.</span>
+            <button type="button" class="crm-away-btn" wire:click="backToAvailable" wire:loading.attr="disabled" wire:target="backToAvailable">
+                <span wire:loading.remove wire:target="backToAvailable">Volver a Disponible</span>
+                <span wire:loading wire:target="backToAvailable">Cambiando…</span>
+            </button>
+        </div>
+    @endif
+
     @if ($current)
         <div
             wire:key="crm-ia-{{ $current['id'] }}"
@@ -292,6 +303,46 @@
     @endif
 
     <style>
+        .crm-away-bar {
+            position: fixed;
+            left: 50%;
+            bottom: 16px;
+            transform: translateX(-50%);
+            z-index: 60;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            max-width: calc(100vw - 32px);
+            padding: 10px 12px 10px 14px;
+            border: 1px solid #f59e0b;
+            border-radius: 12px;
+            background: #fffbeb;
+            color: #78350f;
+            font-size: 13px;
+            line-height: 1.35;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+        }
+        .crm-away-dot { flex: none; width: 10px; height: 10px; border-radius: 999px; background: #f59e0b; }
+        .crm-away-text { min-width: 0; }
+        .crm-away-btn {
+            flex: none;
+            border: 0;
+            border-radius: 8px;
+            padding: 7px 12px;
+            background: #b45309;
+            color: #fff;
+            font-weight: 700;
+            font-size: 13px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .crm-away-btn:hover { background: #92400e; }
+        .crm-away-btn:disabled { opacity: .7; cursor: wait; }
+        .dark .crm-away-bar { background: #3b2a0a; border-color: #b45309; color: #fde68a; }
+        @media (max-width: 640px) {
+            .crm-away-bar { left: 16px; right: 16px; transform: none; flex-wrap: wrap; bottom: 12px; }
+            .crm-away-btn { width: 100%; }
+        }
         .crm-ia-backdrop {
             position: fixed;
             inset: 0;

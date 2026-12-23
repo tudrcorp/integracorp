@@ -22,7 +22,7 @@ final class CrmHandoffOutcome
         $outcome = CrmCaseOutcome::tryFrom(trim($value));
         $note = trim(preg_replace('/\s+/u', ' ', $note) ?? '');
 
-        if ($outcome === null) {
+        if ($outcome === null || ! $outcome->isManual()) {
             return ['ok' => false, 'reason' => 'outcome'];
         }
 

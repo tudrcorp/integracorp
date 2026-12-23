@@ -20,6 +20,18 @@ uses(Tests\TestCase::class);
 /**
  * Modal «llegó una conversación» del CRM. Escribe dentro de una transacción que siempre se revierte.
  */
+/**
+ * Analista de Negocios con el permiso «Atención WhatsApp» (sin SUPERADMIN: las modales son para quien atiende).
+ */
+function crmInboxAnalyst(User $user): User
+{
+    $user->setRelation('permissions', new Illuminate\Database\Eloquent\Collection([
+        (new App\Models\Permission)->forceFill(['slug' => 'atencion-whatsapp', 'module' => 'NEGOCIOS']),
+    ]));
+
+    return $user;
+}
+
 beforeEach(function (): void {
     DB::beginTransaction();
     CrmInboxCache::reset();
@@ -34,7 +46,7 @@ beforeEach(function (): void {
         return $user;
     };
 
-    $this->me = ($this->makeUser)(['NEGOCIOS', 'SUPERADMIN'], random_int(900000000, 909999999));
+    $this->me = crmInboxAnalyst(($this->makeUser)(['NEGOCIOS'], random_int(900000000, 909999999)));
     $this->envelope = fn (array $extra = []): CrmHandoffEnvelope => CrmHandoffEnvelope::query()->create([
         'handoff_id' => (string) random_int(800000000, 899999999),
         'phone' => '58414'.random_int(1000000, 9999999),
@@ -53,7 +65,12 @@ afterEach(function (): void {
 });
 
 it('solo la ve quien atiende un área del CRM y está activo', function (): void {
-    expect(CrmIncomingAlerts::panelsFor($this->me))->toBe(['business', 'operations', 'administration'])
+    $superadmin = ($this->makeUser)(['NEGOCIOS', 'SUPERADMIN'], 910000004);
+
+    expect(CrmIncomingAlerts::panelsFor($this->me))->toBe(['business'])
+        ->and(CrmIncomingAlerts::showsModals($this->me))->toBeTrue()
+        ->and(CrmIncomingAlerts::panelsFor($superadmin))->toBe(['business', 'operations', 'administration'])
+        ->and(CrmIncomingAlerts::showsModals($superadmin))->toBeFalse()
         ->and(CrmIncomingAlerts::receives(($this->makeUser)(['MARKETING'], 910000001)))->toBeFalse()
         ->and(CrmIncomingAlerts::receives(($this->makeUser)(['SUPERADMIN'], 910000002, 'INACTIVO')))->toBeFalse()
         ->and(CrmIncomingAlerts::receives(($this->makeUser)(['SUPERADMIN'], 910000003, 'ACTIVO', 'externo@gmail.com')))->toBeFalse()

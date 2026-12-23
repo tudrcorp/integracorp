@@ -365,7 +365,8 @@ class CrmWaitingAlertModal extends Component
     {
         $userId = (int) $user->getKey();
 
-        if (! in_array(CrmInboxPresence::chosen($userId), [CrmInboxPresence::AVAILABLE, CrmInboxPresence::BUSY], true)
+        if (! CrmIncomingAlerts::showsModals($user)
+            || ! in_array(CrmInboxPresence::chosen($userId), [CrmInboxPresence::AVAILABLE, CrmInboxPresence::BUSY], true)
             || CrmWaitingAlerts::isQuiet($userId)) {
             $this->items = [];
             $this->total = 0;

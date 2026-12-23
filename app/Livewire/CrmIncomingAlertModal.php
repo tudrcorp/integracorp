@@ -62,6 +62,10 @@ class CrmIncomingAlertModal extends Component
     #[Locked]
     public string $hostPanel = '';
 
+    /** El analista eligió «Ausente»: se muestra la franja para volver a «Disponible». */
+    #[Locked]
+    public bool $away = false;
+
     /**
      * Casos que ya sonaron en esta pestaña: volver a mostrarlos tras «recordar» no repite el aviso de llegada.
      *
@@ -214,10 +218,35 @@ class CrmIncomingAlertModal extends Component
 
         $this->items = [];
         $this->total = 0;
+        $this->away = true;
 
         Notification::make()
             ->title('Ahora estás: Ausente')
-            ->body('No te llegan casos nuevos. Vuelve a «Disponible» desde Atención WhatsApp cuando puedas atender.')
+            ->body('No te llegan casos nuevos. Vuelve a «Disponible» con la franja amarilla cuando puedas atender.')
+            ->success()
+            ->send();
+    }
+
+    /**
+     * Franja «Estás en Ausente» → «Volver a Disponible»: vuelve a recibir avisos al instante.
+     */
+    public function backToAvailable(): void
+    {
+        $user = $this->user();
+
+        if ($user === null || ! CrmInboxPresence::set((int) $user->getKey(), CrmInboxPresence::AVAILABLE, 'franja')) {
+            return;
+        }
+
+        $this->away = false;
+        $this->checkedAt = time();
+        $this->pulse = CrmInboxPulse::current();
+        $this->load($user, announce: true);
+        $this->dispatch('crm-presence-changed', status: CrmInboxPresence::AVAILABLE);
+
+        Notification::make()
+            ->title('Ahora estás: Disponible')
+            ->body('Vuelves a recibir los avisos de casos nuevos y de clientes esperando.')
             ->success()
             ->send();
     }
@@ -241,7 +270,11 @@ class CrmIncomingAlertModal extends Component
         $previous = array_map('strval', array_keys($previousItems));
         $userId = (int) $user->getKey();
 
-        if (! in_array(CrmInboxPresence::chosen($userId), [CrmInboxPresence::AVAILABLE, CrmInboxPresence::BUSY], true)) {
+        $chosen = CrmInboxPresence::chosen($userId);
+        $shows = CrmIncomingAlerts::showsModals($user);
+        $this->away = $shows && $chosen === CrmInboxPresence::AWAY;
+
+        if (! $shows || ! in_array($chosen, [CrmInboxPresence::AVAILABLE, CrmInboxPresence::BUSY], true)) {
             $this->items = [];
             $this->total = 0;
             $this->wakeAt = null;
@@ -383,7 +416,7 @@ class CrmIncomingAlertModal extends Component
 
     private function signature(): string
     {
-        return md5((string) json_encode([$this->items, $this->total]));
+        return md5((string) json_encode([$this->items, $this->total, $this->away]));
     }
 
     private function user(): ?User
