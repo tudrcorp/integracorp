@@ -198,7 +198,7 @@ final class CrmAuditCase
         $rows = [];
 
         foreach ($events as $event) {
-            if ($event->event === CrmAuditTrail::MESSAGE) {
+            if ($event->event === CrmAuditTrail::MESSAGE || $event->event === CrmAuditTrail::ALERT_SHOWN) {
                 continue;
             }
 
@@ -250,6 +250,10 @@ final class CrmAuditCase
             CrmAuditTrail::MESSAGE_FAILED => 'WhatsApp no confirmó la entrega ('.($data['attempts'] ?? 0).' intento(s)).',
             CrmAuditTrail::MESSAGE_DELETED => 'Se borró de la bandeja. Texto original: «'.mb_strimwidth((string) ($data['body'] ?? ''), 0, 300, '…').'»',
             CrmAuditTrail::ALERT_DISMISSED => 'No verá más este caso en la modal roja. Razón: «'.mb_strimwidth((string) ($data['reason'] ?? ''), 0, 300, '…').'»',
+            CrmAuditTrail::ALERT_SHOWN => (($data['kind'] ?? '') === 'assign' ? 'Aviso de caso asignado' : (($data['kind'] ?? '') === 'move' ? 'Aviso de caso que llegó de otra área' : 'Aviso de caso nuevo')).' en la modal «Llegó una conversación».',
+            CrmAuditTrail::ALERT_SNOOZED => ($data['modal'] ?? '') === 'espera' ? 'Pospuso 1 hora la modal roja de espera.' : 'Pulsó «Recordar en 1 min» en la modal de caso entrante.',
+            CrmAuditTrail::ALERT_OPENED => 'Abrió el caso desde la modal sin tomarlo.',
+            CrmAuditTrail::ALERT_TAKEN => 'Tomó el caso desde la modal'.(isset($data['reaction_seconds']) ? ' a los '.self::duration((int) $data['reaction_seconds']).' de verlo.' : '.'),
             'caso_borrado' => 'El caso se borró de la bandeja. La bitácora conserva su historia.',
             default => '',
         });

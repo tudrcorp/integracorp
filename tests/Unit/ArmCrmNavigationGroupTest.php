@@ -15,6 +15,7 @@ it('agrupa todo Atención WhatsApp bajo «ARM/CRM» en el orden de trabajo', fun
     [App\Filament\Business\Pages\SupervisionWhatsapp::class, 2],
     [App\Filament\Business\Pages\BibliotecaAtencion::class, 3],
     [App\Filament\Business\Pages\AuditoriaWhatsapp::class, 4],
+    [App\Filament\Business\Pages\GestionAnalistasWhatsapp::class, 5],
     [App\Filament\Operations\Pages\AtencionWhatsapp::class, 1],
     [App\Filament\Administration\Pages\AtencionWhatsapp::class, 1],
 ]);

@@ -59,6 +59,7 @@ final class CrmAuditStats
             $events = CrmAuditEvent::query()
                 ->whereIn('handoff_id', $chunk)
                 ->where('event', '!=', CrmAuditTrail::MESSAGE)
+                ->whereNotIn('event', [CrmAuditTrail::ALERT_SHOWN, CrmAuditTrail::ALERT_SNOOZED, CrmAuditTrail::ALERT_OPENED, CrmAuditTrail::ALERT_TAKEN])
                 ->orderBy('occurred_at')->orderBy('id')
                 ->get(['id', 'handoff_id', 'event', 'actor_id', 'actor_name', 'occurred_at', 'source', 'data'])
                 ->groupBy('handoff_id');

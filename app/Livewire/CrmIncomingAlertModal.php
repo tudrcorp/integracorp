@@ -6,6 +6,7 @@ namespace App\Livewire;
 
 use App\Models\CrmHandoffEnvelope;
 use App\Models\User;
+use App\Support\CrmInbox\Audit\CrmAlertAudit;
 use App\Support\CrmInbox\CrmHandoffReply;
 use App\Support\CrmInbox\CrmHandoffTakeover;
 use App\Support\CrmInbox\CrmInboxPresence;
@@ -150,6 +151,7 @@ class CrmIncomingAlertModal extends Component
                 return;
             }
 
+            CrmAlertAudit::taken($userId, $envelope);
             $introduced = app(CrmHandoffReply::class)->introduce($envelope, $userId, (string) $user->name);
 
             Notification::make()
@@ -179,6 +181,7 @@ class CrmIncomingAlertModal extends Component
         }
 
         CrmIncomingAlerts::snooze((int) $user->getKey(), [$handoffId]);
+        CrmAlertAudit::opened((int) $user->getKey(), $handoffId);
         $this->openInbox($envelope);
     }
 
@@ -194,6 +197,7 @@ class CrmIncomingAlertModal extends Component
         }
 
         CrmIncomingAlerts::snooze((int) $user->getKey(), array_column($this->items, 'id'));
+        CrmAlertAudit::snoozed((int) $user->getKey(), array_map('strval', array_column($this->items, 'id')), CrmAlertAudit::MODAL_INCOMING);
         $this->load($user, announce: false);
     }
 
@@ -204,7 +208,7 @@ class CrmIncomingAlertModal extends Component
     {
         $user = $this->user();
 
-        if ($user === null || ! CrmInboxPresence::set((int) $user->getKey(), CrmInboxPresence::AWAY)) {
+        if ($user === null || ! CrmInboxPresence::set((int) $user->getKey(), CrmInboxPresence::AWAY, 'aviso')) {
             return;
         }
 
@@ -261,6 +265,7 @@ class CrmIncomingAlertModal extends Component
         $fresh = array_values(array_diff($current, $this->announced));
 
         if ($fresh !== []) {
+            CrmAlertAudit::shown($userId, array_values(array_filter($this->items, fn (array $item): bool => in_array($item['id'], $fresh, true))));
             $this->announced = array_slice([...$this->announced, ...$fresh], -200);
             $this->dispatch(self::SOUND_EVENT, ids: $fresh);
         }

@@ -59,6 +59,25 @@ final class CrmAuditTrail
     /** Un analista dejó de ver el caso en la modal roja «cliente sin respuesta» (con razón). */
     public const ALERT_DISMISSED = 'aviso_descartado';
 
+    /** Se le mostró al analista la modal «Llegó una conversación» con este caso (una vez por analista y tipo). */
+    public const ALERT_SHOWN = 'aviso_mostrado';
+
+    /** «Recordar en 1 min» en la modal de caso entrante o en la roja de espera. */
+    public const ALERT_SNOOZED = 'aviso_pospuesto';
+
+    /** «Ver en la bandeja» desde la modal: abrió el caso sin tomarlo. */
+    public const ALERT_OPENED = 'aviso_abierto';
+
+    /** Tomó el caso desde la modal de caso entrante. */
+    public const ALERT_TAKEN = 'aviso_tomado';
+
+    /**
+     * Eventos de los avisos (modales): miden la reacción del analista, no cambian el caso.
+     *
+     * @var list<string>
+     */
+    public const ALERT_EVENTS = [self::ALERT_SHOWN, self::ALERT_SNOOZED, self::ALERT_OPENED, self::ALERT_TAKEN, self::ALERT_DISMISSED];
+
     public const SOURCE_LIVE = 'en_vivo';
 
     public const SOURCE_REBUILT = 'reconstruido';
@@ -84,6 +103,10 @@ final class CrmAuditTrail
         self::MESSAGE_FAILED => 'Mensaje no entregado',
         self::MESSAGE_DELETED => 'Mensaje borrado',
         self::ALERT_DISMISSED => 'Descartó el aviso de espera',
+        self::ALERT_SHOWN => 'Se le mostró el aviso',
+        self::ALERT_SNOOZED => 'Pospuso el aviso',
+        self::ALERT_OPENED => 'Abrió el caso sin tomarlo',
+        self::ALERT_TAKEN => 'Tomó el caso desde el aviso',
     ];
 
     private static ?bool $ready = null;
@@ -126,6 +149,7 @@ final class CrmAuditTrail
         ?string $dedupeKey = null,
         ?int $messageId = null,
         string $source = self::SOURCE_LIVE,
+        bool $sealSoon = true,
     ): void {
         if (! self::ready()) {
             return;
@@ -170,7 +194,9 @@ final class CrmAuditTrail
             return;
         }
 
-        CrmAuditSealer::sealSoon();
+        if ($sealSoon) {
+            CrmAuditSealer::sealSoon();
+        }
     }
 
     /**
