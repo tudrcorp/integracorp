@@ -35,6 +35,7 @@
             ['Duración de la atención (mediana)', $dur($analyst['handle_median']), '—'],
             ['Mensajes a clientes', $analyst['messages'], $team['messages']],
             ['Archivos enviados', $analyst['files_sent'] ?? 0, $team['files_sent'] ?? 0],
+            ['Derivados a Farmadoc', $analyst['farmadoc'] ?? 0, $team['farmadoc'] ?? 0],
             ['Mensajes no entregados', $analyst['failed'], $team['failed']],
             ['Horas conectado', $hrs($analyst['connected_seconds']), $hrs($team['connected_seconds'])],
             ['Horas ausente', $hrs($analyst['away_seconds']), $hrs($team['away_seconds'])],

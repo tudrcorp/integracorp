@@ -72,6 +72,9 @@ final class CrmAuditTrail
     /** Tomó el caso desde la modal de caso entrante. */
     public const ALERT_TAKEN = 'aviso_tomado';
 
+    /** El analista derivó el caso a la Bandeja WhatsApp de Farmadoc (farmasysdoc). */
+    public const FARMADOC_REFERRED = 'derivado_farmadoc';
+
     /**
      * Eventos de los avisos (modales): miden la reacción del analista, no cambian el caso.
      *
@@ -108,6 +111,7 @@ final class CrmAuditTrail
         self::ALERT_SNOOZED => 'Pospuso el aviso',
         self::ALERT_OPENED => 'Abrió el caso sin tomarlo',
         self::ALERT_TAKEN => 'Tomó el caso desde el aviso',
+        self::FARMADOC_REFERRED => 'Derivado a Farmadoc',
     ];
 
     private static ?bool $ready = null;

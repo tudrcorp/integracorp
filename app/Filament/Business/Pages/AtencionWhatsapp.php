@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Support\CrmInbox\Audit\CrmAnalystPerformance;
 use App\Support\CrmInbox\Audit\CrmAuditCase;
 use App\Support\CrmInbox\CrmAnalystName;
+use App\Support\CrmInbox\CrmFarmadocReferral;
 use App\Support\CrmInbox\CrmHandoffAssign;
 use App\Support\CrmInbox\CrmHandoffAttachmentFiling;
 use App\Support\CrmInbox\CrmHandoffClose;
@@ -53,6 +54,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -185,6 +187,17 @@ class AtencionWhatsapp extends Page
     public array $historyThreads = [];
 
     public bool $followUpOpen = false;
+
+    /** Formulario «Derivar a Farmadoc» abierto sobre el caso propio. */
+    public bool $farmadocOpen = false;
+
+    /**
+     * Nota, archivos y mensaje al cliente que se proponen al abrir «Derivar a Farmadoc».
+     *
+     * @var array<string, mixed>|null
+     */
+    #[Locked]
+    public ?array $farmadocDraft = null;
 
     /**
      * Archivo que el analista adjunta para enviarle al cliente (subida temporal de Livewire).
@@ -715,6 +728,90 @@ class AtencionWhatsapp extends Page
         $this->relayTo((int) $this->analystId(), true);
     }
 
+    /**
+     * Abre «Derivar a Farmadoc» con la nota ya escrita y los archivos del cliente que Farmadoc acepta.
+     */
+    public function openFarmadoc(): void
+    {
+        $envelope = $this->selectedEnvelope();
+
+        if ($envelope === null || (int) $envelope->taken_by !== $this->analystId() || ! CrmFarmadocReferral::configured()) {
+            $this->farmadocOpen = false;
+
+            return;
+        }
+
+        $this->clearTransfers();
+        $this->farmadocDraft = CrmFarmadocReferral::draft($envelope);
+        $this->farmadocOpen = true;
+    }
+
+    public function closeFarmadoc(): void
+    {
+        $this->farmadocOpen = false;
+        $this->farmadocDraft = null;
+    }
+
+    /**
+     * Deriva el caso a Farmadoc. Devuelve true si quedó derivado y finalizado aquí.
+     *
+     * @param  list<int|string>  $fileIds
+     */
+    public function referToFarmadoc(string $reason, string $other = '', string $note = '', array $fileIds = []): bool
+    {
+        $envelope = $this->selectedEnvelope();
+        $user = Auth::user();
+
+        if ($envelope === null || ! $user instanceof User) {
+            return false;
+        }
+
+        $result = app(CrmFarmadocReferral::class)->refer($envelope, $user, $reason, $other, $note, array_values(array_map('intval', $fileIds)));
+
+        if ($result['ok'] !== true) {
+            $this->farmadocNotice($result['reason'], $result['detail'] ?? null);
+
+            return false;
+        }
+
+        $this->farmadocOpen = false;
+        $this->farmadocDraft = null;
+
+        Notification::make()
+            ->title('Caso derivado a Farmadoc')
+            ->body($result['already']
+                ? 'Ya estaba derivado.'
+                : 'El cliente recibió el número de Farmadoc'.($result['files'] > 0 ? ' y sus '.$result['files'].' archivo(s) van a su expediente.' : '.').' El caso se cerró aquí.')
+            ->success()
+            ->send();
+
+        return true;
+    }
+
+    private function farmadocNotice(string $reason, ?string $detail): void
+    {
+        [$title, $body] = match ($reason) {
+            'not_mine' => ['Toma el caso antes de derivarlo', 'Solo quien atiende el caso puede pasarlo a Farmadoc.'],
+            'ended' => ['Este caso ya se cerró', null],
+            'unconfigured' => ['La derivación a Farmadoc no está configurada', 'Pídele a soporte que cargue la conexión con Farmadoc.'],
+            'reason' => ['Elige el motivo', 'Si eliges «Otro», escribe el motivo (mínimo 3 letras).'],
+            'note_too_long' => ['La nota es demasiado larga', 'Admite hasta '.CrmFarmadocReferral::NOTE_MAX.' caracteres.'],
+            'busy' => ['Ya se está derivando este caso', 'Espera unos segundos.'],
+            'farmadoc_unreachable' => ['Farmadoc no respondió', 'No se envió nada y el caso sigue aquí. Inténtalo de nuevo en un momento.'.($detail !== null ? ' ('.$detail.')' : '')],
+            'farmadoc_rejected' => ['Farmadoc no aceptó el caso', 'El caso sigue aquí. Motivo: '.($detail ?? 'desconocido').'.'],
+            'finish_failed' => ['Farmadoc ya recibió el caso, pero no se pudo cerrar aquí', 'Pulsa otra vez «Derivar a Farmadoc»: no se duplica en Farmadoc y solo se reintenta el cierre.'],
+            default => ['No se pudo derivar a Farmadoc', null],
+        };
+
+        $notice = Notification::make()->title($title)->danger();
+
+        if ($body !== null) {
+            $notice->body($body);
+        }
+
+        $notice->send();
+    }
+
     public function showRelayTargets(): void
     {
         $envelope = $this->selectedEnvelope();
@@ -847,6 +944,15 @@ class AtencionWhatsapp extends Page
         if ($delivered['ok'] !== true && $delivered['reason'] !== 'invalid') {
             $this->replyNotice($delivered['reason']);
         }
+    }
+
+    /**
+     * Alguien cambió el estado desde la franja «Estás en Ausente»: se vuelve a pintar el botón de estado.
+     */
+    #[On('crm-presence-changed')]
+    public function presenceChanged(): void
+    {
+        // Solo vuelve a pintar la página con el estado nuevo.
     }
 
     /**
@@ -1642,13 +1748,15 @@ class AtencionWhatsapp extends Page
             'viewerId' => $userId,
             'slaWarnSeconds' => $warn * 60,
             'slaLateSeconds' => $late * 60,
-            'incomingModal' => CrmIncomingAlerts::receives(Auth::user() instanceof User ? Auth::user() : null),
+            'incomingModal' => CrmIncomingAlerts::showsModals(Auth::user() instanceof User ? Auth::user() : null),
             'serverNow' => now()->getTimestamp(),
             'health' => CrmInboxHealth::status(),
             'presence' => CrmInboxPresence::chosen($userId),
             'presenceOptions' => CrmInboxPresence::STATUSES,
             'myDay' => $this->myDay($userId),
             'supervisor' => $this->isSupervisor(),
+            'farmadocReady' => CrmFarmadocReferral::configured(),
+            'farmadocReasons' => CrmFarmadocReferral::REASONS,
             'forceCloser' => CrmHandoffForceClose::allowed(Auth::user() instanceof User ? Auth::user() : null),
             'forceReasonMin' => CrmHandoffForceClose::REASON_MIN,
             'forceReasonMax' => CrmHandoffForceClose::REASON_MAX,
@@ -1893,6 +2001,8 @@ class AtencionWhatsapp extends Page
         $this->destinationsOpen = false;
         $this->relayOpen = false;
         $this->followUpOpen = false;
+        $this->farmadocOpen = false;
+        $this->farmadocDraft = null;
         $this->colleagues = [];
         $this->destinations = [];
         $this->relayTargets = [];

@@ -20,6 +20,18 @@ uses(Tests\TestCase::class);
 /**
  * Modal roja «un cliente espera sin respuesta». Escribe dentro de una transacción que siempre se revierte.
  */
+/**
+ * Analista de Negocios con el permiso «Atención WhatsApp» (sin SUPERADMIN: las modales son para quien atiende).
+ */
+function crmWaitingAnalyst(User $user): User
+{
+    $user->setRelation('permissions', new Illuminate\Database\Eloquent\Collection([
+        (new App\Models\Permission)->forceFill(['slug' => 'atencion-whatsapp', 'module' => 'NEGOCIOS']),
+    ]));
+
+    return $user;
+}
+
 beforeEach(function (): void {
     Http::fake(['*' => Http::response(['ok' => true])]);
     DB::beginTransaction();
@@ -28,9 +40,10 @@ beforeEach(function (): void {
     CrmInboxPresence::forgetSchema();
     config(['crm-inbox.sla.relay_minutes' => 5]);
 
-    $this->me = (new User)->forceFill(['name' => 'Ana Pérez', 'email' => 'qa@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => ['NEGOCIOS', 'SUPERADMIN']]);
+    $this->me = (new User)->forceFill(['name' => 'Ana Pérez', 'email' => 'qa@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => ['NEGOCIOS']]);
     $this->me->id = random_int(900000000, 909999999);
     $this->me->syncOriginal();
+    crmWaitingAnalyst($this->me);
 
     $this->envelope = fn (array $extra = []): CrmHandoffEnvelope => CrmHandoffEnvelope::query()->create([
         'handoff_id' => (string) random_int(800000000, 899999999),
@@ -63,7 +76,7 @@ it('pasados 5 min sin tomar, el caso sale de la modal de llegada y sube a la roj
         ->and($item['name'])->toBe('Carlos Medina');
 });
 
-it('marca de quién es cada caso en atención: el propio va primero', function (): void {
+it('al analista le avisa de lo suyo; el caso en atención de un compañero no le salta (eso lo ve la supervisión)', function (): void {
     $colleague = 920000011;
     CrmAnalystPresence::query()->create(['user_id' => $colleague, 'status' => 'available', 'status_at' => now(), 'seen_at' => now()]);
     $theirs = ($this->envelope)(['taken_at' => now()->subHour(), 'taken_by' => $colleague, 'last_customer_at' => now()->subMinutes(20)]);
@@ -73,7 +86,7 @@ it('marca de quién es cada caso en atención: el propio va primero', function (
 
     expect((string) array_key_first($items->all()))->toBe((string) $mine->handoff_id)
         ->and($items[(string) $mine->handoff_id]['kind'])->toBe(CrmWaitingAlerts::KIND_MINE)
-        ->and($items[(string) $theirs->handoff_id]['kind'])->toBe(CrmWaitingAlerts::KIND_RELAY);
+        ->and($items->has((string) $theirs->handoff_id))->toBeFalse();
 });
 
 it('«recordar en 2 min» lo saca solo de la modal roja', function (): void {
@@ -167,9 +180,10 @@ it('«no volver a mostrar» exige razón, la guarda en el expediente y solo lo o
     Auth::login($this->me);
     $case = ($this->envelope)();
     $id = (string) $case->handoff_id;
-    $colleague = (new User)->forceFill(['name' => 'Luis', 'email' => 'luis@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => ['NEGOCIOS', 'SUPERADMIN']]);
+    $colleague = (new User)->forceFill(['name' => 'Luis', 'email' => 'luis@tudrencasa.com', 'status' => 'ACTIVO', 'departament' => ['NEGOCIOS']]);
     $colleague->id = 909999998;
     $colleague->syncOriginal();
+    crmWaitingAnalyst($colleague);
 
     $component = Livewire::test(CrmWaitingAlertModal::class)->call('refresh')->call('dismiss', $id, 'corta');
 

@@ -43,6 +43,7 @@ use App\Observers\PlanGeneratorObserver;
 use App\Observers\ProspectAgentTravelAgencyObserver;
 use App\Observers\SupplierReportPdfObserver;
 use App\Support\CrmInbox\CrmInboxNotices;
+use App\Support\CrmInbox\CrmPresenceOnLogin;
 use App\Support\CrmInbox\CrmPushSubscriptions;
 use App\Support\Filesystem\WindowsSafeFilesystem;
 use App\Support\LivePresence\LivePresenceRecorder;
@@ -189,6 +190,7 @@ class AppServiceProvider extends ServiceProvider
         }
 
         Event::listen(Login::class, [UserSessionAuditTracker::class, 'onLogin']);
+        Event::listen(Login::class, [CrmPresenceOnLogin::class, 'onLogin']);
         Event::listen(Logout::class, [UserSessionAuditTracker::class, 'onLogout']);
         Event::listen(Logout::class, [CrmPushSubscriptions::class, 'onLogout']);
 

@@ -166,6 +166,8 @@ final class CrmAnalystPerformance
                 'detail' => 'Durante '.CrmAuditCase::duration(max(0, $segment['to'] - $segment['from'])).($segment['open'] ? ' (sigue así)' : '').match ($segment['source']) {
                     'aviso' => ' · desde la modal de caso entrante',
                     'conexion' => ' · al conectarse',
+                    'inicio' => ' · al iniciar sesión (venía en «Ausente» de otro día)',
+                    'franja' => ' · desde el aviso «Estás en Ausente»',
                     'sistema' => ' · la bandeja dejó de dar señales',
                     default => '',
                 },
@@ -198,6 +200,7 @@ final class CrmAnalystPerformance
             CrmAuditTrail::ALERT_SNOOZED => 'alerts_snoozed',
             CrmAuditTrail::ALERT_OPENED => 'alerts_opened',
             CrmAuditTrail::ALERT_DISMISSED => 'alerts_dismissed',
+            CrmAuditTrail::FARMADOC_REFERRED => 'farmadoc',
         ];
 
         self::scoped(DB::table('crm_audit_events'), $inbox)
@@ -455,6 +458,7 @@ final class CrmAnalystPerformance
             'messages' => $count('messages'),
             'messaged_cases' => $count('messaged_cases'),
             'files_sent' => $count('files_sent'),
+            'farmadoc' => $count('farmadoc'),
             'failed' => $count('failed'),
             'alerts_shown' => $shown,
             'alerts_snoozed' => $count('alerts_snoozed'),
@@ -508,6 +512,7 @@ final class CrmAnalystPerformance
             'follow_ups' => $sum('follow_ups'),
             'messages' => $sum('messages'),
             'files_sent' => $sum('files_sent'),
+            'farmadoc' => $sum('farmadoc'),
             'failed' => $sum('failed'),
             'alerts_shown' => $shown,
             'alerts_snoozed' => $sum('alerts_snoozed'),

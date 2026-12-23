@@ -772,6 +772,16 @@
         .crm-label-menu small { display: block; padding: 4px 10px 6px; color: var(--crm-faint); font-size: 11px; }
         .crm-relay { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--crm-line); background: var(--crm-raised); }
         .crm-relay .crm-hint { flex: 1 1 14rem; }
+        .crm-fd-form { max-height: 60vh; overflow: auto; }
+        .crm-fd-field { display: grid; gap: 6px; }
+        .crm-fd-label { font-size: 12px; font-weight: 700; color: var(--crm-text); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+        .crm-fd-label i { color: var(--crm-fail); font-style: normal; }
+        .crm-fd-form textarea { width: 100%; border: 1px solid var(--crm-line-strong); background: var(--crm-panel); color: inherit; border-radius: 8px; padding: 8px; font: inherit; font-size: 13px; resize: vertical; min-height: 6rem; }
+        .crm-fd-file { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+        .crm-fd-file input { margin-top: 3px; }
+        .crm-fd-preview { border-left: 3px solid var(--crm-live); background: var(--crm-panel); border-radius: 8px; padding: 8px 10px; }
+        .crm-fd-preview p { margin: 4px 0 0; font-size: 13px; }
+        .crm-fd-actions { justify-content: flex-end; }
         .crm-follow-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--crm-line-strong); border-radius: 12px; background: var(--crm-raised); }
         .crm-follow-presets { display: flex; flex-wrap: wrap; gap: 6px; }
         .crm-follow-form input { border: 1px solid var(--crm-line-strong); background: var(--crm-panel); color: inherit; border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
@@ -1384,6 +1394,7 @@
                 else if (key === 'n') { const next = this.$root.querySelector('[data-next]'); if (next && !next.disabled) { event.preventDefault(); next.click(); } }
                 else if (key === 'd') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-docs')); }
                 else if (key === 'a') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-attach')); }
+                else if (key === 'e') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-emoji')); }
                 else if (key === 'b') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-draft')); }
                 else if (key === 'f') { const finish = this.$root.querySelector('[data-finish]'); if (finish && !finish.disabled) { event.preventDefault(); finish.click(); } }
             },
@@ -1884,7 +1895,7 @@
 
                 <div class="crm-list-foot">
                     <span class="crm-foot-status {{ $health['down'] ? 'is-down' : '' }}"><i aria-hidden="true"></i>{{ $health['down'] ? 'WhatsApp no responde' : 'WhatsApp conectado' }}</span>
-                    <span class="crm-foot-keys" title="Atajos: J / K moverte · T tomar · R responder · Q cotizar · N siguiente · A adjuntar archivo · D documentos · B borrador · F finalizar">
+                    <span class="crm-foot-keys" title="Atajos: J / K moverte · T tomar · R responder · Q cotizar · N siguiente · A adjuntar archivo · E emojis · D documentos · B borrador · F finalizar">
                         <span class="crm-kbd" aria-hidden="true">J</span><span class="crm-kbd" aria-hidden="true">K</span> atajos
                     </span>
                 </div>
@@ -2092,6 +2103,12 @@
                                         <span class="crm-menu-text"><span>Cerrar el caso…</span><small>SolIA sigue con el cliente</small></span>
                                     </button>
                                 @else
+                                    @if ($mine && $farmadocReady)
+                                        <button type="button" role="menuitem" x-on:click="open = false; $wire.openFarmadoc()">
+                                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6.2 2.5h3.6v3.7h3.7v3.6H9.8v3.7H6.2V9.8H2.5V6.2h3.7z"/></svg>
+                                            <span class="crm-menu-text"><span>Derivar a Farmadoc…</span><small>Farmadoc le escribe al cliente · el caso se cierra aquí</small></span>
+                                        </button>
+                                    @endif
                                     <hr>
                                     <button
                                         type="button"
@@ -2666,6 +2683,84 @@
                             @endif
                             x-on:crm-draft.window="$refs.draftBtn && $refs.draftBtn.click()"
                         >
+                            @if ($farmadocOpen && $mine && $farmadocDraft)
+                                <div
+                                    class="crm-follow-form crm-fd-form"
+                                    wire:key="farmadoc-{{ $case['handoff_id'] }}"
+                                    x-data="{
+                                        reason: '',
+                                        other: '',
+                                        note: @js($farmadocDraft['note']),
+                                        files: @js(array_column($farmadocDraft['files'], 'id')),
+                                        sending: false,
+                                        ready() { return this.reason !== '' && (this.reason !== 'otro' || this.other.trim().length >= 3) && this.note.length <= {{ \App\Support\CrmInbox\CrmFarmadocReferral::NOTE_MAX }}; },
+                                        send() {
+                                            if (!this.ready() || this.sending) return;
+                                            ask({
+                                                title: '¿Derivas el caso a Farmadoc?',
+                                                body: 'Farmadoc recibe el caso' + (this.files.length ? ' con ' + this.files.length + ' archivo(s)' : '') + ', el cliente recibe su número y el caso se cierra aquí.',
+                                                label: 'Derivar a Farmadoc',
+                                                danger: false,
+                                                run: async () => { this.sending = true; try { await $wire.referToFarmadoc(this.reason, this.other, this.note, this.files) } finally { this.sending = false } },
+                                            });
+                                        },
+                                    }"
+                                    role="group"
+                                    aria-label="Derivar a Farmadoc"
+                                >
+                                    <div class="crm-quote-top">
+                                        <b>Derivar a Farmadoc</b>
+                                        <span class="crm-hint">Pasa a la Bandeja WhatsApp de Farmadoc, que le escribe al cliente desde su número.</span>
+                                        <button type="button" class="crm-icon-btn is-sm" wire:click="closeFarmadoc" aria-label="Cerrar" title="Cerrar">
+                                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+                                        </button>
+                                    </div>
+                                    <div class="crm-fd-field">
+                                        <span class="crm-fd-label">Motivo <i aria-hidden="true">*</i></span>
+                                        <div class="crm-follow-presets" role="radiogroup" aria-label="Motivo de la derivación">
+                                            @foreach ($farmadocReasons as $key => $label)
+                                                <button type="button" class="crm-btn" role="radio" wire:key="fd-reason-{{ $key }}" x-bind:class="reason === @js($key) && 'is-primary'" x-bind:aria-checked="reason === @js($key)" x-on:click="reason = @js($key); $nextTick(() => reason === 'otro' && $refs.fdOther && $refs.fdOther.focus())">{{ $label }}</button>
+                                            @endforeach
+                                        </div>
+                                        <input type="text" x-ref="fdOther" x-cloak x-show="reason === 'otro'" x-model="other" maxlength="{{ \App\Support\CrmInbox\CrmFarmadocReferral::OTHER_MAX }}" placeholder="¿Por qué lo pasas a Farmadoc?" aria-label="Motivo">
+                                    </div>
+                                    <label class="crm-fd-field">
+                                        <span class="crm-fd-label">Nota para Farmadoc <small class="crm-hint">Ya trae lo que se sabe del caso. Edítala si hace falta.</small></span>
+                                        <textarea rows="5" x-model="note" maxlength="{{ \App\Support\CrmInbox\CrmFarmadocReferral::NOTE_MAX }}" aria-label="Nota para Farmadoc"></textarea>
+                                        <small class="crm-hint crm-num" x-show="note.length > 3000" x-text="note.length + ' / {{ \App\Support\CrmInbox\CrmFarmadocReferral::NOTE_MAX }}'"></small>
+                                    </label>
+                                    @if ($farmadocDraft['name'] !== '' || $farmadocDraft['document'] !== '')
+                                        <p class="crm-hint">Cliente: <b>{{ $farmadocDraft['name'] !== '' ? $farmadocDraft['name'] : 'sin nombre' }}</b>@if ($farmadocDraft['document'] !== '') · Cédula {{ $farmadocDraft['document'] }}@endif</p>
+                                    @endif
+                                    <div class="crm-fd-field">
+                                        <span class="crm-fd-label">Archivos del cliente para su expediente en Farmadoc</span>
+                                        @forelse ($farmadocDraft['files'] as $file)
+                                            <label class="crm-fd-file" wire:key="fd-file-{{ $file['id'] }}">
+                                                <input type="checkbox" value="{{ $file['id'] }}" x-model.number="files">
+                                                <span><b>{{ $file['name'] }}</b> <small class="crm-hint">{{ $file['type_label'] }} · {{ $file['size'] }} · {{ $file['time'] }}</small></span>
+                                            </label>
+                                        @empty
+                                            <p class="crm-hint">El cliente no envió imágenes ni PDF en esta conversación.</p>
+                                        @endforelse
+                                        @foreach ($farmadocDraft['skipped'] as $skipped)
+                                            <p class="crm-hint">No se envía «{{ $skipped['name'] }}»: {{ $skipped['why'] }}.</p>
+                                        @endforeach
+                                    </div>
+                                    <div class="crm-fd-preview">
+                                        <span class="crm-fd-label">El cliente recibirá</span>
+                                        <p>{{ $farmadocDraft['message'] }}</p>
+                                    </div>
+                                    <div class="crm-follow-row crm-fd-actions">
+                                        <button type="button" class="crm-btn" wire:click="closeFarmadoc">Cancelar</button>
+                                        <button type="button" class="crm-btn is-primary" x-on:click="send()" x-bind:disabled="!ready() || sending">
+                                            <span x-show="!sending">Derivar a Farmadoc</span>
+                                            <span x-cloak x-show="sending">Derivando…</span>
+                                        </button>
+                                    </div>
+                                    <p class="crm-hint" x-show="reason === ''">Elige el motivo para continuar.</p>
+                                </div>
+                            @endif
+
                             @if ($followUpOpen && $mine)
                                 <div class="crm-follow-form" wire:key="follow-{{ $case['handoff_id'] }}" x-data="{ at: '', note: '' }">
                                     <div class="crm-quote-top">
@@ -2854,6 +2949,7 @@
                                     @if ($mine) x-on:paste="mode === 'reply' && pasteFile($event)" @endif
                                 ></textarea>
                                 <div class="crm-compose-bar">
+                                    @include('filament.crm.partials.emoji-picker', ['scope' => '.crm-compose', 'target' => 'textarea', 'triggerClass' => 'crm-tool is-icon', 'toggleEvent' => 'crm-emoji'])
                                     @if ($mine)
                                         <button type="button" class="crm-tool is-icon" x-on:click="pickFile()" x-bind:disabled="file.state === 'uploading' || file.state === 'sending'" title="Adjuntar un archivo de tu computadora: PDF, imagen, Word o Excel, hasta {{ \App\Support\CrmInbox\CrmOutgoingFile::maxLabel() }} (A). También puedes arrastrarlo o pegarlo." aria-label="Adjuntar un archivo para el cliente">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 01-8.5-8.5l9.2-9.2a4 4 0 015.7 5.7l-9.2 9.2a2 2 0 01-2.8-2.8l8.5-8.5"/></svg>

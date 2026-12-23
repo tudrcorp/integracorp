@@ -1,5 +1,5 @@
 @auth
-    @if (\App\Support\CrmInbox\CrmIncomingAlerts::receives(auth()->user()))
+    @if (\App\Support\CrmInbox\CrmIncomingAlerts::showsModals(auth()->user()))
         @persist('crm-incoming-alert')
             @livewire(\App\Livewire\CrmIncomingAlertModal::class)
         @endpersist

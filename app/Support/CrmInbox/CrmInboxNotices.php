@@ -101,6 +101,6 @@ final class CrmInboxNotices
         $covered = array_map(fn (string $notice): string => CrmInboxAlerts::TITLES[$notice], CrmIncomingAlerts::NOTICES);
         $user = Auth::user();
 
-        return in_array($title, $covered, true) && $user instanceof User && CrmIncomingAlerts::receives($user);
+        return in_array($title, $covered, true) && $user instanceof User && CrmIncomingAlerts::showsModals($user);
     }
 }
