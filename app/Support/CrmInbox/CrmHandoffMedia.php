@@ -109,13 +109,21 @@ final class CrmHandoffMedia
      */
     public static function canView(?User $user, CrmHandoffAttachment $attachment): bool
     {
+        return self::canViewCase($user, $attachment->handoff_id !== null ? (string) $attachment->handoff_id : null, (string) $attachment->phone);
+    }
+
+    /**
+     * Misma regla para cualquier archivo del hilo (también los que envió el analista): por el área del caso.
+     */
+    public static function canViewCase(?User $user, ?string $handoffId, string $phone): bool
+    {
         if ($user === null) {
             return false;
         }
 
-        $area = $attachment->handoff_id !== null
-            ? CrmHandoffEnvelope::query()->where('handoff_id', $attachment->handoff_id)->value('area')
-            : CrmHandoffEnvelope::query()->where('phone', $attachment->phone)->orderByDesc('id')->value('area');
+        $area = $handoffId !== null
+            ? CrmHandoffEnvelope::query()->where('handoff_id', $handoffId)->value('area')
+            : CrmHandoffEnvelope::query()->where('phone', $phone)->orderByDesc('id')->value('area');
 
         foreach (CrmInboxAreas::panelsFor(is_string($area) ? $area : null) as $panelId) {
             $page = self::PAGES[$panelId] ?? self::PAGES['business'];

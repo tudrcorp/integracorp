@@ -405,21 +405,27 @@ final class CrmHandoffReply
             return ['ok' => false, 'reason' => 'missing'];
         }
 
+        $payload = [
+            'phone' => $message->phone,
+            'reply_id' => $message->message_id,
+            'filename' => $file['filename'],
+            'caption' => $file['caption'],
+            'mimetype' => $file['mime'],
+        ];
+        // El PDF va en pdf_base64 (el bot anterior solo conocía ese campo); los demás tipos, en file_base64.
+        $payload[$file['mime'] === 'application/pdf' ? 'pdf_base64' : 'file_base64'] = base64_encode($file['content']);
+        $content = $file['content'];
+        unset($file['content']);
+
         try {
-            $response = Http::timeout(25)
+            $response = Http::timeout(strlen($content) > 2 * 1024 * 1024 ? 45 : 25)
                 ->connectTimeout(3)
                 ->acceptJson()
                 ->withHeaders([
                     'X-Handoff-Key' => $key,
                     'Accept' => 'application/json',
                 ])
-                ->post($url, [
-                    'phone' => $message->phone,
-                    'reply_id' => $message->message_id,
-                    'filename' => $file['filename'],
-                    'caption' => $message->body,
-                    'pdf_base64' => base64_encode($file['pdf']),
-                ]);
+                ->post($url, $payload);
         } catch (Throwable $exception) {
             $message->forceFill(['status' => 'failed'])->save();
 
@@ -457,19 +463,25 @@ final class CrmHandoffReply
     }
 
     /**
-     * El PDF que acompaña al mensaje: la propuesta calculada o un documento aprobado de la biblioteca.
-     * El documento se busca por su id en la base, no por la ruta que guardó el mensaje.
+     * El archivo que acompaña al mensaje: la propuesta calculada, un documento aprobado de la biblioteca o un
+     * archivo que el analista adjuntó. El documento de la biblioteca se busca por su id, no por una ruta guardada.
      *
-     * @return array{pdf: string, filename: string}|null
+     * @return array{content: string, filename: string, mime: string, caption: string}|null
      */
     private function attachment(CrmHandoffMessage $message): ?array
     {
+        if ($message->kind === 'document' && CrmOutgoingFile::isUpload(is_array($message->meta) ? $message->meta : null)) {
+            $file = CrmOutgoingFile::read($message);
+
+            return $file !== null ? ['content' => $file['content'], 'filename' => $file['filename'], 'mime' => $file['mime'], 'caption' => $file['caption']] : null;
+        }
+
         if ($message->kind === 'document') {
             $documentId = is_array($message->meta) ? (int) ($message->meta['document_id'] ?? 0) : 0;
             $document = $documentId > 0 ? CrmDocument::query()->find($documentId) : null;
             $pdf = $document !== null ? CrmInboxLibrary::read($document) : null;
 
-            return $pdf !== null ? ['pdf' => $pdf, 'filename' => CrmInboxLibrary::filename($document)] : null;
+            return $pdf !== null ? ['content' => $pdf, 'filename' => CrmInboxLibrary::filename($document), 'mime' => 'application/pdf', 'caption' => (string) $message->body] : null;
         }
 
         $pdf = Storage::disk('local')->get(CrmInboxQuote::path((string) $message->message_id));
@@ -485,7 +497,7 @@ final class CrmHandoffReply
             $filename = 'Propuesta-'.($safe !== '' ? $safe : 'cotizacion').'.pdf';
         }
 
-        return ['pdf' => $pdf, 'filename' => $filename];
+        return ['content' => $pdf, 'filename' => $filename, 'mime' => 'application/pdf', 'caption' => (string) $message->body];
     }
 
     /**

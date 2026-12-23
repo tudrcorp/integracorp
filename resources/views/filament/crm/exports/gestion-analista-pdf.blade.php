@@ -34,6 +34,7 @@
             ['1.ª respuesta (mediana)', $dur($analyst['first_reply_median']), '—'],
             ['Duración de la atención (mediana)', $dur($analyst['handle_median']), '—'],
             ['Mensajes a clientes', $analyst['messages'], $team['messages']],
+            ['Archivos enviados', $analyst['files_sent'] ?? 0, $team['files_sent'] ?? 0],
             ['Mensajes no entregados', $analyst['failed'], $team['failed']],
             ['Horas conectado', $hrs($analyst['connected_seconds']), $hrs($team['connected_seconds'])],
             ['Horas ausente', $hrs($analyst['away_seconds']), $hrs($team['away_seconds'])],

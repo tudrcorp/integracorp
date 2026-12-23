@@ -777,6 +777,21 @@
         .crm-follow-form input { border: 1px solid var(--crm-line-strong); background: var(--crm-panel); color: inherit; border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
         .crm-follow-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
         .crm-follow-row input[type=text] { flex: 1 1 12rem; }
+        .crm-foot.is-dragging { outline: 2px dashed var(--crm-accent-2); outline-offset: -6px; }
+        .crm-drop-hint { position: absolute; inset: 6px; z-index: 30; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--crm-panel) 88%, transparent); color: var(--crm-accent-2); font-weight: 700; font-size: 14px; pointer-events: none; }
+        .crm-attach { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--crm-line-strong); border-radius: 12px; background: var(--crm-soft); }
+        .crm-attach.is-error { border-color: var(--crm-fail); background: var(--crm-fail-bg); }
+        .crm-attach-row { display: flex; gap: 10px; align-items: center; min-width: 0; }
+        .crm-attach-thumb { flex: none; width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--crm-panel); }
+        .crm-attach-name { flex: 1; min-width: 0; display: grid; }
+        .crm-attach-name b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .crm-attach-bar { height: 4px; border-radius: 999px; background: var(--crm-line); overflow: hidden; }
+        .crm-attach-bar span { display: block; height: 100%; background: var(--crm-accent-2); transition: width .2s ease; }
+        .crm-attach-error { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--crm-fail); font-size: 13px; }
+        .crm-attach-send { display: flex; gap: 8px; align-items: center; }
+        .crm-attach-send input { flex: 1; min-width: 0; border: 1px solid var(--crm-line); border-radius: 8px; padding: 7px 10px; background: var(--crm-panel); color: var(--crm-text); font-size: 13px; }
+        .crm-attach-help { margin: 0; font-size: 11px; }
+        @media (max-width: 720px) { .crm-attach-send { flex-direction: column; align-items: stretch; } }
         .crm-doc-pop { position: absolute; left: 6px; right: 6px; bottom: calc(100% + 6px); z-index: 20; max-height: 18rem; overflow: auto; background: var(--crm-panel); border: 1px solid var(--crm-line-strong); border-radius: 12px; box-shadow: var(--crm-shadow-2, var(--crm-shadow)); padding: 6px; display: grid; gap: 2px; }
         .crm-doc-item { display: grid; gap: 1px; text-align: left; border: 0; background: none; color: var(--crm-text); padding: 7px 9px; border-radius: 8px; cursor: pointer; }
         .crm-doc-item:hover, .crm-doc-item:focus-visible { background: var(--crm-soft); outline: none; }
@@ -1368,6 +1383,7 @@
                 else if (key === '/') { event.preventDefault(); this.$refs.search && this.$refs.search.focus(); }
                 else if (key === 'n') { const next = this.$root.querySelector('[data-next]'); if (next && !next.disabled) { event.preventDefault(); next.click(); } }
                 else if (key === 'd') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-docs')); }
+                else if (key === 'a') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-attach')); }
                 else if (key === 'b') { event.preventDefault(); window.dispatchEvent(new CustomEvent('crm-draft')); }
                 else if (key === 'f') { const finish = this.$root.querySelector('[data-finish]'); if (finish && !finish.disabled) { event.preventDefault(); finish.click(); } }
             },
@@ -1868,7 +1884,7 @@
 
                 <div class="crm-list-foot">
                     <span class="crm-foot-status {{ $health['down'] ? 'is-down' : '' }}"><i aria-hidden="true"></i>{{ $health['down'] ? 'WhatsApp no responde' : 'WhatsApp conectado' }}</span>
-                    <span class="crm-foot-keys" title="Atajos: J / K moverte · T tomar · R responder · Q cotizar · N siguiente · D documentos · B borrador · F finalizar">
+                    <span class="crm-foot-keys" title="Atajos: J / K moverte · T tomar · R responder · Q cotizar · N siguiente · A adjuntar archivo · D documentos · B borrador · F finalizar">
                         <span class="crm-kbd" aria-hidden="true">J</span><span class="crm-kbd" aria-hidden="true">K</span> atajos
                     </span>
                 </div>
@@ -2324,10 +2340,17 @@
                                         @if ($first || $message['role'] === 'note')
                                             <span class="crm-by">{{ $message['role'] === 'note' ? 'Nota interna · solo el equipo' : $message['author'] }}</span>
                                         @endif
-                                        @if ($message['document'] || ($message['library'] ?? null))
+                                        @if ($message['file'] ?? null)
+                                            <span class="crm-doc">{{ $message['file']['type_label'] }}</span>
+                                        @elseif ($message['document'] || ($message['library'] ?? null))
                                             <span class="crm-doc">PDF</span>
                                         @endif
-                                        @if ($message['media'] ?? null)
+                                        @if ($message['file'] ?? null)
+                                            @include('filament.crm.partials.media-bubble', ['media' => $message['file'], 'sent' => true])
+                                            @if (trim($message['caption'] ?? '') !== '')
+                                                <p>{{ $message['caption'] }}</p>
+                                            @endif
+                                        @elseif ($message['media'] ?? null)
                                             @include('filament.crm.partials.media-bubble', ['media' => $message['media']])
                                             @if (trim($message['text']) !== '')
                                                 <p>{{ $message['text'] }}</p>
@@ -2448,6 +2471,100 @@
                                     }
                                 },
                                 docs: { open: false, sending: false },
+                                file: { state: 'idle', name: '', size: '', label: '', progress: 0, preview: '', error: '', caption: '' },
+                                dragging: false,
+                                fileMax: @js(\App\Support\CrmInbox\CrmOutgoingFile::maxBytes()),
+                                fileTypes: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'doc', 'docx', 'xls', 'xlsx'],
+                                human(bytes) {
+                                    return bytes >= 1048576 ? (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+                                },
+                                fileExt() {
+                                    const ext = (this.file.name.split('.').pop() || '').toLowerCase();
+                                    return ext.length > 0 && ext.length <= 4 ? ext : 'doc';
+                                },
+                                fileStatus() {
+                                    if (this.file.state === 'uploading') return 'Subiendo… ' + this.file.progress + ' %';
+                                    if (this.file.state === 'sending') return 'Enviando al cliente…';
+                                    if (this.file.state === 'error') return 'No se puede enviar';
+                                    return [this.file.label, this.file.size].filter(Boolean).join(' · ');
+                                },
+                                pickFile() {
+                                    if (this.file.state === 'uploading' || this.file.state === 'sending' || !this.$refs.fileInput) return;
+                                    this.$refs.fileInput.click();
+                                },
+                                fileChosen(event) {
+                                    const chosen = event.target.files && event.target.files[0];
+                                    event.target.value = '';
+                                    if (chosen) this.uploadFile(chosen);
+                                },
+                                dropFile(event) {
+                                    this.dragging = false;
+                                    const dropped = event.dataTransfer && event.dataTransfer.files;
+                                    if (!dropped || dropped.length === 0) return;
+                                    if (dropped.length > 1) { this.fileError('Envía un archivo a la vez.', ''); return; }
+                                    this.uploadFile(dropped[0]);
+                                },
+                                pasteFile(event) {
+                                    const pasted = event.clipboardData && event.clipboardData.files;
+                                    if (!pasted || pasted.length === 0) return;
+                                    event.preventDefault();
+                                    this.uploadFile(pasted[0]);
+                                },
+                                fileError(message, name) {
+                                    this.revokePreview();
+                                    this.file = { state: 'error', name: name || this.file.name || 'Archivo', size: '', label: '', progress: 0, preview: '', error: message, caption: this.file.caption };
+                                },
+                                revokePreview() {
+                                    if (this.file.preview) { try { URL.revokeObjectURL(this.file.preview) } catch (error) {} }
+                                },
+                                uploadFile(chosen) {
+                                    if (this.file.state === 'uploading' || this.file.state === 'sending') return;
+                                    const ext = (chosen.name.split('.').pop() || '').toLowerCase();
+                                    if (!this.fileTypes.includes(ext)) { this.fileError('Ese tipo de archivo no se puede enviar. Usa PDF, imagen (JPG, PNG, WebP), Word o Excel.', chosen.name); return; }
+                                    if (chosen.size === 0) { this.fileError('El archivo está vacío.', chosen.name); return; }
+                                    if (chosen.size > this.fileMax) { this.fileError('El archivo pesa ' + this.human(chosen.size) + '. El máximo es ' + this.human(this.fileMax) + '.', chosen.name); return; }
+                                    this.revokePreview();
+                                    const preview = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? URL.createObjectURL(chosen) : '';
+                                    this.file = { state: 'uploading', name: chosen.name, size: this.human(chosen.size), label: '', progress: 0, preview, error: '', caption: this.file.caption };
+                                    this.$wire.upload('outgoingFile', chosen, async () => {
+                                        let result = null;
+                                        try { result = await this.$wire.checkOutgoingFile() } catch (error) {}
+                                        if (this.file.state !== 'uploading') return;
+                                        if (result && result.ok) {
+                                            Object.assign(this.file, { state: 'ready', name: result.name, size: result.size, label: result.label, progress: 100 });
+                                            this.$nextTick(() => this.$refs.fileCaption && this.$refs.fileCaption.focus());
+                                        } else {
+                                            this.fileError(result && result.message ? result.message : 'No se pudo revisar el archivo. Vuelve a intentarlo.', chosen.name);
+                                        }
+                                    }, () => {
+                                        if (this.file.state === 'uploading') this.fileError('No se pudo subir el archivo. Vuelve a intentarlo; si se repite, avisa a soporte.', chosen.name);
+                                    }, (event) => {
+                                        this.file.progress = Math.min(99, Math.round(event.detail.progress || 0));
+                                    });
+                                },
+                                async sendFile() {
+                                    if (this.file.state !== 'ready') return;
+                                    const replyId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : '';
+                                    if (replyId === '') return;
+                                    const caption = (this.file.caption || '').trim();
+                                    if (caption.length > 1024) { this.fileError('El texto admite hasta 1024 caracteres.', this.file.name); return; }
+                                    this.file.state = 'sending';
+                                    let staged = false;
+                                    try { staged = await this.$wire.sendFile(replyId, caption) } catch (error) {}
+                                    if (staged) { this.resetFile(); return; }
+                                    this.$wire.discardOutgoingFile();
+                                    this.resetFile();
+                                },
+                                cancelFile() {
+                                    if (this.file.state === 'sending') return;
+                                    if (this.file.state === 'uploading') { try { this.$wire.cancelUpload('outgoingFile') } catch (error) {} }
+                                    if (this.file.state !== 'idle' && this.file.state !== 'error') this.$wire.discardOutgoingFile();
+                                    this.resetFile();
+                                },
+                                resetFile() {
+                                    this.revokePreview();
+                                    this.file = { state: 'idle', name: '', size: '', label: '', progress: 0, preview: '', error: '', caption: '' };
+                                },
                                 pick(reply) {
                                     if (!reply) return;
                                     if (this.qr.typed) this.$refs.draft.value = '';
@@ -2540,6 +2657,13 @@
                             x-init="$nextTick(() => { restore(); grow(); $refs.draft && $refs.draft.focus() })"
                             x-on:crm-insert.window="insert($event.detail.text)"
                             x-on:crm-docs.window="docs.open = !docs.open"
+                            @if ($mine)
+                                x-on:crm-attach.window="pickFile()"
+                                x-on:dragover.prevent="if ($event.dataTransfer && [...$event.dataTransfer.types].includes('Files')) dragging = true"
+                                x-on:dragleave.self="dragging = false"
+                                x-on:drop.prevent="dropFile($event)"
+                                x-bind:class="dragging && 'is-dragging'"
+                            @endif
                             x-on:crm-draft.window="$refs.draftBtn && $refs.draftBtn.click()"
                         >
                             @if ($followUpOpen && $mine)
@@ -2646,6 +2770,39 @@
                                 </div>
                             @endif
 
+                            @if ($mine)
+                                <input type="file" class="crm-sr" x-ref="fileInput" accept="{{ \App\Support\CrmInbox\CrmOutgoingFile::ACCEPT }}" x-on:change="fileChosen($event)" tabindex="-1" aria-hidden="true">
+                                <div class="crm-drop-hint" x-cloak x-show="dragging" aria-hidden="true">Suelta el archivo para enviárselo a {{ $givenName !== '' ? $givenName : 'el cliente' }}</div>
+                                <div class="crm-attach" x-cloak x-show="file.state !== 'idle'" x-bind:class="file.state === 'error' && 'is-error'" role="group" aria-label="Archivo para enviar al cliente" x-on:keydown.escape.stop="cancelFile()">
+                                    <div class="crm-attach-row">
+                                        <template x-if="file.preview">
+                                            <img class="crm-attach-thumb" x-bind:src="file.preview" alt="Vista previa de la imagen">
+                                        </template>
+                                        <span class="crm-media-ext" x-show="!file.preview" x-text="fileExt()"></span>
+                                        <span class="crm-attach-name">
+                                            <b x-text="file.name"></b>
+                                            <small class="crm-hint" x-text="fileStatus()"></small>
+                                        </span>
+                                        <button type="button" class="crm-icon-btn is-sm" x-on:click="cancelFile()" x-bind:disabled="file.state === 'sending'" aria-label="Quitar el archivo" title="Quitar el archivo (Esc)">
+                                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+                                        </button>
+                                    </div>
+                                    <div class="crm-attach-bar" x-show="file.state === 'uploading'" role="progressbar" aria-label="Subiendo el archivo" x-bind:aria-valuenow="file.progress" aria-valuemin="0" aria-valuemax="100"><span x-bind:style="'width:' + file.progress + '%'"></span></div>
+                                    <p class="crm-attach-error" x-show="file.state === 'error'" role="alert">
+                                        <span x-text="file.error"></span>
+                                        <button type="button" class="crm-btn" x-on:click="resetFile(); pickFile()">Elegir otro archivo</button>
+                                    </p>
+                                    <div class="crm-attach-send" x-show="file.state === 'ready' || file.state === 'sending'">
+                                        <input type="text" x-ref="fileCaption" x-model="file.caption" maxlength="1024" placeholder="Mensaje que acompaña al archivo (opcional)" aria-label="Mensaje que acompaña al archivo" x-bind:disabled="file.state === 'sending'" x-on:keydown.enter.prevent="sendFile()">
+                                        <button type="button" class="crm-btn is-primary" x-on:click="sendFile()" x-bind:disabled="file.state !== 'ready'">
+                                            <span x-show="file.state === 'ready'">Enviar al cliente</span>
+                                            <span x-cloak x-show="file.state === 'sending'">Enviando…</span>
+                                        </button>
+                                    </div>
+                                    <p class="crm-hint crm-attach-help" x-show="file.state === 'ready'">El cliente lo recibe por WhatsApp desde la línea por la que escribió. Queda en el hilo y en la auditoría.</p>
+                                </div>
+                            @endif
+
                             <div class="crm-compose" x-data="{ mode: 'reply' }" x-bind:class="mode === 'note' && 'is-note'">
                                 <div class="crm-compose-tabs" role="tablist" aria-label="Tipo de mensaje">
                                     <button type="button" role="tab" class="crm-ctab" x-on:click="mode = 'reply'; $nextTick(() => $refs.draft?.focus())" x-bind:aria-selected="mode === 'reply'" aria-selected="true">Responder</button>
@@ -2694,11 +2851,17 @@
                                     x-on:keydown="repliesKey($event)"
                                     x-on:keydown.enter="if (!$event.defaultPrevented && !$event.shiftKey) { $event.preventDefault(); mode === 'note' ? note() : submit() }"
                                     x-on:keydown.escape="if (!$event.defaultPrevented) $el.blur()"
+                                    @if ($mine) x-on:paste="mode === 'reply' && pasteFile($event)" @endif
                                 ></textarea>
                                 <div class="crm-compose-bar">
-                                    @if ($documents !== [])
-                                        <button type="button" class="crm-tool is-icon" x-on:click="docs.open = !docs.open" x-bind:aria-expanded="docs.open" x-bind:disabled="docs.sending" title="Enviar un documento aprobado (D)" aria-label="Enviar un documento">
+                                    @if ($mine)
+                                        <button type="button" class="crm-tool is-icon" x-on:click="pickFile()" x-bind:disabled="file.state === 'uploading' || file.state === 'sending'" title="Adjuntar un archivo de tu computadora: PDF, imagen, Word o Excel, hasta {{ \App\Support\CrmInbox\CrmOutgoingFile::maxLabel() }} (A). También puedes arrastrarlo o pegarlo." aria-label="Adjuntar un archivo para el cliente">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 01-8.5-8.5l9.2-9.2a4 4 0 015.7 5.7l-9.2 9.2a2 2 0 01-2.8-2.8l8.5-8.5"/></svg>
+                                        </button>
+                                    @endif
+                                    @if ($documents !== [])
+                                        <button type="button" class="crm-tool is-icon" x-on:click="docs.open = !docs.open" x-bind:aria-expanded="docs.open" x-bind:disabled="docs.sending" title="Enviar un documento aprobado de la Biblioteca (D)" aria-label="Enviar un documento aprobado">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/><path d="M9 7h7"/></svg>
                                         </button>
                                     @endif
                                     @if (! $quoteOpen)

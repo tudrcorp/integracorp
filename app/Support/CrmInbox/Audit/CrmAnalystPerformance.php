@@ -387,12 +387,13 @@ final class CrmAnalystPerformance
             ->whereRaw(self::json('direction').' = ?', ['out'])
             ->whereIn(DB::raw(self::json('kind')), CrmHandoffReply::HUMAN)
             ->groupBy('actor_id')
-            ->selectRaw('actor_id, COUNT(*) as total, COUNT(DISTINCT handoff_id) as cases')
+            ->selectRaw('actor_id, COUNT(*) as total, COUNT(DISTINCT handoff_id) as cases, SUM(CASE WHEN '.self::json('file.sha256').' IS NOT NULL THEN 1 ELSE 0 END) as files')
             ->get()
             ->each(function (object $row) use (&$raw): void {
                 $user = (int) $row->actor_id;
                 $raw[$user]['messages'] = (int) $row->total;
                 $raw[$user]['messaged_cases'] = (int) $row->cases;
+                $raw[$user]['files_sent'] = (int) $row->files;
             });
     }
 
@@ -453,6 +454,7 @@ final class CrmAnalystPerformance
             'follow_ups' => $count('follow_ups'),
             'messages' => $count('messages'),
             'messaged_cases' => $count('messaged_cases'),
+            'files_sent' => $count('files_sent'),
             'failed' => $count('failed'),
             'alerts_shown' => $shown,
             'alerts_snoozed' => $count('alerts_snoozed'),
@@ -505,6 +507,7 @@ final class CrmAnalystPerformance
             'conversion' => $closedWithOutcome > 0 ? (int) round($sum('won') / $closedWithOutcome * 100) : null,
             'follow_ups' => $sum('follow_ups'),
             'messages' => $sum('messages'),
+            'files_sent' => $sum('files_sent'),
             'failed' => $sum('failed'),
             'alerts_shown' => $shown,
             'alerts_snoozed' => $sum('alerts_snoozed'),

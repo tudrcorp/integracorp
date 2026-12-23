@@ -121,6 +121,7 @@ final class CrmGestionExport
             'Ganados' => $value('won'),
             'Conversión %' => $row['conversion'] ?? '',
             'Mensajes a clientes' => $value('messages'),
+            'Archivos enviados' => $value('files_sent'),
             'Mensajes no entregados' => $value('failed'),
             'Recordatorios' => $value('follow_ups'),
             'Avisos mostrados' => $value('alerts_shown'),
