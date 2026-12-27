@@ -30,40 +30,10 @@ final class CrmHandoffTakeover
             return ['ok' => false, 'reason' => 'cap'];
         }
 
-        $url = (string) config('crm-inbox.takeover_url', '');
-        $key = (string) config('crm-inbox.takeover_key', '');
+        $silenced = self::silenceBot((string) $envelope->phone, 'Tomado desde IntegraCorp', null, (string) $envelope->handoff_id);
 
-        if ($url === '' || $key === '') {
-            return ['ok' => false, 'reason' => 'unconfigured'];
-        }
-
-        try {
-            $response = Http::timeout(4)
-                ->acceptJson()
-                ->withHeaders([
-                    'X-Handoff-Key' => $key,
-                    'Accept' => 'application/json',
-                ])
-                ->post($url, [
-                    'phone' => $envelope->phone,
-                    'motivo' => 'Tomado desde IntegraCorp',
-                ]);
-        } catch (Throwable $exception) {
-            Log::warning('CRM handoff: n8n no confirmó el takeover', [
-                'handoff_id' => $envelope->handoff_id,
-                'error' => $exception->getMessage(),
-            ]);
-
-            return ['ok' => false, 'reason' => 'unreachable'];
-        }
-
-        if (! $response->successful() || $response->json('ok') !== true) {
-            Log::warning('CRM handoff: n8n rechazó el takeover', [
-                'handoff_id' => $envelope->handoff_id,
-                'status' => $response->status(),
-            ]);
-
-            return ['ok' => false, 'reason' => 'rejected'];
+        if ($silenced['ok'] !== true) {
+            return $silenced;
         }
 
         $now = now();
@@ -91,6 +61,57 @@ final class CrmHandoffTakeover
         }
 
         return ['ok' => true, 'already' => $claimed === 0];
+    }
+
+    /**
+     * Le pide a n8n que el bot deje de contestarle a ese teléfono. Con `$line` (instancia de Evolution)
+     * el bot además fija por qué línea salen las respuestas del analista: hace falta cuando la
+     * conversación la abre el analista y el cliente nunca le escribió a esa línea.
+     *
+     * @return array{ok: true}|array{ok: false, reason: string}
+     */
+    public static function silenceBot(string $phone, string $motivo, ?string $line = null, ?string $handoffId = null): array
+    {
+        $url = (string) config('crm-inbox.takeover_url', '');
+        $key = (string) config('crm-inbox.takeover_key', '');
+
+        if ($url === '' || $key === '') {
+            return ['ok' => false, 'reason' => 'unconfigured'];
+        }
+
+        $body = ['phone' => $phone, 'motivo' => $motivo];
+
+        if ($line !== null && $line !== '') {
+            $body['line'] = $line;
+        }
+
+        try {
+            $response = Http::timeout(4)
+                ->acceptJson()
+                ->withHeaders([
+                    'X-Handoff-Key' => $key,
+                    'Accept' => 'application/json',
+                ])
+                ->post($url, $body);
+        } catch (Throwable $exception) {
+            Log::warning('CRM handoff: n8n no confirmó el takeover', [
+                'handoff_id' => $handoffId,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return ['ok' => false, 'reason' => 'unreachable'];
+        }
+
+        if (! $response->successful() || $response->json('ok') !== true) {
+            Log::warning('CRM handoff: n8n rechazó el takeover', [
+                'handoff_id' => $handoffId,
+                'status' => $response->status(),
+            ]);
+
+            return ['ok' => false, 'reason' => 'rejected'];
+        }
+
+        return ['ok' => true];
     }
 
     public static function capacity(): int

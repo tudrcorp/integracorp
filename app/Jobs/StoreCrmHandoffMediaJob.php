@@ -7,6 +7,7 @@ namespace App\Jobs;
 use App\Models\CrmHandoffAttachment;
 use App\Models\CrmHandoffEnvelope;
 use App\Models\CrmHandoffMessage;
+use App\Support\CrmInbox\CrmHandoffDuplicate;
 use App\Support\CrmInbox\CrmHandoffMedia;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -154,15 +155,7 @@ class StoreCrmHandoffMediaJob implements ShouldQueue
      */
     private function envelope(?string $handoffId, string $phone): ?CrmHandoffEnvelope
     {
-        if ($handoffId !== null && $handoffId !== '') {
-            $match = CrmHandoffEnvelope::query()->where('handoff_id', $handoffId)->first();
-
-            if ($match !== null) {
-                return $match;
-            }
-        }
-
-        return CrmHandoffEnvelope::query()->where('phone', $phone)->orderByDesc('id')->first();
+        return CrmHandoffDuplicate::forIncoming($handoffId, $phone);
     }
 
     /**

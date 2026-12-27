@@ -4,6 +4,7 @@ namespace App\Filament\Operations\Resources\TelemedicinePatients\Pages;
 
 use App\Filament\Operations\Concerns\AppliesOperationsAddressFromMaps;
 use App\Filament\Operations\Resources\TelemedicinePatients\Actions\AssignDoctorAction;
+use App\Filament\Operations\Resources\TelemedicinePatients\Actions\ChatWithPatientAction;
 use App\Filament\Operations\Resources\TelemedicinePatients\Actions\PatientCoordinationServicesAction;
 use App\Filament\Operations\Resources\TelemedicinePatients\Actions\RegisterTpaRetailServicesAction;
 use App\Filament\Operations\Resources\TelemedicinePatients\Actions\ReportSiniestralidadAction;
@@ -54,6 +55,7 @@ class ViewTelemedicinePatient extends ViewRecord
     {
         return [
             FilamentIosActionsMenu::make([
+                ChatWithPatientAction::make(),
                 \App\Filament\Shared\ClinicalRecord\ClinicalRecordAction::make(TelemedicinePatientResource::class, \App\Support\Telemedicine\ClinicalRecord\ClinicalRecordAccess::PANEL_OPERATIONS),
                 \App\Filament\Shared\ClinicalRecord\ClinicalRecordAction::make(TelemedicinePatientResource::class, \App\Support\Telemedicine\ClinicalRecord\ClinicalRecordAccess::PANEL_OPERATIONS, \App\Support\Telemedicine\ClinicalRecord\ClinicalRecordAccess::KIND_TECHNICAL),
                 AssignDoctorAction::make(),

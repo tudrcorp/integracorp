@@ -133,6 +133,15 @@ return [
     ],
 
     /**
+     * «Chatear» desde la ficha del paciente (Operaciones): el analista abre la conversación por WhatsApp.
+     * `line` es la instancia de Evolution por la que siempre se le escribe al paciente y a la que él responde
+     * (sol2). Si está desconectada no se abre el chat: no se le escribe desde otro número.
+     */
+    'patient_chat' => [
+        'line' => env('CRM_PATIENT_CHAT_LINE', 'sol2'),
+    ],
+
+    /**
      * Archivos que el analista adjunta desde su computadora y le envía al cliente (PDF, imagen, Word, Excel).
      * Se guardan en el disco privado de los adjuntos y se borran a los mismos días de resguardo (media.retention_days).
      * El bot los recibe en base64: 10 MB de archivo son ~14 MB de petición (revisar client_max_body_size en nginx).

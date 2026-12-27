@@ -38,6 +38,37 @@ final class CrmHandoffDuplicate
     }
 
     /**
+     * Caso al que va un mensaje o archivo del cliente que reenvía el bot.
+     *
+     * Primero el caso con el número que trae el bot. Pero el bot puede mandar el número de una derivación
+     * suya que ya se cerró: si el cliente tiene un caso abierto más nuevo (por ejemplo, un chat que abrió el
+     * analista desde la ficha del paciente), el mensaje va a ese caso y no al cerrado. Sin número, el caso
+     * más reciente del teléfono.
+     */
+    public static function forIncoming(?string $handoffId, string $phone): ?CrmHandoffEnvelope
+    {
+        $match = $handoffId !== null && $handoffId !== ''
+            ? CrmHandoffEnvelope::query()->where('handoff_id', $handoffId)->first()
+            : null;
+
+        if ($match === null) {
+            return CrmHandoffEnvelope::query()->where('phone', $phone)->orderByDesc('id')->first();
+        }
+
+        if ($match->released_at === null && $match->closed_at === null) {
+            return $match;
+        }
+
+        return CrmHandoffEnvelope::query()
+            ->where('phone', $phone)
+            ->where('id', '>', $match->getKey())
+            ->whereNull('released_at')
+            ->whereNull('closed_at')
+            ->orderByDesc('id')
+            ->first() ?? $match;
+    }
+
+    /**
      * @param  array<string, mixed>  $envelope  sobre que mandó el bot
      */
     public static function merge(CrmHandoffEnvelope $open, array $envelope): bool
