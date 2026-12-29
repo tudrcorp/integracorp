@@ -16,12 +16,18 @@ enum ApiPartnerAbility: string
 
     case QuoteTariffsRead = 'quotes.tariffs.read';
 
+    case FarmaChatTitularRead = 'farmachat.titular.read';
+
+    case FarmaChatUrgentCreate = 'farmachat.urgent.create';
+
     public function label(): string
     {
         return match ($this) {
             self::NonCoveredMedicationsRead => 'Consultar medicamentos no cubiertos en gestión',
             self::FarmadocOrdersRead => 'Consultar los pedidos a Farmadoc: recepción en inventario y nota de recibido (solo Farmadoc)',
             self::QuoteTariffsRead => 'Consultar las tarifas vigentes de los planes Inicial, Ideal y Especial (agente de ventas por WhatsApp)',
+            self::FarmaChatTitularRead => 'FarmaChat: identificar al titular por su cédula (tipo de afiliación, empresa, plan y vigencia; solo Farmadoc)',
+            self::FarmaChatUrgentCreate => 'FarmaChat: pasar urgentes nocturnos a la guardia de MediChat en Atención WhatsApp (solo Farmadoc)',
         };
     }
 
